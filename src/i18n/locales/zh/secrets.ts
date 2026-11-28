@@ -7,6 +7,7 @@ const secrets: TranslationDictionary = {
   'Secret "{name}" created.': "密钥「{name}」已创建。",
   "Search by name or ARN": "按名称或 ARN 搜索",
   "Mine only": "仅我的",
+  "Tree view": "树状视图",
   "Loading secrets…": "正在加载密钥…",
   "Loading secret fields…": "正在加载密钥字段…",
   "No secrets in this account region yet.": "当前账号区域下还没有密钥。",

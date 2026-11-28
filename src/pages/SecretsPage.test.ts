@@ -8,10 +8,43 @@ import {
   secretArnSegment
 } from "./SecretsPage";
 import type { SecretSummary } from "@/types/domain";
+import { buildSecretTreeRows } from "@/services/secretNameTree";
 
 function summary(tags: Array<{ key: string; value: string }>): SecretSummary {
   return { name: "mysql.sales_ro", arn: "arn:aws:secretsmanager:::secret:mysql.sales_ro", tags };
 }
+
+it("merges single-child prefix levels until they branch, including inside a group", () => {
+  const secrets = [
+    "aaaa-bbbb-ccccc/dddd-eeee-ff1",
+    "aaaa-bbbb-ccccc/dddd-eeee-ff2",
+    "aaaa-bbbb-ccccc/other"
+  ].map((name) => ({ name, arn: `secret:${name}`, tags: [] }));
+
+  expect(buildSecretTreeRows(secrets).map(({ label, depth }) => [label, depth])).toEqual([
+    ["aaaa-bbbb-ccccc", 0],
+    ["dddd-eeee", 1],
+    ["ff1", 2],
+    ["ff2", 2],
+    ["other", 1]
+  ]);
+});
+
+it("preserves original separators and actionable secrets that share a group name", () => {
+  const secrets = ["prod/db", "prod/db/read-only", "prod/db/writer", "prod-db", "other/one-key"]
+    .map((name) => ({ name, arn: `secret:${name}`, tags: [] }));
+  const rows = buildSecretTreeRows(secrets);
+  expect(rows.map(({ label, depth }) => [label, depth])).toEqual([
+    ["prod", 0],
+    ["/db", 1],
+    ["prod/db", 2],
+    ["read-only", 2],
+    ["writer", 2],
+    ["-db", 1],
+    ["other/one-key", 0]
+  ]);
+  expect(rows.flatMap((row) => ("secret" in row ? [row.secret] : []))).toEqual(secrets);
+});
 
 describe("isCreatedBy", () => {
   it("matches only the createdBy tag, not the last modifier", () => {

@@ -1,10 +1,13 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   ClipboardCopy,
   Copy,
   CopyPlus,
   Eye,
   EyeOff,
+  Folder,
   KeyRound,
   Pencil,
   Plus,
@@ -41,7 +44,8 @@ import {
 import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import { firstLevelSecretFields } from "@/services/secretJson";
-import type { SecretSummary } from "@/types/domain";
+import { buildSecretTreeRows, type SecretTreeRow } from "@/services/secretNameTree";
+import type { AwsAccountSummary, SecretSummary } from "@/types/domain";
 import { cn } from "@/lib/utils";
 
 const MASK = "••••••••";
@@ -134,7 +138,24 @@ type FormMode = "create" | "edit" | "clone";
 
 export function SecretsPage() {
   const t = useT();
-  const activeAccount = useActiveAwsAccount();
+  const { data: account } = useActiveAwsAccount();
+
+  if (!account) {
+    return (
+      <div className="space-y-6 p-6">
+        <PageHeader pageId="secrets" />
+        <p className="text-sm text-muted-foreground">
+          {t("No active account. Configure Settings first.")}
+        </p>
+      </div>
+    );
+  }
+
+  return <AccountSecretsPage key={JSON.stringify([account.id, account.region])} account={account} />;
+}
+
+function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
+  const t = useT();
   const submitUser = useSubmitUser();
   const secretsQuery = useSecrets();
   const createSecret = useCreateSecret();
@@ -144,6 +165,16 @@ export function SecretsPage() {
 
   const [search, setSearch] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
+  const treeViewId = useId();
+  const treeViewKey = `emr-eks:secrets-tree-view:${account.id}`;
+  const [treeView, setTreeView] = useState(() => {
+    try {
+      return window.localStorage.getItem(treeViewKey) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const tableViewport = useRef<HTMLDivElement>(null);
   const [optionalColumnCount, setOptionalColumnCount] = useState(0);
   const showChanged = optionalColumnCount >= 1;
@@ -163,7 +194,6 @@ export function SecretsPage() {
   const [description, setDescription] = useState("");
   const [pairs, setPairs] = useState<SecretKvPair[]>(() => defaultSecretKvPairs());
 
-  const hasActiveAccount = Boolean(activeAccount.data);
   useLayoutEffect(() => {
     const viewport = tableViewport.current;
     if (!viewport) return;
@@ -175,7 +205,7 @@ export function SecretsPage() {
     const observer = new ResizeObserver(syncColumns);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [hasActiveAccount]);
+  }, []);
 
   const secrets = secretsQuery.data ?? [];
   const filtered = useMemo(() => {
@@ -192,6 +222,23 @@ export function SecretsPage() {
       );
     });
   }, [secrets, search, mineOnly, submitUser.data]);
+
+  const treeRows = useMemo(
+    () => (treeView ? buildSecretTreeRows(filtered) : []),
+    [filtered, treeView]
+  );
+  const rows = useMemo<SecretTreeRow[]>(() => {
+    if (!treeView) {
+      return filtered.map((secret) => ({ secret, label: secret.name, depth: 0 }));
+    }
+    let collapsedDepth = Infinity;
+    return treeRows.filter((row) => {
+      if (row.depth > collapsedDepth) return false;
+      collapsedDepth =
+        "prefix" in row && collapsedGroups.has(row.prefix) ? row.depth : Infinity;
+      return true;
+    });
+  }, [filtered, treeView, treeRows, collapsedGroups]);
 
   const expandedFields = useMemo(
     () => (expandedRaw === null ? null : firstLevelSecretFields(expandedRaw)),
@@ -430,17 +477,6 @@ export function SecretsPage() {
         ? t("Clone Secret")
         : t("Create Secret");
 
-  if (!activeAccount.data) {
-    return (
-      <div className="space-y-6 p-6">
-        <PageHeader pageId="secrets" />
-        <p className="text-sm text-muted-foreground">
-          {t("No active account. Configure Settings first.")}
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6 p-6">
       <PageHeader
@@ -467,20 +503,45 @@ export function SecretsPage() {
 
       <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
         <span>
-          {activeAccount.data.name} · {activeAccount.data.region}
+          {account.name} · {account.region}
         </span>
         <div className="relative min-w-[14rem] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
           <Input
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setCollapsedGroups(new Set());
+            }}
             placeholder={t("Search by name or ARN")}
             className="h-9 pl-8"
           />
         </div>
         <label className="flex items-center gap-2">
-          <Checkbox checked={mineOnly} onCheckedChange={(value) => setMineOnly(value === true)} />
+          <Checkbox
+            checked={mineOnly}
+            onCheckedChange={(value) => {
+              setMineOnly(value === true);
+              setCollapsedGroups(new Set());
+            }}
+          />
           <span>{t("Mine only")}</span>
+        </label>
+        <label htmlFor={treeViewId} className="flex cursor-pointer items-center gap-2">
+          <Checkbox
+            id={treeViewId}
+            checked={treeView}
+            onCheckedChange={(value) => {
+              const checked = value === true;
+              setTreeView(checked);
+              try {
+                window.localStorage.setItem(treeViewKey, String(checked));
+              } catch {
+                // The view stays usable if storage is unavailable.
+              }
+            }}
+          />
+          <span>{t("Tree view")}</span>
         </label>
       </div>
 
@@ -490,7 +551,7 @@ export function SecretsPage() {
         </p>
       ) : null}
 
-      <div ref={tableViewport} className="overflow-x-auto rounded-lg border">
+      <div ref={tableViewport} className="@container overflow-x-auto rounded-lg border">
         <table className="w-full min-w-56 table-fixed text-left text-sm">
           <thead className="border-b bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
@@ -521,7 +582,41 @@ export function SecretsPage() {
                 </td>
               </tr>
             ) : (
-              filtered.map((secret) => {
+              rows.map((row) => {
+                const indent = {
+                  paddingInlineStart: `min(4rem, clamp(0px, calc((100cqw - 14rem) / 3), ${row.depth}rem))`
+                };
+                if ("prefix" in row) {
+                  const { prefix } = row;
+                  const isOpen = !collapsedGroups.has(prefix);
+                  const Chevron = isOpen ? ChevronDown : ChevronRight;
+                  return (
+                    <tr key={prefix} className="border-b bg-muted/20 last:border-0">
+                      <td colSpan={columnCount} className="px-3 py-1">
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          title={prefix}
+                          style={indent}
+                          className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm py-1 text-left font-medium hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+                          onClick={() => {
+                            setCollapsedGroups((previous) => {
+                              const next = new Set(previous);
+                              if (next.has(prefix)) next.delete(prefix);
+                              else next.add(prefix);
+                              return next;
+                            });
+                          }}
+                        >
+                          <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
+                          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 wrap-anywhere">{row.label}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                }
+                const { secret } = row;
                 const creator = tagValue(secret, "createdBy");
                 const modifier = tagValue(secret, "lastModifiedBy");
                 const isExpanded = expandedArn === secret.arn;
@@ -535,10 +630,10 @@ export function SecretsPage() {
                       onClick={() => void toggleExpand(secret)}
                     >
                       <td className="px-3 py-2">
-                        <span className="flex items-center gap-1.5 font-medium">
+                        <span className="flex items-center gap-1.5 font-medium" style={indent}>
                           <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="min-w-0 wrap-anywhere" title={secret.name}>
-                            {secret.name}
+                            {row.label}
                           </span>
                         </span>
                       </td>
