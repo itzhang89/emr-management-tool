@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type MouseEvent } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   ClipboardCopy,
   Copy,
@@ -46,6 +46,8 @@ import { cn } from "@/lib/utils";
 
 const MASK = "••••••••";
 const DEFAULT_RECOVERY_DAYS = 7;
+const ACTIONS_COLUMN = "sticky right-0 w-44 bg-background px-2";
+const OPTIONAL_COLUMN_WIDTHS = [640, 768, 896];
 
 export type SecretKvPair = { id: string; key: string; value: string };
 
@@ -142,6 +144,12 @@ export function SecretsPage() {
 
   const [search, setSearch] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
+  const tableViewport = useRef<HTMLDivElement>(null);
+  const [optionalColumnCount, setOptionalColumnCount] = useState(0);
+  const showChanged = optionalColumnCount >= 1;
+  const showTags = optionalColumnCount >= 2;
+  const showDescription = optionalColumnCount >= 3;
+  const columnCount = 2 + optionalColumnCount;
   const [formMode, setFormMode] = useState<FormMode | null>(null);
   const [formSecret, setFormSecret] = useState<SecretSummary | null>(null);
   const [pendingDelete, setPendingDelete] = useState<SecretSummary | null>(null);
@@ -154,6 +162,20 @@ export function SecretsPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [pairs, setPairs] = useState<SecretKvPair[]>(() => defaultSecretKvPairs());
+
+  const hasActiveAccount = Boolean(activeAccount.data);
+  useLayoutEffect(() => {
+    const viewport = tableViewport.current;
+    if (!viewport) return;
+    const syncColumns = () => {
+      const count = OPTIONAL_COLUMN_WIDTHS.filter((width) => viewport.clientWidth >= width).length;
+      setOptionalColumnCount(count);
+    };
+    syncColumns();
+    const observer = new ResizeObserver(syncColumns);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [hasActiveAccount]);
 
   const secrets = secretsQuery.data ?? [];
   const filtered = useMemo(() => {
@@ -468,27 +490,33 @@ export function SecretsPage() {
         </p>
       ) : null}
 
-      <div className="overflow-hidden rounded-lg border">
-        <table className="w-full text-left text-sm">
+      <div ref={tableViewport} className="overflow-x-auto rounded-lg border">
+        <table className="w-full min-w-56 table-fixed text-left text-sm">
           <thead className="border-b bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="px-3 py-2 font-medium">{t("Name")}</th>
-              <th className="px-3 py-2 font-medium">{t("Description")}</th>
-              <th className="px-3 py-2 font-medium">{t("Tags")}</th>
-              <th className="px-3 py-2 font-medium">{t("Last changed")}</th>
-              <th className="w-48 px-3 py-2 font-medium">{t("Actions")}</th>
+              {showDescription ? (
+                <th className="w-[18%] px-3 py-2 font-medium">{t("Description")}</th>
+              ) : null}
+              {showTags ? <th className="w-[22%] px-3 py-2 font-medium">{t("Tags")}</th> : null}
+              {showChanged ? (
+                <th className="w-44 px-3 py-2 font-medium">{t("Last changed")}</th>
+              ) : null}
+              <th className={cn(ACTIONS_COLUMN, "py-2 font-medium")}>
+                {t("Actions")}
+              </th>
             </tr>
           </thead>
           <tbody>
             {secretsQuery.isLoading ? (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={columnCount} className="px-3 py-8 text-center text-muted-foreground">
                   {t("Loading secrets…")}
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={columnCount} className="px-3 py-8 text-center text-muted-foreground">
                   {t("No secrets in this account region yet.")}
                 </td>
               </tr>
@@ -509,37 +537,55 @@ export function SecretsPage() {
                       <td className="px-3 py-2">
                         <span className="flex items-center gap-1.5 font-medium">
                           <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
-                          {secret.name}
+                          <span className="min-w-0 wrap-anywhere" title={secret.name}>
+                            {secret.name}
+                          </span>
                         </span>
                       </td>
-                      <td className="max-w-[14rem] truncate px-3 py-2 text-muted-foreground">
-                        {secret.description || "—"}
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-wrap gap-1">
-                          {creator ? (
-                            <Badge variant="outline" className="text-xs">
-                              createdBy={creator}
-                            </Badge>
-                          ) : null}
-                          {modifier ? (
-                            <Badge variant="outline" className="text-xs">
-                              lastModifiedBy={modifier}
-                            </Badge>
-                          ) : null}
-                          {!creator && !modifier ? (
-                            <Badge variant="secondary" className="text-xs">
-                              {t("untagged")}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                        {secret.lastChangedDate
-                          ? new Date(secret.lastChangedDate).toLocaleString()
-                          : "—"}
-                      </td>
-                      <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                      {showDescription ? (
+                        <td
+                          className="truncate px-3 py-2 text-muted-foreground"
+                          title={secret.description ?? undefined}
+                        >
+                          {secret.description || "—"}
+                        </td>
+                      ) : null}
+                      {showTags ? (
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {creator ? (
+                              <Badge variant="outline" className="max-w-full text-xs">
+                                <span className="truncate" title={`createdBy=${creator}`}>
+                                  createdBy={creator}
+                                </span>
+                              </Badge>
+                            ) : null}
+                            {modifier ? (
+                              <Badge variant="outline" className="max-w-full text-xs">
+                                <span className="truncate" title={`lastModifiedBy=${modifier}`}>
+                                  lastModifiedBy={modifier}
+                                </span>
+                              </Badge>
+                            ) : null}
+                            {!creator && !modifier ? (
+                              <Badge variant="secondary" className="text-xs">
+                                {t("untagged")}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </td>
+                      ) : null}
+                      {showChanged ? (
+                        <td className="px-3 py-2 text-muted-foreground">
+                          {secret.lastChangedDate
+                            ? new Date(secret.lastChangedDate).toLocaleString()
+                            : "—"}
+                        </td>
+                      ) : null}
+                      <td
+                        className={cn(ACTIONS_COLUMN, "py-2")}
+                        onClick={(event) => event.stopPropagation()}
+                      >
                         <div className="flex items-center gap-0.5">
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -547,7 +593,7 @@ export function SecretsPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="size-8"
+                                className="size-7"
                                 aria-label={t("Copy entire secret")}
                                 disabled={getSecretValue.isPending}
                                 onClick={(event) => void copyWholeSecret(secret, event)}
@@ -563,7 +609,7 @@ export function SecretsPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="size-8"
+                                className="size-7"
                                 aria-label={t("Copy last ARN segment")}
                                 onClick={(event) => void copyArnSegment(secret, event)}
                               >
@@ -578,7 +624,7 @@ export function SecretsPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="size-8"
+                                className="size-7"
                                 aria-label={t("Clone secret")}
                                 disabled={getSecretValue.isPending}
                                 onClick={(event) => void openClone(secret, event)}
@@ -594,7 +640,7 @@ export function SecretsPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="size-8"
+                                className="size-7"
                                 aria-label={t("Edit secret")}
                                 disabled={getSecretValue.isPending}
                                 onClick={(event) => void openEdit(secret, event)}
@@ -610,7 +656,7 @@ export function SecretsPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="size-8 text-destructive hover:text-destructive"
+                                className="size-7 text-destructive hover:text-destructive"
                                 aria-label={t("Delete secret")}
                                 disabled={deleteSecret.isPending}
                                 onClick={(event) => {
@@ -628,7 +674,7 @@ export function SecretsPage() {
                     </tr>
                     {isExpanded ? (
                       <tr className="border-b bg-muted/10 last:border-0">
-                        <td colSpan={5} className="px-3 py-3">
+                        <td colSpan={columnCount} className="px-3 py-3">
                           {expandLoading || expandedRaw === null || expandedFields === null ? (
                             <p className="text-sm text-muted-foreground">{t("Loading secret fields…")}</p>
                           ) : expandedFields.kind === "raw" ? (
