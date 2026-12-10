@@ -1,61 +1,69 @@
-**Add your own guidelines here**
-<!--
+# Desktop UI Guidelines
 
-System Guidelines
+Apply the workspace patterns in [DESIGN.md](DESIGN.md) when changing a desktop
+page, editor, or dialog.
 
-Use this file to provide the AI with rules and guidelines you want it to follow.
-This template outlines a few examples of things you can add. You can add your own sections and format it to suit your needs
+## UI stack
 
-TIP: More context isn't always better. It can confuse the LLM. Try and add the most important rules you need
+| Use | Installed library or existing component |
+| --- | --- |
+| Buttons, dialogs, tabs, menus, and other shared controls | Local shadcn/ui components with Radix UI primitives in [src/components/ui](src/components/ui) |
+| Layout, typography, and semantic colors | Tailwind CSS v4 with theme tokens in [src/index.css](src/index.css) |
+| Icons and toast notifications | `lucide-react` and `sonner` |
+| Searchable choices and date selection | `cmdk` through [command.tsx](src/components/ui/command.tsx), and React DayPicker through [calendar.tsx](src/components/ui/calendar.tsx) |
+| Charts | Recharts and the shared [chart utilities](src/components/ui/chart.tsx) |
+| SQL, JSON, and S3 text editors | CodeMirror 6 through [SqlEditor](src/components/sql/SqlEditor.tsx), [JsonTemplateEditor](src/components/templates/JsonTemplateEditor.tsx), and [S3ObjectEditor](src/components/s3/S3ObjectEditor.tsx) |
+| Assistant Markdown | `react-markdown` and `remark-gfm` through the existing [Markdown component](src/components/ai/chat/Markdown.tsx) |
 
-# General guidelines
+The shadcn/ui source and configuration live in the repository. The installed
+packages are listed in [package.json](package.json), and the shadcn/ui aliases
+and style are defined in [components.json](components.json).
 
-Any general rules you want the AI to follow.
-For example:
+## Build with shared components
 
-* Only use absolute positioning when necessary. Opt for responsive and well structured layouts that use flexbox and grid by default
-* Refactor code as you go to keep code clean
-* Keep file sizes small and put helper functions and components in their own files.
+- Use React, TypeScript, Tailwind CSS, and the existing shadcn/ui primitives in
+  [src/components/ui](src/components/ui). Extend a shared primitive when several
+  surfaces need the same behavior. Put feature components in
+  [src/components](src/components) and pages in [src/pages](src/pages).
+- When the repository lacks a matching component, variant, or interaction,
+  consult the official component examples before building it. Check Blocks for
+  layouts that combine several controls. Adapt the relevant parts to the
+  project's Radix primitives, desktop layout, and theme tokens.
+  [Components](https://ui.shadcn.com/docs/components) ·
+  [Blocks](https://ui.shadcn.com/blocks)
+- Start with the color, type, and radius tokens in [src/index.css](src/index.css).
+  Use the shared button sizes and variants for comparable actions. Keep custom
+  colors tied to semantic states that users can also read as text.
+- Use flex or grid for the layout. Reuse
+  [AppShell](src/components/layout/AppShell.tsx) and
+  [PageHeader](src/components/layout/PageHeader.tsx) where applicable. Give
+  panes that own scrolling room to shrink, and keep wide data inside its pane.
+- Use [page metadata](src/pages/pageMeta.ts) for global navigation changes. Its
+  order also drives page shortcuts.
 
---------------
+## Preserve context and feedback
 
-# Design system guidelines
-Rules for how the AI should make generations look like your company's design system
+- Keep the account, region, and affected resource visible when a command can
+  change remote state. Use action labels that name the operation, such as
+  **Cancel Job** or **Delete Object**. Follow the authorization and disclosure
+  rules in [SECURITY.md](SECURITY.md).
+- Provide distinct loading, empty, error, and permission-denied states. Keep
+  usable results visible during refresh and make persistent failures visible
+  at the relevant control or pane. Offer a retry when safe.
+- Reuse the [keyboard shortcut helpers](src/lib/keyboardShortcut.ts) for platform
+  modifiers and IME handling. Check that a new shortcut coexists with editor
+  shortcuts and ordinary text entry. Return focus to the originating control
+  after closing a dialog.
+- Use the [translation layer](src/i18n) for user-facing strings. Allow labels to
+  wrap or truncate without hiding key actions and provide access to full
+  identifiers and paths when truncated.
 
-Additionally, if you select a design system to use in the prompt box, you can reference
-your design system's components, tokens, variables and components.
-For example:
+## Review a UI change
 
-* Use a base font-size of 14px
-* Date formats should always be in the format “Jun 10”
-* The bottom toolbar should only ever have a maximum of 4 items
-* Never use the floating action button with the bottom toolbar
-* Chips should always come in sets of 3 or more
-* Don't use a dropdown if there are 2 or fewer options
-
-You can also create sub sections and add more specific details
-For example:
-
-
-## Button
-The Button component is a fundamental interactive element in our design system, designed to trigger actions or navigate
-users through the application. It provides visual feedback and clear affordances to enhance user experience.
-
-### Usage
-Buttons should be used for important actions that users need to take, such as form submissions, confirming choices,
-or initiating processes. They communicate interactivity and should have clear, action-oriented labels.
-
-### Variants
-* Primary Button
-  * Purpose : Used for the main action in a section or page
-  * Visual Style : Bold, filled with the primary brand color
-  * Usage : One primary button per section to guide users toward the most important action
-* Secondary Button
-  * Purpose : Used for alternative or supporting actions
-  * Visual Style : Outlined with the primary color, transparent background
-  * Usage : Can appear alongside a primary button for less important actions
-* Tertiary Button
-  * Purpose : Used for the least important actions
-  * Visual Style : Text-only with no border, using primary color
-  * Usage : For actions that should be available but not emphasized
--->
+- At **1200 × 760** and in a larger window, verify the primary action, selected
+  destination, and workspace context with the sidebar expanded and collapsed.
+- Check keyboard focus, accessible control names, and any affected shortcuts
+  on macOS and Windows. Verify layout with English and Chinese labels.
+- Exercise the affected empty, loading, error, and long-content cases. Check
+  that switching tabs preserves relevant work and switching accounts shows
+  data only for the new context.

@@ -10,7 +10,7 @@ EMR Management Tool is a desktop GUI for submitting and managing Amazon EMR on E
 - Preview job payloads before submission.
 - View local job history and clone previous submissions.
 - Read EMR job logs and browse S3 log/output files.
-- Analyse job failures with an AI assistant, or expose the same read-only tools to external agents over MCP (see [AI Assistant](#ai-assistant)).
+- Analyse job failures with an AI assistant, or expose tools to external agents over MCP (see [AI Assistant](#ai-assistant)).
 - Query MySQL, PostgreSQL, and Yellowbrick databases directly — over SSH tunnels or SOCKS5 proxies — from the DBHub page (see [DBHub](#dbhub)).
 - Check for application updates on supported stable releases, with an opt-in beta channel for previewing the next version.
 
@@ -65,6 +65,22 @@ To avoid repeat Gatekeeper prompts on later upgrades, use **Settings → Check f
 4. Select the active account and region.
 5. Open `Virtual Clusters` to confirm EMR on EKS access.
 6. Open `Submit Job`, choose a template, preview the payload, and submit.
+
+## Desktop Workspace
+
+**Submit Job** opens by default. After a submission, open **Job History** to
+track the run and use its **Logs** action to open a log tab. The job list stays
+available in the first tab while you check another run. The sidebar can collapse
+to leave more room for logs, SQL results, and S3 files.
+
+Use **⌘** on macOS or **Ctrl** on Windows for these shortcuts.
+
+| Action | Shortcut |
+| --- | --- |
+| Collapse or expand the sidebar | `⌘/Ctrl + /` |
+| Switch AWS account | `⌘/Ctrl + E` |
+| Move to the previous or next page | `⌘/Ctrl + [` or `⌘/Ctrl + ]` |
+| Open the full shortcut reference | `⌘/Ctrl + Shift + /` |
 
 ## AWS Account Permissions
 
@@ -200,12 +216,11 @@ fixed tabs — **Overview** and **Glue Catalog** — plus one dynamic tab per
 connection you pin.
 
 **Overview** manages the active AWS account's database connections and network
-profiles. Each connection card shows its routing (direct, or through a named
-profile) and carries two switches: **Show as tab** pins the connection as its
-own query tab next to Glue Catalog, and **Enabled for AI** registers a read-only
-SQL tool into the AI Chat and the MCP endpoint. The **Connect to a database**
-form follows the DBeaver layout — Host/URL dual mode, Server and Authentication
-groups — and **Test Connection** dials the server for real.
+profiles. Each connection card shows its routing (direct or through a named
+profile). **Show as tab** pins a query workspace next to Glue Catalog.
+**Allow writes** controls write access, and **Enabled for AI** exposes the
+connection's SQL tool to AI Chat and the MCP endpoint. The connection form
+accepts a host or URL, and **Test Connection** checks the configured route.
 
 **Network Profiles** live in Overview too: an SSH-tunnel or SOCKS5 profile is a
 saved route a connection can reference. Profiled connections are reached through
@@ -223,17 +238,18 @@ or AWS accounts; large result sets keep only their metadata with a rerun hint.
 
 - **Everything is scoped to the active AWS account.** Connections, profiles,
   tabs, and local caches of one account are invisible to every other account.
-- **Queries are read-only twice over.** A statement gate refuses anything that
-  is not SELECT/SHOW/DESCRIBE/EXPLAIN (including writes hidden behind comments
-  or CTEs), and each statement additionally runs inside a read-only transaction.
-- **Passwords never enter the app database or the UI.** They live in the OS
-  credential store; the frontend sees only a masked hint.
-- **The AI sees names, not addresses.** Each AI-enabled connection is advertised
-  as `execute_sql_<slug>` (slug from the connection name) — never hosts, ports,
-  or usernames. Calls against disabled or foreign-account connections refuse
-  identically; renaming a connection changes the tool name and the old name
-  stops resolving immediately. Queries use the same Network Profile route
-  (SSH tunnel / SOCKS5) as the connection workspace.
+- **Read-only access is enforced by the SQL gate and the database session.**
+  With **Allow writes** off, the connection is read-only for users and AI.
+- **AI write access follows the connection policy.** **Observer** is read-only.
+  If **Allow writes** is on, **Confirm** pauses permitted writes for approval
+  and **Free** allows permitted row changes without per-statement approval.
+  The AI gate blocks structural changes in every mode.
+- **Stored passwords are masked in the UI.** Their storage follows the
+  build's [credential store](#release-channels) setting.
+- **AI tools identify connections by name.** An AI-enabled connection is
+  exposed as `execute_sql_<slug>`. Disabled and foreign-account connections
+  are inaccessible to the tool. Renaming a connection changes its tool name.
+  Queries use the connection workspace's Network Profile route.
 - **Every AI-driven query is audited** in the same tool-audit table as the
   other MCP tools.
 
@@ -293,21 +309,25 @@ configure. No provider is configured by default.
 
 - **AWS credentials never reach the model.** They stay in the AWS SDK clients;
   `list_accounts` exposes only account display names and regions.
-- **LLM API keys never reach the UI.** They are stored in your OS keychain, keyed
-  by endpoint, and the frontend only ever sees a masked value it can replace but
-  not read.
+- **Stored LLM API keys are masked in the UI.** They are stored per endpoint in
+  the credential store configured for the build.
 - **Log content is redacted before it leaves a tool** — ARNs, bucket names,
   account ids, IPs, and hostnames become placeholders.
-- **Most MCP tools are read-only.** EMR diagnosis, Glue/Athena, and DBHub SQL
-  cannot change AWS or database state. The exception is
-  `propose_rerun_job`, which may submit a new EMR job run only when an
-  *approved* runbook with a rerun action matches — and every call is audited.
+- **Tool write access is scoped by policy.** EMR diagnosis and Glue/Athena are
+  read-only. DBHub SQL follows the [connection policy](#dbhub-safety-rules).
+  `propose_rerun_job` can submit a new EMR job run when an approved runbook
+  with a rerun action matches. Tool calls appear in **Audit**.
 - **The HTTP endpoint binds loopback only** and validates the `Host` header.
 - **Conversations persist to the local SQLite database**, so tool output including
   log excerpts is stored on disk. Deleting a conversation or an assistant removes
   it.
 
 ## Development
+
+See [DESIGN.md](DESIGN.md) for the Codex-inspired desktop patterns,
+[Guidelines.md](Guidelines.md) for UI changes, [PROJECT.md](PROJECT.md) for
+architecture, and [SECURITY.md](SECURITY.md) for reporting and security
+boundaries.
 
 Requirements:
 
@@ -357,6 +377,9 @@ Known safe fixtures can be listed in `.secretsallowlist`. Bypass once with `git 
 
 Credential storage is controlled at build time with `EMR_CREDENTIAL_STORE`:
 
-- `auto`: debug/development builds use local storage; stable and beta use the OS keychain.
+- `auto`: debug and development builds use local storage. Release builds use the OS credential store when the distribution and release workflow select this mode.
 - `local`: store credentials in the local app store.
 - `keychain`: store credentials in the OS keychain.
+
+Windows Portable uses local storage regardless of this setting. The release
+workflow can also select local storage for packaged builds.

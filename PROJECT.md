@@ -70,57 +70,21 @@ Required SDKs:
 
 ---
 
-## Design Principles
+## Desktop Design
 
-### UI Style
+The application follows the workspace model in [DESIGN.md](DESIGN.md), with a
+collapsible navigation sidebar and a main workspace sized for a minimum window
+of **1200 × 760**. The primary flow starts at Submit Job and continues through
+Job History to a run's logs. Use tabs for concurrent work inside a destination
+and panels for details that benefit from keeping the parent list or editor
+visible.
 
-Modern desktop application.
-
-Inspired by:
-
-* AWS Console
-* Datagrip
-* VSCode
-
-### Layout
-
-Desktop only.
-
-Minimum width:
-
-1200px
-
-Layout structure:
-
-Header
-Sidebar
-Main Content
-
-### Component Rules
-
-Prefer Shadcn components whenever possible.
-
-Allowed:
-
-* Button
-* Card
-* Dialog
-* Drawer
-* Sheet
-* Select
-* Input
-* Table
-* Tabs
-* Badge
-* Tooltip
-
-Do not introduce additional UI frameworks.
-
-Do not use:
-
-* Ant Design
-* Material UI
-* Bootstrap
+The shell handles navigation, account selection, and app-wide keyboard shortcuts.
+Pages manage task-level state, such as open log tabs, query drafts, and filters.
+Keep resource-specific state scoped to its account and resource. Use the
+existing React, Tailwind, and shadcn/ui components and shared tokens. Follow
+[Guidelines.md](Guidelines.md) for implementation and [SECURITY.md](SECURITY.md)
+for permissions and disclosure.
 
 ---
 
