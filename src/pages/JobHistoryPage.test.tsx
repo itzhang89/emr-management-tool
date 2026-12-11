@@ -158,6 +158,34 @@ describe("JobHistoryPage", () => {
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true, undefined, { exactId: "000000037tga8qam664", createdWithinHours: 24 });
   });
 
+  it("remembers a dashboard job name as the latest search and can reuse it after reopening", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      "emr-eks:job-history-search-recent:acct-test",
+      JSON.stringify(["earlier-search", "etl"])
+    );
+    const to = Date.now();
+    const { unmount } = renderJobHistoryPage({
+      initialFailureQuery: {
+        accountId: "acct-test",
+        virtualClusterId: "vc-1",
+        name: "etl",
+        window: { from: to - 86_400_000, to }
+      }
+    });
+    unmount();
+
+    renderJobHistoryPage();
+    await user.click(screen.getByPlaceholderText("Search job names or IDs"));
+    const recent = screen.getByRole("listbox", { name: "Recent job searches" });
+    expect(within(recent).getAllByRole("button").map((button) => button.textContent))
+      .toEqual(["etl", "earlier-search"]);
+    await user.click(within(recent).getByRole("button", { name: "etl" }));
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "etl", true, undefined, {
+      createdWithinHours: 24
+    });
+  });
+
   it("reopens recent searches when clicking an already focused search input", async () => {
     const user = userEvent.setup();
     window.localStorage.setItem(

@@ -86,8 +86,14 @@ export function JobHistoryTab({
   const exactSearch = Boolean(exactId && (!jobs.data?.length || jobs.data.some((job) => job.id === exactId)));
 
   useEffect(() => {
-    setRecentSearches(accountId ? readJobHistorySearchHistory(accountId) : []);
-  }, [accountId]);
+    if (!accountId) {
+      setRecentSearches([]);
+      return;
+    }
+    setRecentSearches(activeGroup
+      ? rememberJobHistorySearch(accountId, activeGroup.name)
+      : readJobHistorySearchHistory(accountId));
+  }, [accountId, activeGroup]);
 
   useEffect(() => {
     if (groupQuery && accountId && effectiveVirtualClusterId && !activeGroup) {
@@ -114,11 +120,11 @@ export function JobHistoryTab({
 
   const submitLocalSearch = (rawQuery: string) => {
     const original = rawQuery.trim();
-    if (activeGroup && jobTitleKey(original) === jobTitleKey(activeGroup.name)) return;
-    setGroupQuery(undefined);
     if (original && accountId) {
       setRecentSearches(rememberJobHistorySearch(accountId, original));
     }
+    if (activeGroup && jobTitleKey(original) === jobTitleKey(activeGroup.name)) return;
+    setGroupQuery(undefined);
     const normalized = isLikelyEmrJobRunId(original) ? normalizeEmrJobRunId(original) : original;
     if (
       normalized === submittedSearch.trim() &&
