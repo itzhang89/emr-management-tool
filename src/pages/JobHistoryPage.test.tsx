@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,7 +126,7 @@ describe("JobHistoryPage", () => {
     await user.click(input);
     expect(await screen.findByRole("button", { name: "000000037tga8qam664" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "000000037tga8qam664" }));
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664");
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true);
   });
 
   it("reopens recent searches when clicking an already focused search input", async () => {
@@ -190,7 +190,7 @@ describe("JobHistoryPage", () => {
     const input = screen.getByPlaceholderText(/Search jobs/i);
     await user.type(input, "spark-000000037tga8qam664");
     await user.keyboard("{Enter}");
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664");
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true);
     await user.keyboard("{Enter}");
     expect(describeJobRun).toHaveBeenCalledWith("000000037tga8qam664", "vc-1");
   });
@@ -218,7 +218,7 @@ describe("JobHistoryPage", () => {
     expect(screen.getByText("running-etl")).toBeInTheDocument();
 
     await user.keyboard("{Enter}");
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, "failed");
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, "failed", true);
     expect(screen.queryByText("running-etl")).not.toBeInTheDocument();
     expect(screen.getByText("failed-etl")).toBeInTheDocument();
 
@@ -310,13 +310,48 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    expect(screen.getByRole("row", { name: /completed-duration COMPLETED/i })).toHaveTextContent("1m 30s");
+    const completedRow = screen.getByRole("row", { name: /completed-duration COMPLETED/i });
+    expect(completedRow).toHaveTextContent("1m 30s");
 
-    await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i }));
-    expect(screen.getByRole("dialog", { name: /Job run details/i })).toBeInTheDocument();
+    await user.click(within(completedRow).getByRole("button", { name: /Detail/i }));
+    const dialog = screen.getByRole("dialog", { name: /Job run details/i });
+    expect(within(dialog).getByText("completed-duration")).toBeInTheDocument();
+    expect(within(dialog).getByText("Created Time")).toBeInTheDocument();
+    expect(within(dialog).getByText("1m 30s")).toBeInTheDocument();
 
     await user.click(screen.getByPlaceholderText(/search jobs/i));
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
+  });
+
+  it("ticks running duration and compares against history outside the active search", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-06-10T00:02:13Z"));
+      jobs = [
+        jobs[0]!,
+        ...[88, 89, 90].map((durationSeconds, index) => ({
+          ...jobs[1]!,
+          id: `completed-${index}`,
+          name: `running-etl_260609_000${index}`,
+          durationSeconds
+        }))
+      ];
+      const { unmount } = renderJobHistoryPage();
+      const input = screen.getByPlaceholderText(/search jobs/i);
+      fireEvent.change(input, { target: { value: "job-running" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(screen.queryByText("running-etl_260609_0000")).not.toBeInTheDocument();
+      const runningRow = screen.getByRole("row", { name: /running-etl RUNNING/i });
+      expect(within(runningRow).getByText("2m 13s")).toBeInTheDocument();
+      expect(within(runningRow).queryByTitle(/historical average/)).not.toBeInTheDocument();
+
+      act(() => vi.advanceTimersByTime(1000));
+      expect(within(runningRow).getByText("2m 14s")).toBeInTheDocument();
+      expect(within(runningRow).getByTitle(/historical average 1m 29s/)).toHaveClass("text-orange-700");
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not show filter empty message while the initial AWS sync is in progress", () => {

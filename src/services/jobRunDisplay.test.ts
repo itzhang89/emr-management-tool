@@ -1,18 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { formatJobRunDuration, stripJobNameTimestamp } from "./jobRunDisplay";
+import {
+  formatDurationSeconds,
+  getJobRunDurationAverages,
+  getJobRunDurationSeconds,
+  jobRunDurationGroup,
+  stripJobNameTimestamp
+} from "./jobRunDisplay";
 import type { JobRunSummary } from "@/types/domain";
 
-describe("formatJobRunDuration", () => {
+describe("job run duration", () => {
   it("formats seconds only", () => {
-    expect(formatJobRunDuration(makeJob({ durationSeconds: 45 }))).toBe("45s");
+    expect(formatDurationSeconds(getJobRunDurationSeconds(makeJob({ durationSeconds: 45 })))).toBe("45s");
   });
 
   it("formats minutes and seconds", () => {
-    expect(formatJobRunDuration(makeJob({ durationSeconds: 125 }))).toBe("2m 5s");
+    expect(formatDurationSeconds(getJobRunDurationSeconds(makeJob({ durationSeconds: 125 })))).toBe("2m 5s");
   });
 
   it("returns dash when duration is unavailable", () => {
-    expect(formatJobRunDuration(makeJob({}))).toBe("-");
+    expect(formatDurationSeconds(getJobRunDurationSeconds(makeJob({})))).toBe("-");
+  });
+
+  it("uses the actual start when present and falls back to submission", () => {
+    const now = Date.parse("2026-01-01T00:02:14Z");
+    const job = makeJob({ state: "RUNNING", startedAt: "2026-01-01T00:01:00Z" });
+    expect(getJobRunDurationSeconds(job, now)).toBe(74);
+    expect(getJobRunDurationSeconds({ ...job, startedAt: undefined }, now)).toBe(134);
+    expect(getJobRunDurationSeconds({ ...job, state: "SUBMITTED" }, now)).toBeUndefined();
+  });
+
+  it("averages successful matching runs and requires at least three samples", () => {
+    const running = makeJob({ name: "sample_260101_0300", state: "RUNNING" });
+    const first = makeJob({ name: "sample_260101_0000", durationSeconds: 60 });
+    const second = makeJob({ name: "sample_260101_0100", durationSeconds: 90 });
+    const third = makeJob({ name: "sample_260101_0200", durationSeconds: 120 });
+    const unrelated = [
+      makeJob({ name: "sample", durationSeconds: 600, virtualClusterId: "vc-2" }),
+      makeJob({ name: "sample", durationSeconds: 500, state: "FAILED" }),
+      makeJob({ name: "sample" })
+    ];
+    const key = jobRunDurationGroup(running);
+    expect(getJobRunDurationAverages([first, second, ...unrelated]).has(key)).toBe(false);
+    expect(getJobRunDurationAverages([first, second, third, ...unrelated]).get(key)).toBe(90);
   });
 });
 

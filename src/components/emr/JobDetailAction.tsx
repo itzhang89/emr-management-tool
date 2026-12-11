@@ -1,6 +1,7 @@
 import { Copy, Download, ZoomIn } from "lucide-react";
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDescribeJobRun } from "@/hooks/useEmr";
@@ -16,11 +17,13 @@ const jobDetailPopoverMaxWidth = 900;
 
 export function JobDetailAction({
   job,
+  averageDuration,
   open,
   onOpenChange,
   buttonSize = "sm"
 }: {
   job: JobRunSummary;
+  averageDuration?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   buttonSize?: "sm" | "icon";
@@ -41,17 +44,26 @@ export function JobDetailAction({
           {buttonSize === "sm" ? t("Detail") : null}
         </Button>
       </PopoverTrigger>
-      {open ? <JobDetailPopoverContent job={job} onClose={() => onOpenChange(false)} /> : null}
+      {open ? <JobDetailPopoverContent job={job} averageDuration={averageDuration} onClose={() => onOpenChange(false)} /> : null}
     </Popover>
   );
 }
 
-function JobDetailPopoverContent({ job, onClose }: { job: JobRunSummary; onClose: () => void }) {
+function JobDetailPopoverContent({
+  job,
+  averageDuration,
+  onClose
+}: {
+  job: JobRunSummary;
+  averageDuration?: number;
+  onClose: () => void;
+}) {
   const t = useT();
   const locale = useLocale();
   const [width, setWidth] = useState(jobDetailPopoverDefaultWidth);
   const describedJob = useDescribeJobRun(job.id, job.virtualClusterId);
   const detail = describedJob.data ?? job;
+  const now = useJobRunClock(detail.state === "RUNNING");
   const describeDetails = detail.describeDetails;
 
   const copyJobId = async () => {
@@ -137,6 +149,10 @@ function JobDetailPopoverContent({ job, onClose }: { job: JobRunSummary; onClose
           </p>
         ) : null}
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          <Detail label={t("Job Name")} value={detail.name} span="full" />
+          <Detail label={t("State")} value={detail.state} span="full" />
+          <Detail label={t("Created Time")} value={formatTimestamp(detail.createdAt, locale)} />
+          <Detail label={t("Duration")} value={<JobRunDuration job={detail} now={now} average={averageDuration} />} />
           <Detail label={t("Started")} value={formatTimestamp(detail.startedAt, locale)} />
           <Detail label={t("Finished")} value={formatTimestamp(detail.finishedAt, locale)} />
           <Detail label={t("Release Label")} value={describeDetails?.releaseLabel} />
@@ -176,7 +192,7 @@ function Detail({
   span = "half"
 }: {
   label: string;
-  value?: string;
+  value?: ReactNode;
   multiline?: boolean;
   span?: "half" | "full";
 }) {

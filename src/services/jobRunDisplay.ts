@@ -1,8 +1,23 @@
 import type { JobRunSummary } from "@/types/domain";
 
-export function formatJobRunDuration(job: JobRunSummary) {
-  const seconds = job.durationSeconds ?? durationFromTimestamps(job);
-  if (!seconds || seconds < 0) return "-";
+const minimumDurationSamples = 3;
+
+export function getJobRunDurationSeconds(job: JobRunSummary, now?: number) {
+  const isRunning = job.state === "RUNNING";
+  if (!isRunning && typeof job.durationSeconds === "number" && Number.isFinite(job.durationSeconds) && job.durationSeconds >= 0) {
+    return job.durationSeconds;
+  }
+  const startedAt = Date.parse(job.startedAt ?? "");
+  const start = Number.isFinite(startedAt) ? startedAt : Date.parse(job.createdAt);
+  const end = isRunning ? now : Date.parse(job.finishedAt ?? "");
+  if (end === undefined || !Number.isFinite(start) || !Number.isFinite(end)) return undefined;
+  const seconds = (end - start) / 1000;
+  if (isRunning) return Math.max(0, Math.floor(seconds));
+  return seconds >= 0 ? Math.round(seconds) : undefined;
+}
+
+export function formatDurationSeconds(seconds?: number) {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "-";
   const minutes = Math.floor(seconds / 60);
   const remainingSeconds = seconds % 60;
   if (minutes === 0) return `${remainingSeconds}s`;
@@ -25,9 +40,26 @@ export function stripJobNameTimestamp(name: string) {
   return stripped.trim().length > 0 ? stripped : name;
 }
 
-function durationFromTimestamps(job: JobRunSummary) {
-  const start = Date.parse(job.startedAt ?? job.createdAt);
-  const end = Date.parse(job.finishedAt ?? "");
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined;
-  return Math.max(0, Math.round((end - start) / 1000));
+export function jobRunDurationGroup(job: JobRunSummary) {
+  return JSON.stringify([job.virtualClusterId, stripJobNameTimestamp(job.name)]);
+}
+
+export function getJobRunDurationAverages(jobs: readonly JobRunSummary[]) {
+  const samples = new Map<string, { total: number; count: number }>();
+  for (const job of jobs) {
+    if (job.state !== "COMPLETED" || !job.name.trim()) continue;
+    const seconds = getJobRunDurationSeconds(job);
+    if (!seconds || !Number.isFinite(seconds)) continue;
+    const key = jobRunDurationGroup(job);
+    const sample = samples.get(key) ?? { total: 0, count: 0 };
+    sample.total += seconds;
+    sample.count++;
+    samples.set(key, sample);
+  }
+
+  const averages = new Map<string, number>();
+  for (const [key, { total, count }] of samples) {
+    if (count >= minimumDurationSamples) averages.set(key, total / count);
+  }
+  return averages;
 }

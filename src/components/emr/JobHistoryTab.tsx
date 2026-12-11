@@ -47,7 +47,9 @@ export function JobHistoryTab({
   const searchInputRef = useRef<RecentSearchInputHandle>(null);
   const submittedKeyword = submittedSearch.trim() || undefined;
   const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh();
-  const jobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword);
+  const history = useJobRuns(effectiveVirtualClusterId, autoRefresh, undefined);
+  const filteredJobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, Boolean(submittedKeyword));
+  const jobs = submittedKeyword ? filteredJobs : history;
 
   useEffect(() => {
     setRecentSearches(accountId ? readJobHistorySearchHistory(accountId) : []);
@@ -88,7 +90,7 @@ export function JobHistoryTab({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       {/* No PageHeader here: the workspace's first tab is already labelled
           "Job History", and the sidebar entry right above it carries the
           description a page header would repeat verbatim. What is left is a
@@ -98,6 +100,7 @@ export function JobHistoryTab({
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
         <RecentSearchInput
           ref={searchInputRef}
+          className="max-w-full min-w-0"
           value={searchInput}
           onChange={(value) => {
             setSearchInput(value);
@@ -118,7 +121,7 @@ export function JobHistoryTab({
           refreshCountdown={refreshCountdown}
         />
         <VirtualClusterSelect />
-c      </div>
+      </div>
 
       <JobRunsPanel
         virtualClusterId={effectiveVirtualClusterId}
@@ -131,6 +134,7 @@ c      </div>
         searchedJobId={submittedSearch.trim()}
         findInAwsSignal={findInAwsSignal}
         clusterJobsQuery={jobs}
+        historyJobs={history.data}
       />
     </div>
   );

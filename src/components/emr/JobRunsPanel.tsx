@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
 import { JobDetailAction } from "@/components/emr/JobDetailAction";
+import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
 import {
   useCancelJobRun,
   useJobRuns,
@@ -19,12 +20,17 @@ import { isLikelyEmrJobRunId } from "@/services/emrJobId";
 import { emrService } from "@/services/emrService";
 import { formatAppError, formatJobHistoryError } from "@/services/appErrorMessage";
 import { JOB_HISTORY_PAGE_SIZE, SUBMISSION_HISTORY_LIMIT } from "@/services/jobHistoryConstants";
-import { formatJobRunDuration } from "@/services/jobRunDisplay";
+import { getJobRunDurationAverages, jobRunDurationGroup } from "@/services/jobRunDisplay";
 import { describeJobToStartJobPayload, isSparkSubmitDescribe } from "@/services/startJobPayload";
 import { useSessionStore } from "@/stores/sessionStore";
 import type { JobRunSummary } from "@/types/domain";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+
+const nameColumn = "hidden @[28rem]/job-runs:table-cell";
+const stateColumn = "hidden @[48rem]/job-runs:table-cell";
+const createdColumn = "hidden @[56rem]/job-runs:table-cell";
+const durationColumn = "hidden @[62rem]/job-runs:table-cell";
 
 export function JobRunsPanel({
   virtualClusterId,
@@ -41,6 +47,7 @@ export function JobRunsPanel({
   findInAwsSignal,
   submittedOnly = false,
   clusterJobsQuery,
+  historyJobs,
   submissionJobsQuery,
   onSubmissionStarted,
   onOpenSubmit,
@@ -62,6 +69,7 @@ export function JobRunsPanel({
   findInAwsSignal?: number;
   submittedOnly?: boolean;
   clusterJobsQuery?: JobRunsQuery;
+  historyJobs?: readonly JobRunSummary[];
   submissionJobsQuery?: JobRunsQuery;
   onSubmissionStarted?: () => void;
   onOpenSubmit?: () => void;
@@ -120,6 +128,8 @@ export function JobRunsPanel({
   const visibleJobs = submittedOnly
     ? allJobs
     : allJobs.slice((page - 1) * JOB_HISTORY_PAGE_SIZE, page * JOB_HISTORY_PAGE_SIZE);
+  const now = useJobRunClock(visibleJobs.some((job) => job.state === "RUNNING"));
+  const averages = useMemo(() => getJobRunDurationAverages(historyJobs ?? []), [historyJobs]);
   const canFindInAws = Boolean(
     !submittedOnly && showFindInAws && searchedJobId && allJobs.length === 0 && isLikelyEmrJobRunId(searchedJobId)
   );
@@ -193,7 +203,7 @@ export function JobRunsPanel({
   }
 
   return (
-    <div className={cn("flex min-h-0 flex-col gap-2", className)}>
+    <div className={cn("flex min-h-0 min-w-0 flex-col gap-2", className)}>
       {title || showAutoRefreshControl ? (
         <div className="flex shrink-0 items-center justify-between gap-2">
           {title ? (
@@ -235,35 +245,36 @@ export function JobRunsPanel({
         </p>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border">
+      <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border">
         <div className="min-h-0 flex-1 overflow-auto">
-          <Table>
+          <Table className="table-fixed">
             <TableHeader>
-              <TableRow>
-                <TableHead>{t("Job Name")}</TableHead>
-                <TableHead>{t("State")}</TableHead>
-                <TableHead>{t("Created Time")}</TableHead>
-                <TableHead>{t("Duration")}</TableHead>
-                <TableHead className="w-[360px] min-w-[360px] text-left">{t("Actions")}</TableHead>
+              <TableRow className="[&>th]:px-3">
+                <TableHead className={cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
+                <TableHead className={cn(stateColumn, "w-36")}>{t("State")}</TableHead>
+                <TableHead className={cn(createdColumn, "w-48")}>{t("Created Time")}</TableHead>
+                <TableHead className={cn(durationColumn, "w-28")}>{t("Duration")}</TableHead>
+                <TableHead className="w-48 @[44rem]/job-runs:w-[22rem]">{t("Actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {visibleJobs.map((job) => (
-                <TableRow key={job.id}>
-                  <TableCell className="font-medium">{job.name}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={job.state === "FAILED" ? "destructive" : job.state === "RUNNING" ? "default" : "secondary"}
-                    >
-                      {job.state}
-                    </Badge>
+                <TableRow key={job.id} className="[&>td]:px-3 [&>td]:py-2">
+                  <TableCell className={nameColumn}>
+                    <div className="truncate font-medium" title={job.name}>{job.name}</div>
                   </TableCell>
-                  <TableCell>{new Date(job.createdAt).toLocaleString(localeTag(locale))}</TableCell>
-                  <TableCell>{formatJobRunDuration(job)}</TableCell>
-                  <TableCell className="w-[360px] min-w-[360px]">
-                    <div className="flex justify-start gap-2">
+                  <TableCell className={stateColumn}>
+                    <JobStateBadge state={job.state} />
+                  </TableCell>
+                  <TableCell className={cn(createdColumn, "truncate")}>{new Date(job.createdAt).toLocaleString(localeTag(locale))}</TableCell>
+                  <TableCell className={durationColumn}>
+                    <JobRunDuration job={job} now={now} average={averages.get(jobRunDurationGroup(job))} />
+                  </TableCell>
+                  <TableCell aria-label={job.name}>
+                    <div className="flex flex-wrap items-center gap-1 [&>button]:px-2">
                       <JobDetailAction
                         job={job}
+                        averageDuration={averages.get(jobRunDurationGroup(job))}
                         open={detailJobId === job.id}
                         onOpenChange={(open) => setDetailJobId(open ? job.id : undefined)}
                       />
@@ -357,7 +368,7 @@ export function JobRunsPanel({
           </Table>
         </div>
         {!submittedOnly ? (
-          <div className="flex shrink-0 items-center justify-between border-t px-4 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
             <p className="text-sm text-muted-foreground">
               {t("Page {page} of {pageCount}", { page, pageCount })}
             </p>
@@ -378,6 +389,18 @@ export function JobRunsPanel({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function JobStateBadge({ state }: { state: JobRunSummary["state"] }) {
+  return (
+    <Badge
+      variant={state === "FAILED" ? "destructive" : state === "RUNNING" ? "default" : "secondary"}
+      className="block w-fit max-w-full truncate"
+      title={state}
+    >
+      {state}
+    </Badge>
   );
 }
 

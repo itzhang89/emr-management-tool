@@ -16,6 +16,8 @@ const jobHistory: TranslationDictionary = {
   State: "状态",
   "Created Time": "创建时间",
   Duration: "耗时",
+  "Estimated from submission time": "从提交时间起估算",
+  "Longer than usual · historical average {duration}": "耗时偏长 · 历史平均 {duration}",
   Actions: "操作",
   "Latest {count} jobs submitted from this app for the selected virtual cluster.":
     "本应用为所选虚拟集群最近提交的 {count} 个作业。",
