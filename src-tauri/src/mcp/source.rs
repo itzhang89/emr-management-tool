@@ -102,8 +102,14 @@ impl JobDataSource for AppJobDataSource {
         for account in accounts {
             // 1. Local cache first. Job ids are matched exactly; no prefix
             //    matching is allowed anywhere.
-            if let Ok(history) =
-                repository::list_job_history(&pool, Some(&account.id), None, None).await
+            if let Ok(history) = repository::list_job_history(
+                &pool,
+                Some(&account.id),
+                Some(&account.region),
+                None,
+                None,
+            )
+            .await
             {
                 if let Some(job) = history.into_iter().find(|job| job.id == job_id) {
                     return Ok(FoundJob {

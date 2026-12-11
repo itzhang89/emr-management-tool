@@ -15,7 +15,6 @@ use tauri::AppHandle;
 
 const MAX_CONFIGURATION_DEPTH: usize = 32;
 const MAX_EMR_PAGINATION_PAGES: usize = 100;
-const DEFAULT_JOB_RUN_SYNC_DAYS: i32 = 7;
 const EMR_JOB_NAME_MESSAGE: &str =
     "Job name can only contain letters, numbers, dot, hyphen, underscore, slash, or #. Replace spaces with hyphens or underscores.";
 
@@ -83,19 +82,15 @@ pub async fn list_virtual_clusters(
 }
 
 #[tauri::command]
-pub async fn list_job_runs(
-    app: AppHandle,
-    _request: JobRunRequest,
-) -> AppResult<Vec<JobRunSummary>> {
-    let request = _request;
-    let runtime = runtime_for_context(
-        &app,
-        AwsCommandContext {
-            account_id: request.account_id.clone(),
-        },
-    )
-    .await?;
+pub async fn list_job_runs(request: JobRunRequest) -> AppResult<Vec<JobRunSummary>> {
     let pool = repository::pool().await?;
+    let account = match request.account_id.as_deref() {
+        Some(id) => repository::get_aws_account(&pool, id).await?,
+        None => repository::active_aws_account(&pool).await?,
+    };
+    let Some(account) = account else {
+        return Ok(Vec::new());
+    };
     let keyword = request
         .keyword
         .as_deref()
@@ -105,7 +100,8 @@ pub async fn list_job_runs(
     // Local-first: never block the UI on AWS pagination. Callers trigger sync_job_runs separately.
     repository::list_job_history(
         &pool,
-        Some(&runtime.account.id),
+        Some(&account.id),
+        Some(&account.region),
         virtual_cluster_id.as_deref(),
         keyword,
     )
@@ -135,34 +131,14 @@ pub async fn sync_job_runs(app: AppHandle, request: JobRunRequest) -> AppResult<
         return Ok(0);
     }
 
-    let pool = repository::pool().await?;
-    let created_after = resolve_sync_created_after(
-        &pool,
-        &runtime.account.id,
-        &virtual_cluster_id,
+    super::emr_job_sync::sync(
+        app,
+        runtime,
+        virtual_cluster_id,
         request.created_after_days,
-    )
-    .await?;
-    let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
-    let synced_jobs = sync_job_runs_pages(
-        &client,
-        &pool,
-        &runtime.account.id,
-        &runtime.account.region,
-        &virtual_cluster_id,
-        created_after,
         request.max_results,
     )
-    .await?;
-    repository::prune_job_history(&pool, Some(&runtime.account.id)).await?;
-    diagnostics::append_log_line(
-        "INFO",
-        &format!(
-            "Synced {synced_jobs} job run(s) from AWS for virtual cluster {virtual_cluster_id} in region {}.",
-            runtime.account.region
-        ),
-    );
-    Ok(synced_jobs)
+    .await
 }
 
 #[tauri::command]
@@ -212,42 +188,35 @@ pub async fn describe_job_run(app: AppHandle, request: JobRunRequest) -> AppResu
     let runtime = runtime_for_context(&app, AwsCommandContext { account_id }).await?;
 
     let pool = repository::pool().await?;
-    let Some(virtual_cluster_id) = normalized_virtual_cluster_id(request.virtual_cluster_id) else {
-        return repository::list_job_history(&pool, Some(&runtime.account.id), None, None)
-            .await?
-            .into_iter()
-            .find(|job| job.id == id)
-            .ok_or_else(|| {
-                AppError::validation(format!("Job {id} was not found in local history."))
-            });
+    let virtual_cluster_id = normalized_virtual_cluster_id(request.virtual_cluster_id);
+    let cached = repository::get_job_history(&pool, &id)
+        .await?
+        .filter(|job| {
+            job.account_id.as_deref() == Some(runtime.account.id.as_str())
+                && job.region.as_deref() == Some(runtime.account.region.as_str())
+                && virtual_cluster_id
+                    .as_ref()
+                    .is_none_or(|id| &job.virtual_cluster_id == id)
+        });
+    let Some(virtual_cluster_id) = virtual_cluster_id else {
+        return cached.ok_or_else(|| {
+            AppError::validation(format!("Job {id} was not found in local history."))
+        });
     };
+    if let Some(job) = cached.filter(|job| is_terminal_job_state(&job.state)) {
+        return Ok(job);
+    }
 
     let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
-    let response = client
-        .describe_job_run()
-        .id(&id)
-        .virtual_cluster_id(&virtual_cluster_id)
-        .send()
-        .await
-        .map_err(|error| {
-            AppError::aws_for_account_sdk("emr-containers", runtime.account.id.clone(), error)
-        })?;
-    let job_run = response
-        .job_run()
-        .ok_or_else(|| AppError::validation(format!("Job {id} was not returned by EMR.")))?;
-    let account_id = runtime.account.id.clone();
-    let region = runtime.account.region.clone();
-    let mut job = map_job_run(job_run, Some(account_id.clone()), Some(region));
-    if let Some(existing) =
-        repository::list_job_history(&pool, Some(&account_id), Some(&virtual_cluster_id), None)
-            .await?
-            .into_iter()
-            .find(|existing| existing.id == id)
-    {
-        job.source_request = existing.source_request.or(job.source_request);
-    }
-    repository::upsert_job_history(&pool, &job).await?;
-    Ok(job)
+    let job = fetch_job_run(
+        &client,
+        &id,
+        &virtual_cluster_id,
+        &runtime.account.id,
+        &runtime.account.region,
+    )
+    .await?;
+    store_and_read_job_run(&pool, job).await
 }
 
 #[tauri::command]
@@ -311,10 +280,7 @@ pub async fn start_job_run(
     };
 
     let pool = repository::pool().await?;
-    repository::upsert_job_history(&pool, &job).await?;
-    repository::prune_submission_history(&pool, job.account_id.as_deref()).await?;
-
-    Ok(job)
+    store_and_read_job_run(&pool, job).await
 }
 
 #[tauri::command]
@@ -338,39 +304,35 @@ pub async fn cancel_job_run(app: AppHandle, request: JobRunRequest) -> AppResult
         })?;
 
     let pool = repository::pool().await?;
-    let mut job = repository::list_job_history(
-        &pool,
-        Some(&runtime.account.id),
-        Some(&virtual_cluster_id),
-        None,
-    )
-    .await?
-    .into_iter()
-    .find(|job| job.id == id)
-    .unwrap_or_else(|| JobRunSummary {
-        id: id.clone(),
-        name: id.clone(),
-        state: "CANCELLED".to_string(),
-        account_id: Some(runtime.account.id.clone()),
-        region: Some(runtime.account.region.clone()),
-        virtual_cluster_id: virtual_cluster_id.clone(),
-        virtual_cluster_name: None,
-        created_at: Utc::now().to_rfc3339(),
-        started_at: None,
-        finished_at: None,
-        duration_seconds: None,
-        source_request: None,
-        describe_details: None,
-    });
-    job.state = "CANCELLED".to_string();
-    job.finished_at = Some(Utc::now().to_rfc3339());
-    job.duration_seconds = duration_seconds(
-        job.started_at.as_deref().unwrap_or(&job.created_at),
-        job.finished_at.as_deref(),
-    );
-    repository::upsert_job_history(&pool, &job).await?;
-
-    Ok(job)
+    let mut job = repository::get_job_history(&pool, &id)
+        .await?
+        .filter(|job| {
+            job.account_id.as_deref() == Some(runtime.account.id.as_str())
+                && job.region.as_deref() == Some(runtime.account.region.as_str())
+                && job.virtual_cluster_id == virtual_cluster_id
+        })
+        .unwrap_or_else(|| JobRunSummary {
+            id: id.clone(),
+            name: id,
+            state: "CANCEL_PENDING".to_string(),
+            account_id: Some(runtime.account.id.clone()),
+            region: Some(runtime.account.region.clone()),
+            virtual_cluster_id,
+            virtual_cluster_name: None,
+            created_at: Utc::now().to_rfc3339(),
+            started_at: None,
+            finished_at: None,
+            duration_seconds: None,
+            source_request: None,
+            describe_details: None,
+        });
+    if is_terminal_job_state(&job.state) {
+        return Ok(job);
+    }
+    job.state = "CANCEL_PENDING".to_string();
+    job.finished_at = None;
+    job.duration_seconds = None;
+    store_and_read_job_run(&pool, job).await
 }
 
 fn build_job_driver(request: &StartJobRunRequest) -> AppResult<JobDriver> {
@@ -554,127 +516,7 @@ fn normalized_virtual_cluster_id(virtual_cluster_id: Option<String>) -> Option<S
     })
 }
 
-fn normalize_created_after_days(days: Option<i32>) -> i32 {
-    match days {
-        Some(d @ (7 | 15 | 30)) => d,
-        Some(value) if value > 0 => value.min(30),
-        _ => DEFAULT_JOB_RUN_SYNC_DAYS,
-    }
-}
-
-async fn resolve_sync_created_after(
-    pool: &sqlx::SqlitePool,
-    account_id: &str,
-    virtual_cluster_id: &str,
-    created_after_days: Option<i32>,
-) -> AppResult<aws_smithy_types::DateTime> {
-    if created_after_days.is_some() {
-        let days = normalize_created_after_days(created_after_days);
-        return Ok(aws_smithy_types::DateTime::from_secs(
-            (Utc::now() - chrono::Duration::days(days as i64)).timestamp(),
-        ));
-    }
-
-    if let Some(earliest) =
-        repository::earliest_non_terminal_created_at(pool, account_id, virtual_cluster_id).await?
-    {
-        if let Some(datetime) = rfc3339_to_aws_datetime(&earliest) {
-            diagnostics::append_log_line(
-                "INFO",
-                &format!(
-                    "Adaptive job-run sync for {virtual_cluster_id}: createdAfter from earliest non-terminal job at {earliest}."
-                ),
-            );
-            return Ok(datetime);
-        }
-        diagnostics::append_log_line(
-            "WARN",
-            &format!(
-                "Could not parse earliest non-terminal created_at '{earliest}' for {virtual_cluster_id}; falling back to {DEFAULT_JOB_RUN_SYNC_DAYS}-day window."
-            ),
-        );
-    }
-
-    Ok(aws_smithy_types::DateTime::from_secs(
-        (Utc::now() - chrono::Duration::days(DEFAULT_JOB_RUN_SYNC_DAYS as i64)).timestamp(),
-    ))
-}
-
-fn rfc3339_to_aws_datetime(value: &str) -> Option<aws_smithy_types::DateTime> {
-    // Parse as offset-aware RFC3339, then use the absolute UTC instant for AWS.
-    let parsed = chrono::DateTime::parse_from_rfc3339(value.trim()).ok()?;
-    Some(aws_smithy_types::DateTime::from_secs(parsed.timestamp()))
-}
-
-async fn sync_job_runs_pages(
-    client: &aws_sdk_emrcontainers::Client,
-    pool: &sqlx::SqlitePool,
-    account_id: &str,
-    region: &str,
-    virtual_cluster_id: &str,
-    created_after: aws_smithy_types::DateTime,
-    max_results: Option<i32>,
-) -> AppResult<usize> {
-    let mut synced_jobs = 0usize;
-    let mut next_token: Option<String> = None;
-    let mut pages = 0usize;
-
-    loop {
-        pages += 1;
-        if pages > MAX_EMR_PAGINATION_PAGES {
-            diagnostics::append_log_line(
-                "WARN",
-                &format!(
-                    "Stopped ListJobRuns pagination after reaching the page limit for virtual cluster {virtual_cluster_id}."
-                ),
-            );
-            break;
-        }
-
-        let request_token = next_token.clone();
-        let mut operation = client
-            .list_job_runs()
-            .virtual_cluster_id(virtual_cluster_id)
-            .created_after(created_after);
-        if let Some(token) = request_token.as_deref() {
-            operation = operation.next_token(token);
-        }
-        if let Some(max_results) = max_results {
-            operation = operation.max_results(max_results);
-        }
-
-        let response = operation.send().await.map_err(|error| {
-            let app_error =
-                AppError::aws_for_account_sdk("emr-containers", account_id.to_string(), error);
-            diagnostics::log_aws_failure(
-                "emr-containers",
-                "ListJobRuns",
-                Some(account_id),
-                &app_error.message,
-            );
-            app_error
-        })?;
-
-        let page_jobs: Vec<JobRunSummary> = response
-            .job_runs()
-            .iter()
-            .map(|job| map_job_run(job, Some(account_id.to_string()), Some(region.to_string())))
-            .collect();
-        synced_jobs += page_jobs.len();
-        for job in &page_jobs {
-            repository::upsert_job_history(pool, job).await?;
-        }
-
-        next_token = normalize_pagination_token(response.next_token());
-        if !should_continue_pagination(&next_token, &request_token) {
-            break;
-        }
-    }
-
-    Ok(synced_jobs)
-}
-
-fn normalize_pagination_token(token: Option<&str>) -> Option<String> {
+pub(super) fn normalize_pagination_token(token: Option<&str>) -> Option<String> {
     token
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -868,32 +710,48 @@ fn map_job_driver(
 }
 
 fn is_active_job_state(state: &str) -> bool {
-    matches!(state, "PENDING" | "SUBMITTED" | "RUNNING")
+    matches!(
+        state,
+        "PENDING" | "SUBMITTED" | "RUNNING" | "CANCEL_PENDING"
+    )
 }
 
-async fn refresh_job_run_from_aws(
+fn is_terminal_job_state(state: &str) -> bool {
+    matches!(state, "COMPLETED" | "FAILED" | "CANCELLED")
+}
+
+pub(super) async fn fetch_job_run(
     client: &aws_sdk_emrcontainers::Client,
     id: &str,
     virtual_cluster_id: &str,
     account_id: &str,
     region: &str,
-    source_request: Option<StartJobRunRequest>,
-) -> Option<JobRunSummary> {
+) -> AppResult<JobRunSummary> {
     let response = client
         .describe_job_run()
         .id(id)
         .virtual_cluster_id(virtual_cluster_id)
         .send()
         .await
-        .ok()?;
-    let job_run = response.job_run()?;
-    let mut refreshed = map_job_run(
+        .map_err(|error| AppError::aws_for_account_sdk("emr-containers", account_id, error))?;
+    let job_run = response
+        .job_run()
+        .ok_or_else(|| AppError::validation(format!("Job {id} was not returned by EMR.")))?;
+    Ok(map_job_run(
         job_run,
         Some(account_id.to_string()),
         Some(region.to_string()),
-    );
-    refreshed.source_request = source_request;
-    Some(refreshed)
+    ))
+}
+
+async fn store_and_read_job_run(
+    pool: &sqlx::SqlitePool,
+    job: JobRunSummary,
+) -> AppResult<JobRunSummary> {
+    repository::upsert_job_history(pool, &job).await?;
+    Ok(repository::get_job_history(pool, &job.id)
+        .await?
+        .unwrap_or(job))
 }
 
 async fn refresh_active_submission_jobs(
@@ -915,31 +773,22 @@ async fn refresh_active_submission_jobs(
         let client = client.clone();
         let id = job.id.clone();
         let virtual_cluster_id = job.virtual_cluster_id.clone();
-        let source_request = job.source_request.clone();
         let account_id = account_id.to_string();
         let region = region.to_string();
         let semaphore = semaphore.clone();
         join_set.spawn(async move {
             let _permit = semaphore.acquire().await.ok();
-            let refreshed = refresh_job_run_from_aws(
-                &client,
-                &id,
-                &virtual_cluster_id,
-                &account_id,
-                &region,
-                source_request,
-            )
-            .await;
+            let refreshed =
+                fetch_job_run(&client, &id, &virtual_cluster_id, &account_id, &region).await;
             (index, refreshed)
         });
     }
 
     while let Some(result) = join_set.join_next().await {
-        let Ok((index, Some(refreshed))) = result else {
+        let Ok((index, Ok(refreshed))) = result else {
             continue;
         };
-        repository::upsert_job_history(pool, &refreshed).await?;
-        jobs[index] = refreshed;
+        jobs[index] = store_and_read_job_run(pool, refreshed).await?;
     }
 
     Ok(())

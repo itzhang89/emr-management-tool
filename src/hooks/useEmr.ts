@@ -1,7 +1,9 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
+import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { formatAppError, isAwsThrottleError } from "@/services/appErrorMessage";
 import { emrService } from "@/services/emrService";
@@ -43,7 +45,9 @@ export function useJobRuns(
   enabled = true,
   createdAfterDays?: number
 ) {
-  const accountId = useActiveAccountId();
+  const activeAccount = useActiveAwsAccount();
+  const accountId = activeAccount.data?.id;
+  const region = activeAccount.data?.region;
   const queryClient = useQueryClient();
   const normalizedVirtualClusterId = virtualClusterId?.trim() || undefined;
   const normalizedKeyword = keyword?.trim() || undefined;
@@ -51,7 +55,7 @@ export function useJobRuns(
   const throttleUntilRef = useRef(0);
 
   const query = useQuery({
-    queryKey: ["job-runs", accountId, normalizedVirtualClusterId, normalizedKeyword, createdAfterDays],
+    queryKey: ["job-runs", accountId, normalizedVirtualClusterId, normalizedKeyword, createdAfterDays, region],
     queryFn: () =>
       emrService.listJobRuns(normalizedVirtualClusterId, accountId, normalizedKeyword, createdAfterDays),
     enabled: enabled && Boolean(accountId),
@@ -60,6 +64,37 @@ export function useJobRuns(
     // Local reads only; AWS sync runs in a separate effect so the table stays interactive.
     refetchInterval: false
   });
+
+  useEffect(() => {
+    if (!enabled || !accountId || !normalizedVirtualClusterId || !isTauriRuntime()) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const subscription = listen<{ accountId: string; region: string; virtualClusterId: string }>(
+      "job-runs-changed",
+      ({ payload }) => {
+        if (
+          cancelled ||
+          payload.accountId !== accountId ||
+          payload.region !== region ||
+          payload.virtualClusterId !== normalizedVirtualClusterId ||
+          timer
+        ) return;
+        timer = setTimeout(() => {
+          timer = undefined;
+          void queryClient.invalidateQueries({
+            queryKey: ["job-runs", accountId, normalizedVirtualClusterId]
+          });
+        }, 150);
+      }
+    ).catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      void subscription.then((unlisten) => unlisten?.());
+    };
+  }, [accountId, enabled, normalizedVirtualClusterId, queryClient, region]);
 
   useEffect(() => {
     if (!enabled || !accountId || !normalizedVirtualClusterId || normalizedKeyword) {
@@ -133,7 +168,8 @@ export function useJobRuns(
     enabled,
     normalizedKeyword,
     normalizedVirtualClusterId,
-    queryClient
+    queryClient,
+    region
   ]);
 
   return {

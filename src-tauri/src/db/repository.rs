@@ -461,6 +461,7 @@ pub async fn delete_template(pool: &SqlitePool, table: &str, id: &str) -> AppRes
 pub async fn list_job_history(
     pool: &SqlitePool,
     account_id: Option<&str>,
+    region: Option<&str>,
     virtual_cluster_id: Option<&str>,
     keyword: Option<&str>,
 ) -> AppResult<Vec<JobRunSummary>> {
@@ -471,19 +472,23 @@ pub async fn list_job_history(
         "select payload from job_history
          where (?1 is null or account_id = ?1)
            and (?2 is null or virtual_cluster_id = ?2)
-           and created_at >= ?3
+           and (unixepoch(created_at) >= unixepoch(?3)
+             or unixepoch(json_extract(payload, '$.finishedAt')) >= unixepoch(?3)
+             or json_extract(payload, '$.state') in ('PENDING', 'SUBMITTED', 'RUNNING', 'CANCEL_PENDING'))
+           and (?5 is null or region = ?5)
            and (
              ?4 is null
              or lower(id) like ?4
              or lower(json_extract(payload, '$.name')) like ?4
              or lower(json_extract(payload, '$.state')) like ?4
            )
-         order by created_at desc",
+         order by julianday(created_at) desc",
     )
     .bind(account_id)
     .bind(virtual_cluster_id)
     .bind(cutoff)
     .bind(keyword_pattern)
+    .bind(region)
     .fetch_all(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
@@ -493,31 +498,94 @@ pub async fn list_job_history(
         .collect()
 }
 
-/// Earliest `created_at` among jobs that are not COMPLETED/FAILED, within retention.
-/// Timestamps are stored/compared as RFC3339 (UTC offset preserved); callers should
-/// convert with timezone-aware parsers before talking to AWS.
-pub async fn earliest_non_terminal_created_at(
+pub async fn list_active_job_runs(
     pool: &SqlitePool,
     account_id: &str,
+    region: &str,
     virtual_cluster_id: &str,
-) -> AppResult<Option<String>> {
-    let cutoff = job_history_cutoff();
-    let row = sqlx::query(
-        "select min(created_at) as earliest
-         from job_history
-         where account_id = ?1
-           and virtual_cluster_id = ?2
-           and created_at >= ?3
-           and lower(coalesce(json_extract(payload, '$.state'), '')) not in ('completed', 'failed')",
+) -> AppResult<Vec<JobRunSummary>> {
+    let rows = sqlx::query(
+        "select payload from job_history
+         where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
+           and json_extract(payload, '$.state') in ('PENDING', 'SUBMITTED', 'RUNNING', 'CANCEL_PENDING')
+         order by julianday(created_at) desc",
     )
     .bind(account_id)
+    .bind(region)
     .bind(virtual_cluster_id)
-    .bind(cutoff)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
+    rows.into_iter()
+        .map(|row| from_payload(row.get::<String, _>("payload")))
+        .collect()
+}
 
-    Ok(row.and_then(|row| row.get::<Option<String>, _>("earliest")))
+pub async fn job_run_coverage(
+    pool: &SqlitePool,
+    account_id: &str,
+    region: &str,
+    virtual_cluster_id: &str,
+) -> AppResult<Vec<(i64, i64)>> {
+    sqlx::query_as(
+        "select start_at, end_at from job_run_coverage
+         where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
+         order by end_at desc",
+    )
+    .bind(account_id)
+    .bind(region)
+    .bind(virtual_cluster_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))
+}
+
+pub async fn record_job_run_coverage(
+    pool: &SqlitePool,
+    account_id: &str,
+    region: &str,
+    virtual_cluster_id: &str,
+    start: i64,
+    end: i64,
+) -> AppResult<()> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    let merged = sqlx::query_as::<_, (i64, i64)>(
+        "delete from job_run_coverage
+         where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
+           and start_at <= ?5 and end_at >= ?4
+         returning start_at, end_at",
+    )
+    .bind(account_id)
+    .bind(region)
+    .bind(virtual_cluster_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    let (start, end) = merged
+        .into_iter()
+        .fold((start, end), |(start, end), (left, right)| {
+            (start.min(left), end.max(right))
+        });
+    sqlx::query(
+        "insert into job_run_coverage (account_id, region, virtual_cluster_id, start_at, end_at)
+         values (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(account_id)
+    .bind(region)
+    .bind(virtual_cluster_id)
+    .bind(start)
+    .bind(end)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    tx.commit()
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))
 }
 
 pub async fn list_submission_history(
@@ -531,9 +599,9 @@ pub async fn list_submission_history(
         "select payload from job_history
          where (?1 is null or account_id = ?1)
            and (?2 is null or virtual_cluster_id = ?2)
-           and created_at >= ?3
+           and unixepoch(created_at) >= unixepoch(?3)
            and json_extract(payload, '$.sourceRequest') is not null
-         order by created_at desc
+         order by julianday(created_at) desc
          limit ?4",
     )
     .bind(account_id)
@@ -626,56 +694,53 @@ async fn prune_mcp_audit(pool: &SqlitePool) -> AppResult<()> {
 }
 
 pub async fn prune_job_history(pool: &SqlitePool, account_id: Option<&str>) -> AppResult<()> {
-    let cutoff = job_history_cutoff();
     sqlx::query(
         "delete from job_history
          where (?1 is null or account_id = ?1)
-           and created_at < ?2",
+           and unixepoch(created_at) < unixepoch(?2)
+           and coalesce(unixepoch(json_extract(payload, '$.finishedAt')), 0) < unixepoch(?2)
+           and json_extract(payload, '$.state') in ('COMPLETED', 'FAILED', 'CANCELLED')",
     )
     .bind(account_id)
-    .bind(cutoff)
+    .bind(job_history_cutoff())
     .execute(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
-    prune_submission_history(pool, account_id).await
-}
-
-pub async fn prune_submission_history(
-    pool: &SqlitePool,
-    account_id: Option<&str>,
-) -> AppResult<()> {
     sqlx::query(
-        "delete from job_history
-         where (?1 is null or account_id = ?1)
-           and json_extract(payload, '$.sourceRequest') is not null
-           and id not in (
-             select id from job_history
-             where (?1 is null or account_id = ?1)
-               and json_extract(payload, '$.sourceRequest') is not null
-             order by created_at desc
-             limit ?2
-           )",
+        "delete from job_run_coverage
+         where (?1 is null or account_id = ?1) and end_at <= unixepoch(?2)",
     )
     .bind(account_id)
-    .bind(SUBMISSION_HISTORY_LIMIT)
+    .bind(job_history_cutoff())
     .execute(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
     Ok(())
 }
 
-pub async fn upsert_job_history(pool: &SqlitePool, job: &JobRunSummary) -> AppResult<()> {
-    let mut job = job.clone();
-    if job.source_request.is_none() {
-        if let Some(existing) = get_job_history(pool, &job.id).await? {
-            job.source_request = existing.source_request;
-        }
-    }
+pub async fn upsert_job_history(pool: &SqlitePool, job: &JobRunSummary) -> AppResult<bool> {
     let payload =
-        serde_json::to_string(&job).map_err(|error| AppError::storage(error.to_string()))?;
-    sqlx::query(
-        "insert into job_history (id, account_id, region, virtual_cluster_id, created_at, payload) values (?1, ?2, ?3, ?4, ?5, ?6)
-         on conflict(id) do update set account_id = excluded.account_id, region = excluded.region, virtual_cluster_id = excluded.virtual_cluster_id, created_at = excluded.created_at, payload = excluded.payload",
+        serde_json::to_string(job).map_err(|error| AppError::storage(error.to_string()))?;
+    let result = sqlx::query(
+        "insert into job_history (id, account_id, region, virtual_cluster_id, created_at, payload)
+         values (?1, ?2, ?3, ?4, ?5, ?6)
+         on conflict(id) do update set
+           account_id = excluded.account_id,
+           region = excluded.region,
+           virtual_cluster_id = excluded.virtual_cluster_id,
+           created_at = excluded.created_at,
+           payload = case
+             when json_extract(excluded.payload, '$.sourceRequest') is null
+               and json_extract(job_history.payload, '$.sourceRequest') is not null
+             then json_set(excluded.payload, '$.sourceRequest', json_extract(job_history.payload, '$.sourceRequest'))
+             else excluded.payload
+           end
+         where coalesce(json_extract(job_history.payload, '$.state'), '') not in ('COMPLETED', 'FAILED', 'CANCELLED')
+           and (json_extract(job_history.payload, '$.state') is not 'CANCEL_PENDING'
+             or json_extract(excluded.payload, '$.state') in ('CANCEL_PENDING', 'COMPLETED', 'FAILED', 'CANCELLED'))
+           and not (json_extract(excluded.payload, '$.state') is 'SUBMITTED'
+             and json_extract(excluded.payload, '$.sourceRequest') is not null
+             and json_extract(excluded.payload, '$.describeDetails') is null)",
     )
     .bind(&job.id)
     .bind(&job.account_id)
@@ -686,7 +751,30 @@ pub async fn upsert_job_history(pool: &SqlitePool, job: &JobRunSummary) -> AppRe
     .execute(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
-    Ok(())
+    if result.rows_affected() > 0 {
+        return Ok(true);
+    }
+    // StartJobRun may return after a concurrent list has already saved the AWS state.
+    // Attach the local submission settings without replacing the saved AWS data.
+    let Some(source_request) = &job.source_request else {
+        return Ok(false);
+    };
+    let source = serde_json::to_string(source_request)
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    let result = sqlx::query(
+        "update job_history set payload = json_set(payload, '$.sourceRequest', json(?5))
+         where id = ?1 and account_id is ?2 and region is ?3 and virtual_cluster_id is ?4
+           and json_extract(payload, '$.sourceRequest') is null",
+    )
+    .bind(&job.id)
+    .bind(&job.account_id)
+    .bind(&job.region)
+    .bind(&job.virtual_cluster_id)
+    .bind(source)
+    .execute(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn list_aws_accounts(pool: &SqlitePool) -> AppResult<Vec<AwsAccount>> {
@@ -768,6 +856,11 @@ async fn migrate(pool: &SqlitePool) -> AppResult<()> {
         "create table if not exists application_templates (id text primary key, name text not null, payload text not null)",
         "create table if not exists resource_templates (id text primary key, name text not null, payload text not null)",
         "create table if not exists job_history (id text primary key, account_id text, region text, virtual_cluster_id text, created_at text not null, payload text not null)",
+        "create table if not exists job_run_coverage (
+            account_id text not null, region text not null, virtual_cluster_id text not null,
+            start_at integer not null, end_at integer not null,
+            primary key (account_id, region, virtual_cluster_id, start_at)
+        )",
         "create table if not exists aws_accounts (id text primary key, name text not null, region text not null, is_active integer not null default 0, payload text not null)",
         "create table if not exists mcp_audit (id text primary key, timestamp text not null, status text not null, tool text not null, client text, duration_ms integer not null, args_json text not null default '{}', result_json text not null default '{}', error text, provider_id text, model_id text)",
         JOB_CONFIG_TEMPLATES_SCHEMA,
@@ -871,8 +964,8 @@ fn from_payload<T: serde::de::DeserializeOwned>(payload: String) -> AppResult<T>
 #[cfg(test)]
 mod tests {
     use super::{
-        earliest_non_terminal_created_at, list_job_history, list_submission_history, migrate,
-        prune_submission_history, upsert_job_history,
+        list_active_job_runs, list_job_history, list_submission_history, migrate,
+        prune_job_history, upsert_job_history,
     };
     use crate::models::{
         JarApplicationConfig, JobDriverRequest, JobRunSummary, SparkResourceConfig,
@@ -1197,15 +1290,21 @@ mod tests {
         .await
         .expect("insert other cluster job");
 
-        let by_state = list_job_history(&pool, Some("acct-1"), Some("vc-1"), Some("failed"))
+        let by_state = list_job_history(&pool, Some("acct-1"), None, Some("vc-1"), Some("failed"))
             .await
             .expect("search failed jobs");
-        let by_name = list_job_history(&pool, Some("acct-1"), Some("vc-1"), Some("daily"))
+        let by_name = list_job_history(&pool, Some("acct-1"), None, Some("vc-1"), Some("daily"))
             .await
             .expect("search by name");
-        let by_id = list_job_history(&pool, Some("acct-1"), Some("vc-1"), Some("job-running"))
-            .await
-            .expect("search by id");
+        let by_id = list_job_history(
+            &pool,
+            Some("acct-1"),
+            None,
+            Some("vc-1"),
+            Some("job-running"),
+        )
+        .await
+        .expect("search by id");
 
         assert_eq!(
             by_state
@@ -1240,9 +1339,10 @@ mod tests {
         )
         .await
         .expect("insert completed job");
-        let by_running = list_job_history(&pool, Some("acct-1"), Some("vc-1"), Some("running"))
-            .await
-            .expect("search running");
+        let by_running =
+            list_job_history(&pool, Some("acct-1"), None, Some("vc-1"), Some("running"))
+                .await
+                .expect("search running");
         assert_eq!(
             by_running
                 .iter()
@@ -1253,67 +1353,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn earliest_non_terminal_created_at_ignores_completed_and_failed() {
+    async fn job_run_coverage_preserves_gaps_and_merges_completed_neighbors() {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await
             .expect("create sqlite memory pool");
         migrate(&pool).await.expect("migrate schema");
-
-        let oldest_running = (Utc::now() - Duration::days(5)).to_rfc3339();
-        let newer_pending = (Utc::now() - Duration::days(1)).to_rfc3339();
-        let old_failed = (Utc::now() - Duration::days(6)).to_rfc3339();
-
-        upsert_job_history(
-            &pool,
-            &job(
-                "job-failed",
-                "batch",
-                "FAILED",
-                "acct-1",
-                "vc-1",
-                &old_failed,
-            ),
-        )
-        .await
-        .expect("insert failed");
-        upsert_job_history(
-            &pool,
-            &job(
-                "job-running",
-                "batch",
-                "RUNNING",
-                "acct-1",
-                "vc-1",
-                &oldest_running,
-            ),
-        )
-        .await
-        .expect("insert running");
-        upsert_job_history(
-            &pool,
-            &job(
-                "job-pending",
-                "batch",
-                "PENDING",
-                "acct-1",
-                "vc-1",
-                &newer_pending,
-            ),
-        )
-        .await
-        .expect("insert pending");
-
-        let earliest = earliest_non_terminal_created_at(&pool, "acct-1", "vc-1")
+        for (start, end) in [(150, 200), (0, 100)] {
+            super::record_job_run_coverage(&pool, "acct-1", "us-east-1", "vc-1", start, end)
+                .await
+                .unwrap();
+        }
+        super::record_job_run_coverage(&pool, "acct-1", "us-west-2", "vc-1", 100, 150)
             .await
-            .expect("query earliest")
-            .expect("expected earliest non-terminal");
-        assert_eq!(earliest, oldest_running);
+            .unwrap();
+        assert_eq!(
+            super::job_run_coverage(&pool, "acct-1", "us-east-1", "vc-1")
+                .await
+                .unwrap(),
+            [(150, 200), (0, 100)]
+        );
+
+        super::record_job_run_coverage(&pool, "acct-1", "us-east-1", "vc-1", 100, 150)
+            .await
+            .unwrap();
+        assert_eq!(
+            super::job_run_coverage(&pool, "acct-1", "us-east-1", "vc-1")
+                .await
+                .unwrap(),
+            [(0, 200)]
+        );
     }
 
     #[tokio::test]
-    async fn prune_submission_history_keeps_only_recent_submissions() {
+    async fn tracks_old_active_jobs_and_protects_terminal_state() {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -1321,47 +1395,58 @@ mod tests {
             .expect("create sqlite memory pool");
         migrate(&pool).await.expect("migrate schema");
 
-        for index in 0..7 {
-            let created_at = (Utc::now() - Duration::days(6 - index as i64)).to_rfc3339();
-            upsert_job_history(
-                &pool,
-                &submitted_job(&format!("job-{index}"), &created_at, "acct-1", "vc-1"),
-            )
-            .await
-            .expect("insert submitted job");
-        }
+        let old = (Utc::now() - Duration::days(45)).to_rfc3339();
+        let fresh = Utc::now().to_rfc3339();
+        let mut active = submitted_job("active", &old, "acct-1", "vc-1");
+        active.state = "CANCEL_PENDING".into();
+        upsert_job_history(&pool, &active).await.unwrap();
         upsert_job_history(
             &pool,
-            &job(
-                "job-synced",
-                "synced-etl",
-                "RUNNING",
-                "acct-1",
-                "vc-1",
-                &Utc::now().to_rfc3339(),
-            ),
+            &job("done", "done", "FAILED", "acct-1", "vc-1", &fresh),
         )
         .await
-        .expect("insert synced job");
+        .unwrap();
+        prune_job_history(&pool, Some("acct-1")).await.unwrap();
 
-        prune_submission_history(&pool, Some("acct-1"))
+        let jobs = list_active_job_runs(&pool, "acct-1", "us-east-1", "vc-1")
             .await
-            .expect("prune submissions");
-
-        let remaining = list_job_history(&pool, Some("acct-1"), Some("vc-1"), None)
-            .await
-            .expect("list remaining jobs");
-        let submitted = remaining
-            .iter()
-            .filter(|job| job.source_request.is_some())
-            .map(|job| job.id.as_str())
-            .collect::<Vec<_>>();
-
+            .unwrap();
         assert_eq!(
-            submitted,
-            vec!["job-6", "job-5", "job-4", "job-3", "job-2", "job-1", "job-0"]
+            jobs.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(),
+            ["active"]
         );
-        assert!(remaining.iter().any(|job| job.id == "job-synced"));
+        assert!(!upsert_job_history(
+            &pool,
+            &job("done", "done", "RUNNING", "acct-1", "vc-1", &fresh)
+        )
+        .await
+        .unwrap());
+        assert!(!upsert_job_history(
+            &pool,
+            &job("active", "active", "RUNNING", "acct-1", "vc-1", &old)
+        )
+        .await
+        .unwrap());
+        assert!(upsert_job_history(
+            &pool,
+            &job("active", "active", "CANCELLED", "acct-1", "vc-1", &old)
+        )
+        .await
+        .unwrap());
+        assert!(super::get_job_history(&pool, "active")
+            .await
+            .unwrap()
+            .unwrap()
+            .source_request
+            .is_some());
+        let late_submission = submitted_job("done", &fresh, "acct-1", "vc-1");
+        assert!(upsert_job_history(&pool, &late_submission).await.unwrap());
+        let done = super::get_job_history(&pool, "done")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.state, "FAILED");
+        assert!(done.source_request.is_some());
     }
 
     #[tokio::test]
