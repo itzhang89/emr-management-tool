@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
+import {
+  historyFilterStates, JobHistoryStatusFilter, JobHistoryTimeFilter,
+  type HistoryStatus, type HistoryTimeRange
+} from "@/components/emr/JobHistoryFilters";
 import { JobRunsPanel } from "@/components/emr/JobRunsPanel";
 import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components/emr/VirtualClusterSelect";
 import { RecentSearchInput, type RecentSearchInputHandle } from "@/components/search/RecentSearchInput";
@@ -7,14 +11,14 @@ import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useJobRuns } from "@/hooks/useEmr";
 import { useJobHistoryAutoRefresh } from "@/hooks/useJobHistoryAutoRefresh";
 import { useT } from "@/i18n";
-import { isFocusSearchKey } from "@/lib/keyboardShortcut";
+import { formatModShortcut, isFocusSearchKey } from "@/lib/keyboardShortcut";
 import { isLikelyEmrJobRunId, normalizeEmrJobRunId } from "@/services/emrJobId";
 import { JOB_HISTORY_REFRESH_INTERVAL_SECONDS } from "@/services/jobHistoryConstants";
 import {
   readJobHistorySearchHistory,
   rememberJobHistorySearch
 } from "@/services/jobHistorySearchHistory";
-import type { JobRunSummary } from "@/types/domain";
+import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
 
 /**
  * The Job History tab: the job list as it was before logs moved in beside it.
@@ -42,14 +46,27 @@ export function JobHistoryTab({
   const accountId = activeAccount.data?.id;
   const [searchInput, setSearchInput] = useState("");
   const [submittedSearch, setSubmittedSearch] = useState("");
+  const [status, setStatus] = useState<HistoryStatus>("all");
+  const [timeRange, setTimeRange] = useState<HistoryTimeRange>({ hours: 24 });
   const [findInAwsSignal, setFindInAwsSignal] = useState(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const searchInputRef = useRef<RecentSearchInputHandle>(null);
   const submittedKeyword = submittedSearch.trim() || undefined;
+  const exactId = submittedKeyword && isLikelyEmrJobRunId(submittedKeyword) ? submittedKeyword : undefined;
+  const historyFilter = useMemo<JobHistoryFilter>(() => {
+    return {
+      exactId,
+      states: historyFilterStates(status),
+      ...("hours" in timeRange ? { createdWithinHours: timeRange.hours } : {
+        createdAfter: new Date(timeRange.from).toISOString(),
+        createdBefore: new Date(timeRange.to).toISOString()
+      })
+    };
+  }, [exactId, status, timeRange]);
   const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh();
   const history = useJobRuns(effectiveVirtualClusterId, autoRefresh, undefined);
-  const filteredJobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, Boolean(submittedKeyword));
-  const jobs = submittedKeyword ? filteredJobs : history;
+  const jobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, true, undefined, historyFilter);
+  const exactSearch = Boolean(exactId && (!jobs.data?.length || jobs.data.some((job) => job.id === exactId)));
 
   useEffect(() => {
     setRecentSearches(accountId ? readJobHistorySearchHistory(accountId) : []);
@@ -76,11 +93,12 @@ export function JobHistoryTab({
     if (original && accountId) {
       setRecentSearches(rememberJobHistorySearch(accountId, original));
     }
-    const normalized = normalizeEmrJobRunId(original);
+    const normalized = isLikelyEmrJobRunId(original) ? normalizeEmrJobRunId(original) : original;
     if (
       normalized === submittedSearch.trim() &&
       normalized &&
       isLikelyEmrJobRunId(normalized) &&
+      !jobs.isLoading &&
       (jobs.data ?? []).length === 0
     ) {
       setFindInAwsSignal((value) => value + 1);
@@ -89,18 +107,20 @@ export function JobHistoryTab({
     setSubmittedSearch(normalized);
   };
 
+  const emptyMessage = status === "failed" && "hours" in timeRange && timeRange.hours === 24 && !submittedKeyword
+    ? t("No failed jobs in the last 24 hours.")
+    : t("No jobs match the current filters.");
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      {/* No PageHeader here: the workspace's first tab is already labelled
-          "Job History", and the sidebar entry right above it carries the
-          description a page header would repeat verbatim. What is left is a
-          toolbar, so it is written as one. `justify-end` keeps the controls
-          where the header's `justify-between` had them — against the right
-          edge, over the table they act on. */}
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
+        <JobHistoryStatusFilter status={status} onChange={setStatus} />
+        <JobHistoryTimeFilter range={timeRange} onChange={setTimeRange} />
         <RecentSearchInput
           ref={searchInputRef}
-          className="max-w-full min-w-0"
+          className="min-w-0 flex-1 text-xs"
+          inputClassName="pl-8 pr-12"
+          shortcutHint={formatModShortcut("F")}
           value={searchInput}
           onChange={(value) => {
             setSearchInput(value);
@@ -110,18 +130,21 @@ export function JobHistoryTab({
           }}
           onSubmit={submitLocalSearch}
           recentSearches={recentSearches}
-          placeholder={t("Search jobs by name, id, or state")}
+          placeholder={t("Search job names or IDs")}
           listLabel={t("Recent job searches")}
         />
         <JobAutoRefreshToggle
           id="job-history-auto-refresh"
           autoRefresh={autoRefresh}
           onAutoRefreshChange={setAutoRefresh}
-          isFetching={jobs.isFetching}
+          isFetching={history.isFetching || jobs.isFetching}
           refreshCountdown={refreshCountdown}
         />
-        <VirtualClusterSelect />
+        <VirtualClusterSelect className="h-9 w-28 shrink-0 [&>span]:truncate" />
       </div>
+      {exactSearch ? (
+        <p className="shrink-0 text-xs text-muted-foreground">{t("Exact ID search includes all states and creation times.")}</p>
+      ) : null}
 
       <JobRunsPanel
         className="flex-1"
@@ -132,8 +155,14 @@ export function JobHistoryTab({
         onOpenSubmit={onOpenSubmit}
         onOpenAiAssistant={onOpenAiAssistant}
         showFindInAws
-        searchedJobId={submittedSearch.trim()}
+        searchedJobId={exactId}
         findInAwsSignal={findInAwsSignal}
+        filterKey={JSON.stringify(historyFilter)}
+        historySyncing={history.isFetching && !exactSearch}
+        emptyFilterMessage={emptyMessage}
+        onExpandTimeRange={!exactSearch && "hours" in timeRange && timeRange.hours < 168
+          ? () => setTimeRange({ hours: 168 })
+          : undefined}
         clusterJobsQuery={jobs}
         historyJobs={history.data}
       />

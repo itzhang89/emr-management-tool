@@ -410,6 +410,17 @@ pub struct JobRunRequest {
     pub max_results: Option<i32>,
     /// Maximum job history backfill in days. Defaults to local retention when omitted.
     pub created_after_days: Option<i32>,
+    pub history_filter: Option<JobHistoryFilter>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHistoryFilter {
+    pub states: Option<Vec<String>>,
+    pub created_within_hours: Option<i64>,
+    pub created_after: Option<String>,
+    pub created_before: Option<String>,
+    pub exact_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

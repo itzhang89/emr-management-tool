@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
+import type { JobHistoryFilter, JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { formatAppError, isAwsThrottleError } from "@/services/appErrorMessage";
@@ -43,7 +43,8 @@ export function useJobRuns(
   autoRefresh = false,
   keyword?: string,
   enabled = true,
-  createdAfterDays?: number
+  createdAfterDays?: number,
+  historyFilter?: JobHistoryFilter
 ) {
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
@@ -55,9 +56,9 @@ export function useJobRuns(
   const throttleUntilRef = useRef(0);
 
   const query = useQuery({
-    queryKey: ["job-runs", accountId, normalizedVirtualClusterId, normalizedKeyword, createdAfterDays, region],
+    queryKey: ["job-runs", accountId, normalizedVirtualClusterId, normalizedKeyword, createdAfterDays, region, historyFilter],
     queryFn: () =>
-      emrService.listJobRuns(normalizedVirtualClusterId, accountId, normalizedKeyword, createdAfterDays),
+      emrService.listJobRuns(normalizedVirtualClusterId, accountId, normalizedKeyword, createdAfterDays, historyFilter),
     enabled: enabled && Boolean(accountId),
     staleTime: autoRefresh ? 0 : undefined,
     structuralSharing: !autoRefresh,
@@ -97,7 +98,7 @@ export function useJobRuns(
   }, [accountId, enabled, normalizedVirtualClusterId, queryClient, region]);
 
   useEffect(() => {
-    if (!enabled || !accountId || !normalizedVirtualClusterId || normalizedKeyword) {
+    if (!enabled || !accountId || !normalizedVirtualClusterId || normalizedKeyword || historyFilter) {
       setBackgroundSyncing(false);
       return;
     }
@@ -166,6 +167,7 @@ export function useJobRuns(
     autoRefresh,
     createdAfterDays,
     enabled,
+    historyFilter,
     normalizedKeyword,
     normalizedVirtualClusterId,
     queryClient,

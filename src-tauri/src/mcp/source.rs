@@ -108,6 +108,7 @@ impl JobDataSource for AppJobDataSource {
                 Some(&account.region),
                 None,
                 None,
+                None,
             )
             .await
             {
@@ -220,6 +221,7 @@ impl JobDataSource for AppJobDataSource {
                 next_token: None,
                 max_results: None,
                 created_after_days: None,
+                history_filter: None,
             },
         )
         .await?;

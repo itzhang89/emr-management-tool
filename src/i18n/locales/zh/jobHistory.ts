@@ -7,7 +7,22 @@ import type { TranslationDictionary } from "@/i18n/types";
  */
 const jobHistory: TranslationDictionary = {
   // Job History page chrome.
-  "Search jobs by name, id, or state": "按名称、ID 或状态搜索作业",
+  "Search job names or IDs": "搜索作业名称或 ID",
+  "Exact ID search includes all states and creation times.": "精确 ID 查找已忽略状态和创建时间。",
+  All: "全部",
+  Succeeded: "成功",
+  "Job state": "作业状态",
+  "Creation time: {range}": "创建时间：{range}",
+  "Last hour": "近 1 小时",
+  "Last 6 hours": "近 6 小时",
+  "Last 24 hours": "近 24 小时",
+  "Last 7 days": "近 7 天",
+  "Custom range": "自定义",
+  From: "开始时间",
+  To: "结束时间",
+  "End time must be after start time.": "结束时间必须晚于开始时间。",
+  "No failed jobs in the last 24 hours.": "近 24 小时内没有失败作业。",
+  "Expand to 7 days": "扩大到 7 天",
   "Recent job searches": "最近的作业搜索",
   "{count} jobs": "{count} 个作业",
 

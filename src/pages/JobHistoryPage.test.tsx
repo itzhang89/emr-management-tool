@@ -6,7 +6,7 @@ import { JobHistoryPage, type LogTabIntent } from "./JobHistoryPage";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useSessionStore } from "@/stores/sessionStore";
 import { MAX_LOG_TABS } from "@/services/logsTabStorage";
-import type { JobRunSummary } from "@/types/domain";
+import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
 
 const mutate = vi.fn();
 const startMutate = vi.fn();
@@ -90,8 +90,8 @@ describe("JobHistoryPage", () => {
     describeJobRun.mockResolvedValue(jobs[0]);
     saveTextFile.mockResolvedValue("job-running-description.json");
     useJobRuns.mockClear();
-    useJobRuns.mockImplementation((_virtualClusterId?: string, _autoRefresh?: boolean, keyword?: string) => ({
-      data: filterJobs(jobs, keyword),
+    useJobRuns.mockImplementation((_virtualClusterId?: string, _autoRefresh?: boolean, keyword?: string, _enabled?: boolean, _days?: number, filter?: JobHistoryFilter) => ({
+      data: mockHistoryResults(jobs, keyword, filter),
       isLoading: false,
       isFetching: false,
       error: null,
@@ -122,11 +122,11 @@ describe("JobHistoryPage", () => {
       JSON.stringify(["000000037tga8qam664", "failed"])
     );
     renderJobHistoryPage();
-    const input = screen.getByPlaceholderText(/Search jobs/i);
+    const input = screen.getByPlaceholderText(/search job names/i);
     await user.click(input);
     expect(await screen.findByRole("button", { name: "000000037tga8qam664" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "000000037tga8qam664" }));
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true);
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true, undefined, { exactId: "000000037tga8qam664", createdWithinHours: 24 });
   });
 
   it("reopens recent searches when clicking an already focused search input", async () => {
@@ -136,7 +136,7 @@ describe("JobHistoryPage", () => {
       JSON.stringify(["000000037tga8qam664", "failed"])
     );
     renderJobHistoryPage();
-    const input = screen.getByPlaceholderText(/Search jobs/i);
+    const input = screen.getByPlaceholderText(/search job names/i);
     await user.click(input);
     expect(await screen.findByRole("button", { name: "000000037tga8qam664" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
@@ -152,7 +152,7 @@ describe("JobHistoryPage", () => {
       JSON.stringify(["legacy-query"])
     );
     renderJobHistoryPage();
-    const input = screen.getByPlaceholderText(/Search jobs/i);
+    const input = screen.getByPlaceholderText(/search job names/i);
     await user.click(input);
     expect(screen.queryByRole("button", { name: "legacy-query" })).not.toBeInTheDocument();
     expect(window.localStorage.getItem("emr-eks:job-history-search-recent")).toBeNull();
@@ -169,7 +169,7 @@ describe("JobHistoryPage", () => {
       JSON.stringify(["query-for-other-account"])
     );
     renderJobHistoryPage();
-    const input = screen.getByPlaceholderText(/Search jobs/i);
+    const input = screen.getByPlaceholderText(/search job names/i);
     await user.click(input);
     expect(await screen.findByRole("button", { name: "query-for-test-account" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "query-for-other-account" })).not.toBeInTheDocument();
@@ -187,10 +187,10 @@ describe("JobHistoryPage", () => {
       refetch: vi.fn()
     }));
     renderJobHistoryPage();
-    const input = screen.getByPlaceholderText(/Search jobs/i);
+    const input = screen.getByPlaceholderText(/search job names/i);
     await user.type(input, "spark-000000037tga8qam664");
     await user.keyboard("{Enter}");
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true);
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), "000000037tga8qam664", true, undefined, { exactId: "000000037tga8qam664", createdWithinHours: 24 });
     await user.keyboard("{Enter}");
     expect(describeJobRun).toHaveBeenCalledWith("000000037tga8qam664", "vc-1");
   });
@@ -214,16 +214,16 @@ describe("JobHistoryPage", () => {
     const cancelledRow = screen.getByRole("row", { name: /cancelled-etl CANCELLED/i });
     expect(within(cancelledRow).getByRole("button", { name: /Rerun/i })).toBeInTheDocument();
 
-    await user.type(screen.getByPlaceholderText(/search jobs/i), "failed");
+    await user.type(screen.getByPlaceholderText(/search job names/i), "failed");
     expect(screen.getByText("running-etl")).toBeInTheDocument();
 
     await user.keyboard("{Enter}");
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, "failed", true);
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, "failed", true, undefined, { createdWithinHours: 24 });
     expect(screen.queryByText("running-etl")).not.toBeInTheDocument();
     expect(screen.getByText("failed-etl")).toBeInTheDocument();
 
     useJobRuns.mockClear();
-    await user.clear(screen.getByPlaceholderText(/search jobs/i));
+    await user.clear(screen.getByPlaceholderText(/search job names/i));
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined);
     expect(screen.getByText("running-etl")).toBeInTheDocument();
     expect(screen.getByText(/Page 1/i)).toBeInTheDocument();
@@ -346,7 +346,7 @@ describe("JobHistoryPage", () => {
     expect(within(dialog).getByText("Created Time")).toBeInTheDocument();
     expect(within(dialog).getByText("1m 30s")).toBeInTheDocument();
 
-    await user.click(screen.getByPlaceholderText(/search jobs/i));
+    await user.click(screen.getByPlaceholderText(/search job names/i));
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
   });
 
@@ -364,7 +364,7 @@ describe("JobHistoryPage", () => {
         }))
       ];
       const { unmount } = renderJobHistoryPage();
-      const input = screen.getByPlaceholderText(/search jobs/i);
+      const input = screen.getByPlaceholderText(/search job names/i);
       fireEvent.change(input, { target: { value: "job-running" } });
       fireEvent.keyDown(input, { key: "Enter" });
       expect(screen.queryByText("running-etl_260609_0000")).not.toBeInTheDocument();
@@ -409,8 +409,8 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    expect(screen.queryByText(/Syncing job runs from AWS/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/No job runs found yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/Syncing job runs from AWS/i)).toBeInTheDocument();
+    expect(screen.queryByText(/No jobs match the current filters/i)).not.toBeInTheDocument();
   });
 
   it("enables 15 second auto refresh by default and allows turning it off", async () => {
@@ -433,7 +433,7 @@ describe("JobHistoryPage", () => {
     const user = userEvent.setup();
     renderJobHistoryPage();
 
-    const input = screen.getByPlaceholderText(/Search jobs by name, id, or state/i);
+    const input = screen.getByPlaceholderText(/search job names/i);
     expect(input).not.toHaveFocus();
 
     await user.keyboard("{Meta>}f{/Meta}");
@@ -720,7 +720,7 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    await user.type(screen.getByPlaceholderText(/search jobs/i), "job-remote-only{Enter}");
+    await user.type(screen.getByPlaceholderText(/search job names/i), "job-remote-only{Enter}");
     expect(screen.getByText("No jobs match the current filters.")).toBeInTheDocument();
     const emptyResultRow = screen.getByRole("row", { name: /No jobs match the current filters/i });
     expect(within(emptyResultRow).getByRole("button", { name: /Find in AWS/i })).toBeInTheDocument();
@@ -744,7 +744,7 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    await user.type(screen.getByPlaceholderText(/search jobs/i), "job-remote-only{Enter}");
+    await user.type(screen.getByPlaceholderText(/search job names/i), "job-remote-only{Enter}");
     expect(describeJobRun).not.toHaveBeenCalled();
     await user.keyboard("{Enter}");
 
@@ -757,11 +757,56 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    await user.type(screen.getByPlaceholderText(/search jobs/i), "running-etl{Enter}");
+    await user.type(screen.getByPlaceholderText(/search job names/i), "running-etl{Enter}");
 
     expect(screen.getByRole("row", { name: /running-etl RUNNING/i })).toBeInTheDocument();
     expect(screen.queryByText("No jobs match the current filters.")).not.toBeInTheDocument();
     expect(describeJobRun).not.toHaveBeenCalled();
+  });
+
+  it("combines state and time filters and restores them after a local exact-ID search", async () => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+    const statuses = screen.getByRole("group", { name: "Job state" });
+    await user.click(within(statuses).getByRole("button", { name: "Running" }));
+    await user.click(screen.getByRole("button", { name: "Creation time: Last 24 hours" }));
+    await user.click(screen.getByRole("button", { name: "Last 6 hours" }));
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
+      states: ["PENDING", "SUBMITTED", "RUNNING"], createdWithinHours: 6
+    });
+    expect(screen.queryByText("failed-etl")).not.toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/search job names/i);
+    await user.type(input, "job-failed{Enter}");
+    expect(screen.getByText("failed-etl")).toBeInTheDocument();
+    expect(screen.getByText("Exact ID search includes all states and creation times.")).toBeInTheDocument();
+    expect(describeJobRun).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    expect(screen.queryByText("failed-etl")).not.toBeInTheDocument();
+    expect(within(statuses).getByRole("button", { name: "Running" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Creation time: Last 6 hours" })).toBeInTheDocument();
+  });
+
+  it("expands an empty failure filter and applies a complete custom date range", async () => {
+    const user = userEvent.setup();
+    jobs = jobs.filter((job) => job.state !== "FAILED");
+    renderJobHistoryPage();
+    await user.click(screen.getByRole("button", { name: "Failed" }));
+    expect(screen.getByText("No failed jobs in the last 24 hours.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Expand to 7 days" }));
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
+      states: ["FAILED"], createdWithinHours: 168
+    });
+    await user.click(screen.getByRole("button", { name: "Creation time: Last 7 days" }));
+    await user.click(screen.getByRole("button", { name: "Custom range" }));
+    const from = "2026-06-09T15:30";
+    const to = "2026-06-10T15:30";
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: from } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: to } });
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
+      states: ["FAILED"], createdAfter: new Date(from).toISOString(), createdBefore: new Date(to).toISOString()
+    });
   });
 
   it("only shows Find in AWS when the submitted empty search looks like a job id", async () => {
@@ -769,7 +814,7 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    await user.type(screen.getByPlaceholderText(/search jobs/i), "username{Enter}");
+    await user.type(screen.getByPlaceholderText(/search job names/i), "username{Enter}");
     const emptyResultRow = screen.getByRole("row", { name: /No jobs match the current filters/i });
 
     expect(within(emptyResultRow).queryByRole("button", { name: /Find in AWS/i })).not.toBeInTheDocument();
@@ -936,7 +981,7 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    await user.type(screen.getByPlaceholderText(/search jobs/i), "job-missing{Enter}");
+    await user.type(screen.getByPlaceholderText(/search job names/i), "job-missing{Enter}");
     const emptyResultRow = screen.getByRole("row", { name: /No jobs match the current filters/i });
     await user.click(within(emptyResultRow).getByRole("button", { name: /Find in AWS/i }));
 
@@ -1017,10 +1062,12 @@ function makeJobs(): JobRunSummary[] {
   ];
 }
 
-function filterJobs(sourceJobs: JobRunSummary[], keyword?: string) {
+function mockHistoryResults(sourceJobs: JobRunSummary[], keyword?: string, filter?: JobHistoryFilter) {
+  const exact = sourceJobs.find((job) => job.id === filter?.exactId);
+  if (exact) return [exact];
   const normalized = keyword?.trim().toLowerCase();
-  if (!normalized) return sourceJobs;
-  return sourceJobs.filter((job) =>
-    [job.name, job.id, job.state].some((value) => value.toLowerCase().includes(normalized))
-  );
+  return sourceJobs.filter((job) => (
+    (!filter?.states || filter.states.includes(job.state)) &&
+    (!normalized || [job.name, job.id].some((value) => value.toLowerCase().includes(normalized)))
+  ));
 }

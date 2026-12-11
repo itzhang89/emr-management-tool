@@ -17,6 +17,7 @@ export const RecentSearchInput = forwardRef<
     recentSearches: string[];
     placeholder?: string;
     title?: string;
+    shortcutHint?: string;
     className?: string;
     inputClassName?: string;
     listLabel?: string;
@@ -29,6 +30,7 @@ export const RecentSearchInput = forwardRef<
     recentSearches,
     placeholder,
     title,
+    shortcutHint,
     className,
     inputClassName,
     listLabel = "Recent searches"
@@ -76,7 +78,7 @@ export const RecentSearchInput = forwardRef<
       <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
         ref={inputRef}
-        className={cn("h-9 pl-9", inputClassName)}
+        className={cn("h-9 pl-9", shortcutHint && "pr-14", inputClassName)}
         placeholder={placeholder}
         title={title}
         value={value}
@@ -94,6 +96,11 @@ export const RecentSearchInput = forwardRef<
           }
         }}
       />
+      {shortcutHint ? (
+        <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+          {shortcutHint}
+        </kbd>
+      ) : null}
       {showRecentSearches ? (
         <ul
           className="absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"

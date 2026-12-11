@@ -170,7 +170,15 @@ export interface ListVirtualClustersResponse {
   nextToken?: string;
 }
 
-export type JobState = "PENDING" | "SUBMITTED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type JobState = "PENDING" | "SUBMITTED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCEL_PENDING" | "CANCELLED";
+
+export interface JobHistoryFilter {
+  states?: readonly JobState[];
+  createdWithinHours?: number;
+  createdAfter?: string;
+  createdBefore?: string;
+  exactId?: string;
+}
 
 export interface JobRunDescribeJobDriver {
   type: "sparkSubmit" | "sparkSql";

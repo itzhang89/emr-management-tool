@@ -104,6 +104,7 @@ pub async fn list_job_runs(request: JobRunRequest) -> AppResult<Vec<JobRunSummar
         Some(&account.region),
         virtual_cluster_id.as_deref(),
         keyword,
+        request.history_filter.as_ref(),
     )
     .await
 }

@@ -1,4 +1,4 @@
-import type { ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
+import type { JobHistoryFilter, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
 import { tauriClient } from "./tauriClient";
 
 export const emrService = {
@@ -7,8 +7,9 @@ export const emrService = {
     virtualClusterId?: string,
     accountId?: string,
     keyword?: string,
-    createdAfterDays?: number
-  ) => tauriClient.listJobRuns({ virtualClusterId, accountId, keyword, createdAfterDays }),
+    createdAfterDays?: number,
+    historyFilter?: JobHistoryFilter
+  ) => tauriClient.listJobRuns({ virtualClusterId, accountId, keyword, createdAfterDays, historyFilter }),
   syncJobRuns: (virtualClusterId: string, accountId?: string, createdAfterDays?: number) =>
     tauriClient.syncJobRuns({ virtualClusterId, accountId, createdAfterDays }),
   listSubmissionHistory: (virtualClusterId?: string, accountId?: string) =>

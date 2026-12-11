@@ -2,7 +2,7 @@ use crate::db::app_data_dir;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AccountTemplateVariable, AccountTemplateVariables, ApplicationTemplate, AwsAccount,
-    JobConfigTemplate, JobConfigTemplateScope, JobRunSummary, ResourceTemplate,
+    JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter, JobRunSummary, ResourceTemplate,
 };
 use chrono::{Duration, Utc};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -464,23 +464,48 @@ pub async fn list_job_history(
     region: Option<&str>,
     virtual_cluster_id: Option<&str>,
     keyword: Option<&str>,
+    filter: Option<&JobHistoryFilter>,
 ) -> AppResult<Vec<JobRunSummary>> {
     let cutoff = job_history_cutoff();
     let keyword = keyword.map(str::trim).filter(|value| !value.is_empty());
     let keyword_pattern = keyword.map(|value| format!("%{}%", value.to_lowercase()));
+    let relative_cutoff = filter
+        .and_then(|filter| filter.created_within_hours)
+        .map(|hours| (Utc::now() - Duration::hours(hours.clamp(1, 720))).to_rfc3339());
+    let created_after = filter
+        .and_then(|filter| filter.created_after.as_deref())
+        .or(relative_cutoff.as_deref());
+    let created_before = filter.and_then(|filter| filter.created_before.as_deref());
+    let states = filter
+        .and_then(|filter| filter.states.as_deref())
+        .filter(|states| !states.is_empty())
+        .map(|states| serde_json::json!(states).to_string());
+    let exact_id = filter.and_then(|filter| filter.exact_id.as_deref());
     let rows = sqlx::query(
-        "select payload from job_history
+        "with exact_job as (
+             select 1 from job_history
+             where id = ?9
+               and (?1 is null or account_id = ?1)
+               and (?2 is null or virtual_cluster_id = ?2)
+               and (?5 is null or region = ?5)
+         )
+         select payload from job_history
          where (?1 is null or account_id = ?1)
            and (?2 is null or virtual_cluster_id = ?2)
-           and (unixepoch(created_at) >= unixepoch(?3)
-             or unixepoch(json_extract(payload, '$.finishedAt')) >= unixepoch(?3)
-             or json_extract(payload, '$.state') in ('PENDING', 'SUBMITTED', 'RUNNING', 'CANCEL_PENDING'))
            and (?5 is null or region = ?5)
            and (
-             ?4 is null
-             or lower(id) like ?4
-             or lower(json_extract(payload, '$.name')) like ?4
-             or lower(json_extract(payload, '$.state')) like ?4
+             (exists(select 1 from exact_job) and id = ?9)
+             or (not exists(select 1 from exact_job)
+               and (unixepoch(created_at) >= unixepoch(?3)
+                 or unixepoch(json_extract(payload, '$.finishedAt')) >= unixepoch(?3)
+                 or json_extract(payload, '$.state') in ('PENDING', 'SUBMITTED', 'RUNNING', 'CANCEL_PENDING'))
+               and (?6 is null or json_extract(payload, '$.state') in (select value from json_each(?6)))
+               and (?7 is null or julianday(created_at) >= julianday(?7))
+               and (?8 is null or julianday(created_at) <= julianday(?8))
+               and (?4 is null
+                 or lower(id) like ?4
+                 or lower(json_extract(payload, '$.name')) like ?4
+                 or (?10 and lower(json_extract(payload, '$.state')) like ?4)))
            )
          order by julianday(created_at) desc",
     )
@@ -489,6 +514,11 @@ pub async fn list_job_history(
     .bind(cutoff)
     .bind(keyword_pattern)
     .bind(region)
+    .bind(states)
+    .bind(created_after)
+    .bind(created_before)
+    .bind(exact_id)
+    .bind(filter.is_none())
     .fetch_all(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
@@ -968,7 +998,7 @@ mod tests {
         prune_job_history, upsert_job_history,
     };
     use crate::models::{
-        JarApplicationConfig, JobDriverRequest, JobRunSummary, SparkResourceConfig,
+        JarApplicationConfig, JobDriverRequest, JobHistoryFilter, JobRunSummary, SparkResourceConfig,
         SparkSubmitJobDriverRequest, StartJobRunRequest,
     };
     use chrono::{Duration, Utc};
@@ -1290,18 +1320,33 @@ mod tests {
         .await
         .expect("insert other cluster job");
 
-        let by_state = list_job_history(&pool, Some("acct-1"), None, Some("vc-1"), Some("failed"))
-            .await
-            .expect("search failed jobs");
-        let by_name = list_job_history(&pool, Some("acct-1"), None, Some("vc-1"), Some("daily"))
-            .await
-            .expect("search by name");
+        let by_state = list_job_history(
+            &pool,
+            Some("acct-1"),
+            None,
+            Some("vc-1"),
+            Some("failed"),
+            None,
+        )
+        .await
+        .expect("search failed jobs");
+        let by_name = list_job_history(
+            &pool,
+            Some("acct-1"),
+            None,
+            Some("vc-1"),
+            Some("daily"),
+            None,
+        )
+        .await
+        .expect("search by name");
         let by_id = list_job_history(
             &pool,
             Some("acct-1"),
             None,
             Some("vc-1"),
             Some("job-running"),
+            None,
         )
         .await
         .expect("search by id");
@@ -1339,10 +1384,16 @@ mod tests {
         )
         .await
         .expect("insert completed job");
-        let by_running =
-            list_job_history(&pool, Some("acct-1"), None, Some("vc-1"), Some("running"))
-                .await
-                .expect("search running");
+        let by_running = list_job_history(
+            &pool,
+            Some("acct-1"),
+            None,
+            Some("vc-1"),
+            Some("running"),
+            None,
+        )
+        .await
+        .expect("search running");
         assert_eq!(
             by_running
                 .iter()
@@ -1350,6 +1401,70 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["job-running"]
         );
+    }
+
+    #[tokio::test]
+    async fn list_job_history_combines_state_and_creation_bounds_and_finds_exact_ids() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let now = Utc::now();
+        for (id, state, hours_ago) in [
+            ("job-older", "FAILED", 25),
+            ("job-matching", "FAILED", 3),
+            ("job-matching-extra", "RUNNING", 2),
+            ("job-too-new", "FAILED", 1),
+        ] {
+            upsert_job_history(
+                &pool,
+                &job(
+                    id,
+                    "etl",
+                    state,
+                    "acct-1",
+                    "vc-1",
+                    &(now - Duration::hours(hours_ago)).to_rfc3339(),
+                ),
+            )
+            .await
+            .unwrap();
+        }
+
+        let mut filter = JobHistoryFilter {
+            states: Some(vec!["FAILED".to_string()]),
+            created_within_hours: Some(24),
+            created_after: None,
+            created_before: Some((now - Duration::hours(2)).to_rfc3339()),
+            exact_id: None,
+        };
+        let matches = list_job_history(
+            &pool, Some("acct-1"), None, Some("vc-1"), Some("etl"), Some(&filter),
+        )
+        .await
+        .unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, "job-matching");
+
+        filter.exact_id = Some("job-matching-extra".to_string());
+        let exact = list_job_history(
+            &pool, Some("acct-1"), None, Some("vc-1"), None, Some(&filter),
+        )
+        .await
+        .unwrap();
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].id, "job-matching-extra");
+
+        filter.exact_id = Some("job-shape-but-no-exact-id".to_string());
+        let fallback = list_job_history(
+            &pool, Some("acct-1"), None, Some("vc-1"), Some("etl"), Some(&filter),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].id, "job-matching");
     }
 
     #[tokio::test]

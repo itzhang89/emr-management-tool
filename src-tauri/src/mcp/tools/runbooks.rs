@@ -169,6 +169,7 @@ async fn resolve_rerun_request(
             next_token: None,
             max_results: None,
             created_after_days: None,
+            history_filter: None,
         },
     )
     .await

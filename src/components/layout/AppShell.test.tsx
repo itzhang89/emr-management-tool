@@ -279,7 +279,7 @@ describe("AppShell", () => {
 
     // No PageHeader on this page any more — its own tab names it — so the
     // search box is what proves the page rendered.
-    expect(await screen.findByPlaceholderText(/Search jobs/i)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
   });
 
   it("collapses the sidebar to icon-only navigation", async () => {
@@ -438,7 +438,7 @@ describe("AppShell", () => {
     renderAppShell(queryClient);
 
     await user.click(screen.getByRole("button", { name: /Job History/i }));
-    await screen.findByPlaceholderText(/Search jobs/i);
+    await screen.findByPlaceholderText(/Search job names/i);
     await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Logs/i }));
 
     // Logs are a tab beside the list now, not a page of their own.
@@ -454,7 +454,7 @@ describe("AppShell", () => {
     renderAppShell(queryClient);
 
     await user.click(screen.getByRole("button", { name: /Job History/i }));
-    await screen.findByPlaceholderText(/Search jobs/i);
+    await screen.findByPlaceholderText(/Search job names/i);
     await user.click(
       within(screen.getByRole("row", { name: /failed-no-source FAILED/i })).getByRole("button", { name: /Rerun/i })
     );
@@ -584,7 +584,7 @@ describe("AppShell", () => {
 
     await user.keyboard("{Meta>}2{/Meta}");
 
-    expect(await screen.findByPlaceholderText(/Search jobs/i)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
 
     await user.keyboard("{Meta>}4{/Meta}");
 
@@ -641,7 +641,7 @@ describe("AppShell", () => {
 
     fireEvent.keyDown(document, { key: "]", code: "BracketRight", metaKey: true });
 
-    expect(await screen.findByPlaceholderText(/Search jobs/i)).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "[", code: "BracketLeft", metaKey: true });
 

@@ -50,6 +50,10 @@ export function JobRunsPanel({
   showFindInAws = false,
   searchedJobId,
   findInAwsSignal,
+  filterKey,
+  historySyncing,
+  emptyFilterMessage,
+  onExpandTimeRange,
   submittedOnly = false,
   clusterJobsQuery,
   historyJobs,
@@ -72,6 +76,10 @@ export function JobRunsPanel({
   showFindInAws?: boolean;
   searchedJobId?: string;
   findInAwsSignal?: number;
+  filterKey?: string;
+  historySyncing?: boolean;
+  emptyFilterMessage?: string;
+  onExpandTimeRange?: () => void;
   submittedOnly?: boolean;
   clusterJobsQuery?: JobRunsQuery;
   historyJobs?: readonly JobRunSummary[];
@@ -89,7 +97,8 @@ export function JobRunsPanel({
   const [pageAnchor, setPageAnchor] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_JOB_HISTORY_PAGE_SIZE);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [remoteJob, setRemoteJob] = useState<JobRunSummary>();
+  const [remoteJob, setRemoteJob] = useState<{ scope: string; job: JobRunSummary }>();
+  const handledFindInAwsSignal = useRef(0);
   const [remoteLookupPending, setRemoteLookupPending] = useState(false);
   const [remoteLookupError, setRemoteLookupError] = useState<string>();
   const [resubmitPending, setResubmitPending] = useState(false);
@@ -98,6 +107,9 @@ export function JobRunsPanel({
   const clusters = useVirtualClusters();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
+  const lookupScope = JSON.stringify([accountId, virtualClusterId, searchedJobId]);
+  const currentLookupScope = useRef(lookupScope);
+  currentLookupScope.current = lookupScope;
   const setPendingSourceSubmit = useSessionStore((state) => state.setPendingSourceSubmit);
   const setPendingAiAnalyze = useSessionStore((state) => state.setPendingAiAnalyze);
 
@@ -121,15 +133,14 @@ export function JobRunsPanel({
 
   const isSyncingJobs = submittedOnly
     ? jobs.isLoading
-    : jobs.isLoading || (clusters.isLoading && virtualClusterId === undefined);
+    : jobs.isLoading || historySyncing || (clusters.isLoading && virtualClusterId === undefined);
 
   const allJobs = useMemo(() => {
     const localJobs = jobs.data ?? [];
-    if (submittedOnly || !remoteJob || remoteJob.virtualClusterId !== virtualClusterId) return localJobs;
-    if (!jobMatchesKeyword(remoteJob, submittedKeyword)) return localJobs;
-    if (localJobs.some((job) => job.id === remoteJob.id)) return localJobs;
-    return [remoteJob, ...localJobs];
-  }, [jobs.data, remoteJob, submittedKeyword, submittedOnly, virtualClusterId]);
+    if (submittedOnly || remoteJob?.scope !== lookupScope) return localJobs;
+    if (localJobs.some((job) => job.id === remoteJob.job.id)) return localJobs;
+    return [remoteJob.job, ...localJobs];
+  }, [jobs.data, lookupScope, remoteJob, submittedOnly]);
 
   const pageCount = Math.max(1, Math.ceil(allJobs.length / pageSize));
   // Keep the current position in view when the user selects a different page size.
@@ -145,16 +156,17 @@ export function JobRunsPanel({
 
   useLayoutEffect(() => {
     if (!submittedOnly && viewportRef.current) viewportRef.current.scrollTop = 0;
-  }, [accountId, keyword, pageSize, pageStart, submittedOnly, virtualClusterId]);
+  }, [accountId, filterKey, keyword, pageSize, pageStart, submittedOnly, virtualClusterId]);
 
   const now = useJobRunClock(visibleJobs.some((job) => job.state === "RUNNING"));
   const averages = useMemo(() => getJobRunDurationAverages(historyJobs ?? []), [historyJobs]);
   const canFindInAws = Boolean(
-    !submittedOnly && showFindInAws && searchedJobId && allJobs.length === 0 && isLikelyEmrJobRunId(searchedJobId)
+    !submittedOnly && showFindInAws && searchedJobId && !jobs.isLoading && !jobs.error &&
+    allJobs.length === 0 && isLikelyEmrJobRunId(searchedJobId)
   );
 
   const findJobInAws = async () => {
-    if (!searchedJobId || allJobs.length > 0 || !virtualClusterId) {
+    if (remoteLookupPending || !searchedJobId || allJobs.length > 0 || !virtualClusterId) {
       if (!virtualClusterId) {
         toast.error("Select a virtual cluster before looking up a job in AWS.");
       }
@@ -165,24 +177,32 @@ export function JobRunsPanel({
     setRemoteLookupError(undefined);
     try {
       const job = await emrService.describeJobRun(searchedJobId, virtualClusterId);
-      setRemoteJob(job);
+      if (currentLookupScope.current !== lookupScope) return;
+      setRemoteJob({ scope: lookupScope, job });
       setDetailJobId(job.id);
       setPageAnchor(0);
       void jobs.refetch?.();
       toast.success(t("Found {name}", { name: job.name }));
     } catch (error) {
+      if (currentLookupScope.current !== lookupScope) return;
       const message = remoteLookupErrorMessage(error, searchedJobId, virtualClusterId);
       setRemoteLookupError(message);
       toast.error(message);
     } finally {
-      setRemoteLookupPending(false);
+      if (currentLookupScope.current === lookupScope) setRemoteLookupPending(false);
     }
   };
 
   useEffect(() => {
-    if (!findInAwsSignal || !canFindInAws) return;
-    void findJobInAws();
-  }, [findInAwsSignal, canFindInAws, searchedJobId, virtualClusterId]);
+    setRemoteLookupPending(false);
+    setRemoteLookupError(undefined);
+  }, [lookupScope]);
+
+  useEffect(() => {
+    if (!findInAwsSignal || findInAwsSignal === handledFindInAwsSignal.current) return;
+    handledFindInAwsSignal.current = findInAwsSignal;
+    if (canFindInAws) void findJobInAws();
+  }, [findInAwsSignal, canFindInAws]);
 
   useEffect(() => {
     if (allJobs.length > 0 && pageAnchor >= allJobs.length) setPageAnchor(pageStart);
@@ -190,7 +210,7 @@ export function JobRunsPanel({
 
   useEffect(() => {
     setPageAnchor(0);
-  }, [accountId, keyword, virtualClusterId, submittedOnly]);
+  }, [accountId, filterKey, keyword, virtualClusterId, submittedOnly]);
 
   async function handleResubmit(job: JobRunSummary) {
     if (job.sourceRequest) {
@@ -386,6 +406,7 @@ export function JobRunsPanel({
                           isSyncingJobs,
                           autoRefresh,
                           submittedOnly,
+                          emptyFilterMessage,
                           t
                         })}
                       </span>
@@ -398,6 +419,11 @@ export function JobRunsPanel({
                         >
                           <Search data-icon="inline-start" />
                           {remoteLookupPending ? t("Finding...") : t("Find in AWS")}
+                        </Button>
+                      ) : null}
+                      {!isSyncingJobs && !jobs.error && virtualClusterId && onExpandTimeRange ? (
+                        <Button type="button" variant="outline" onClick={onExpandTimeRange}>
+                          {t("Expand to 7 days")}
                         </Button>
                       ) : null}
                       {remoteLookupError ? (
@@ -505,18 +531,13 @@ function remoteLookupErrorMessage(error: unknown, jobId: string, virtualClusterI
   return errorMessage(error);
 }
 
-function jobMatchesKeyword(job: JobRunSummary, keyword?: string) {
-  const normalized = keyword?.trim().toLowerCase();
-  if (!normalized) return true;
-  return [job.name, job.id, job.state].some((value) => value.toLowerCase().includes(normalized));
-}
-
 function emptyJobsMessage({
   submittedKeyword,
   effectiveVirtualClusterId,
   isSyncingJobs,
   autoRefresh,
   submittedOnly = false,
+  emptyFilterMessage,
   t
 }: {
   submittedKeyword?: string;
@@ -524,12 +545,10 @@ function emptyJobsMessage({
   isSyncingJobs: boolean;
   autoRefresh: boolean;
   submittedOnly?: boolean;
+  emptyFilterMessage?: string;
   /** Threaded in because this helper is not a component and cannot call hooks. */
   t: Translator;
 }) {
-  if (submittedKeyword) {
-    return t("No jobs match the current filters.");
-  }
   if (isSyncingJobs) {
     return submittedOnly
       ? t("Loading recent submissions...")
@@ -546,6 +565,9 @@ function emptyJobsMessage({
     return autoRefresh
       ? t("No jobs submitted from this app yet. Auto refresh is enabled.")
       : t("No jobs submitted from this app for the selected virtual cluster.");
+  }
+  if (submittedKeyword || emptyFilterMessage) {
+    return emptyFilterMessage ?? t("No jobs match the current filters.");
   }
   return autoRefresh
     ? t("No job runs found yet. Auto refresh will keep checking AWS.")
