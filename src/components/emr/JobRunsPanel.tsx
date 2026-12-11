@@ -1,8 +1,9 @@
 import { FileText, Play, Search, Skull, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
 import { JobDetailAction } from "@/components/emr/JobDetailAction";
 import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
@@ -19,7 +20,11 @@ import { useLocale, useT, localeTag, type Translator } from "@/i18n";
 import { isLikelyEmrJobRunId } from "@/services/emrJobId";
 import { emrService } from "@/services/emrService";
 import { formatAppError, formatJobHistoryError } from "@/services/appErrorMessage";
-import { JOB_HISTORY_PAGE_SIZE, SUBMISSION_HISTORY_LIMIT } from "@/services/jobHistoryConstants";
+import {
+  DEFAULT_JOB_HISTORY_PAGE_SIZE,
+  JOB_HISTORY_PAGE_SIZE_OPTIONS,
+  SUBMISSION_HISTORY_LIMIT
+} from "@/services/jobHistoryConstants";
 import { getJobRunDurationAverages, jobRunDurationGroup } from "@/services/jobRunDisplay";
 import { describeJobToStartJobPayload, isSparkSubmitDescribe } from "@/services/startJobPayload";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -81,7 +86,9 @@ export function JobRunsPanel({
   const t = useT();
   const locale = useLocale();
   const [detailJobId, setDetailJobId] = useState<string>();
-  const [page, setPage] = useState(1);
+  const [pageAnchor, setPageAnchor] = useState(0);
+  const [pageSize, setPageSize] = useState(DEFAULT_JOB_HISTORY_PAGE_SIZE);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const [remoteJob, setRemoteJob] = useState<JobRunSummary>();
   const [remoteLookupPending, setRemoteLookupPending] = useState(false);
   const [remoteLookupError, setRemoteLookupError] = useState<string>();
@@ -124,10 +131,22 @@ export function JobRunsPanel({
     return [remoteJob, ...localJobs];
   }, [jobs.data, remoteJob, submittedKeyword, submittedOnly, virtualClusterId]);
 
-  const pageCount = Math.max(1, Math.ceil(allJobs.length / JOB_HISTORY_PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(allJobs.length / pageSize));
+  // Keep the current position in view when the user selects a different page size.
+  const page = Math.min(Math.floor(pageAnchor / pageSize) + 1, pageCount);
+  const pageStart = (page - 1) * pageSize;
   const visibleJobs = submittedOnly
     ? allJobs
-    : allJobs.slice((page - 1) * JOB_HISTORY_PAGE_SIZE, page * JOB_HISTORY_PAGE_SIZE);
+    : allJobs.slice(pageStart, pageStart + pageSize);
+  const historyTableStyle = {
+    "--job-header-height": "2rem",
+    "--job-row-height": `calc((100cqh - var(--job-header-height)) / ${pageSize})`
+  } as CSSProperties;
+
+  useLayoutEffect(() => {
+    if (!submittedOnly && viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [accountId, keyword, pageSize, pageStart, submittedOnly, virtualClusterId]);
+
   const now = useJobRunClock(visibleJobs.some((job) => job.state === "RUNNING"));
   const averages = useMemo(() => getJobRunDurationAverages(historyJobs ?? []), [historyJobs]);
   const canFindInAws = Boolean(
@@ -148,7 +167,7 @@ export function JobRunsPanel({
       const job = await emrService.describeJobRun(searchedJobId, virtualClusterId);
       setRemoteJob(job);
       setDetailJobId(job.id);
-      setPage(1);
+      setPageAnchor(0);
       void jobs.refetch?.();
       toast.success(t("Found {name}", { name: job.name }));
     } catch (error) {
@@ -166,8 +185,12 @@ export function JobRunsPanel({
   }, [findInAwsSignal, canFindInAws, searchedJobId, virtualClusterId]);
 
   useEffect(() => {
-    setPage(1);
-  }, [keyword, virtualClusterId, submittedOnly]);
+    if (allJobs.length > 0 && pageAnchor >= allJobs.length) setPageAnchor(pageStart);
+  }, [allJobs.length, pageAnchor, pageStart]);
+
+  useEffect(() => {
+    setPageAnchor(0);
+  }, [accountId, keyword, virtualClusterId, submittedOnly]);
 
   async function handleResubmit(job: JobRunSummary) {
     if (job.sourceRequest) {
@@ -246,20 +269,37 @@ export function JobRunsPanel({
       ) : null}
 
       <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border">
-        <div className="min-h-0 flex-1 overflow-auto">
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow className="[&>th]:px-3">
+        <div ref={viewportRef} className={cn("min-h-0 flex-1 overflow-auto", !submittedOnly && "[container-type:size]")}>
+          <Table
+            className="table-fixed"
+            containerClassName={submittedOnly ? undefined : "overflow-visible"}
+            style={submittedOnly ? undefined : historyTableStyle}
+          >
+            <TableHeader className={submittedOnly ? undefined : "sticky top-0 z-10 bg-card"}>
+              <TableRow className={cn("[&>th]:px-3", !submittedOnly && "[&>th]:h-(--job-header-height)")}>
                 <TableHead className={cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
                 <TableHead className={cn(stateColumn, "w-36")}>{t("State")}</TableHead>
                 <TableHead className={cn(createdColumn, "w-48")}>{t("Created Time")}</TableHead>
                 <TableHead className={cn(durationColumn, "w-28")}>{t("Duration")}</TableHead>
-                <TableHead className="w-48 @[44rem]/job-runs:w-[22rem]">{t("Actions")}</TableHead>
+                <TableHead className={cn(
+                  "w-48",
+                  submittedOnly ? "@[44rem]/job-runs:w-[22rem]" : "@[44rem]/job-runs:w-[23rem]"
+                )}>
+                  {t("Actions")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {visibleJobs.map((job) => (
-                <TableRow key={job.id} className="[&>td]:px-3 [&>td]:py-2">
+                <TableRow
+                  key={job.id}
+                  className={cn(
+                    "[&>td]:px-3",
+                    submittedOnly
+                      ? "[&>td]:py-2"
+                      : "h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:py-0.5"
+                  )}
+                >
                   <TableCell className={nameColumn}>
                     <div className="truncate font-medium" title={job.name}>{job.name}</div>
                   </TableCell>
@@ -271,7 +311,10 @@ export function JobRunsPanel({
                     <JobRunDuration job={job} now={now} average={averages.get(jobRunDurationGroup(job))} />
                   </TableCell>
                   <TableCell aria-label={job.name}>
-                    <div className="flex flex-wrap items-center gap-1 [&>button]:px-2">
+                    <div className={cn(
+                      "flex flex-wrap items-center gap-1 [&>button]:px-2",
+                      !submittedOnly && "[&>button]:h-7 [&>button]:gap-1 [&_svg]:size-4"
+                    )}>
                       <JobDetailAction
                         job={job}
                         averageDuration={averages.get(jobRunDurationGroup(job))}
@@ -368,24 +411,45 @@ export function JobRunsPanel({
           </Table>
         </div>
         {!submittedOnly ? (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
-            <p className="text-sm text-muted-foreground">
+          <nav
+            aria-label={t("Job history pagination")}
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5"
+          >
+            <p className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
               {t("Page {page} of {pageCount}", { page, pageCount })}
             </p>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-muted-foreground">{t("Rows per page")}</span>
+              <Select value={String(pageSize)} onValueChange={(value) => setPageSize(Number(value))}>
+                <SelectTrigger aria-label={t("Rows per page")} className="h-8 w-auto gap-2 px-2 py-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {JOB_HISTORY_PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)}>{size}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8"
+                disabled={page === 1}
+                onClick={() => setPageAnchor(pageStart - pageSize)}
+              >
                 {t("Previous")}
               </Button>
               <Button
                 variant="outline"
                 size="sm"
+                className="h-8"
                 disabled={page === pageCount}
-                onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+                onClick={() => setPageAnchor(pageStart + pageSize)}
               >
                 {t("Next")}
               </Button>
             </div>
-          </div>
+          </nav>
         ) : null}
       </div>
     </div>

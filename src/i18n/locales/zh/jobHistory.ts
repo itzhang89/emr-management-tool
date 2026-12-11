@@ -50,6 +50,7 @@ const jobHistory: TranslationDictionary = {
   "No job runs found for the selected virtual cluster.": "未找到所选虚拟集群的作业运行。",
 
   // Pagination.
+  "Job history pagination": "作业历史分页",
   "Page {page} of {pageCount}": "第 {page} 页，共 {pageCount} 页",
   Previous: "上一页",
   Next: "下一页",

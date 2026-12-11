@@ -90,7 +90,7 @@ export function JobHistoryTab({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {/* No PageHeader here: the workspace's first tab is already labelled
           "Job History", and the sidebar entry right above it carries the
           description a page header would repeat verbatim. What is left is a
@@ -124,6 +124,7 @@ export function JobHistoryTab({
       </div>
 
       <JobRunsPanel
+        className="flex-1"
         virtualClusterId={effectiveVirtualClusterId}
         keyword={submittedKeyword}
         autoRefresh={autoRefresh}

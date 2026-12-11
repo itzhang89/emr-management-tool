@@ -175,7 +175,7 @@ export function JobHistoryPage({
   const historyActive = activeTabId === HISTORY_TAB_ID;
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <Tabs
         value={activeTabId}
         onValueChange={selectTab}
@@ -198,7 +198,7 @@ export function JobHistoryPage({
           forceMount
           className="mt-0 hidden min-h-0 min-w-0 flex-1 overflow-hidden data-[state=active]:flex"
         >
-          <PersistMount visible={historyActive} className="flex min-h-0 w-full flex-col overflow-y-auto">
+          <PersistMount visible={historyActive} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <JobHistoryTab
               active={historyActive}
               onOpenLogs={openLogsForJob}

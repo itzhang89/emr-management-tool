@@ -227,10 +227,37 @@ describe("JobHistoryPage", () => {
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined);
     expect(screen.getByText("running-etl")).toBeInTheDocument();
     expect(screen.getByText(/Page 1/i)).toBeInTheDocument();
-    expect(screen.queryByText("paged-job-12")).not.toBeInTheDocument();
+    expect(screen.queryByText("paged-job-17")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Next/i }));
-    expect(screen.getByText("paged-job-12")).toBeInTheDocument();
+    expect(screen.getByText("paged-job-17")).toBeInTheDocument();
+  });
+
+  it("defaults to 20 rows and supports changing page size while keeping the current position in view", async () => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+
+    const pagination = screen.getByRole("navigation", { name: "Job history pagination" });
+    const pageSize = within(pagination).getByRole("combobox", { name: "Rows per page" });
+    const rowCount = () => within(screen.getByRole("table")).getAllByRole("row").length - 1;
+    expect(pageSize).toHaveTextContent("20");
+    expect(rowCount()).toBe(20);
+
+    await user.click(pageSize);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "10", "15", "20", "30", "50", "100"
+    ]);
+    await user.click(screen.getByRole("option", { name: "10" }));
+    expect(rowCount()).toBe(10);
+    await user.click(within(pagination).getByRole("button", { name: "Next" }));
+    expect(within(pagination).getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(rowCount()).toBe(10);
+
+    await user.click(pageSize);
+    await user.click(screen.getByRole("option", { name: "15" }));
+    expect(within(pagination).getByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("paged-job-7")).toBeInTheDocument();
+    expect(rowCount()).toBe(15);
   });
 
   it("shows job detail in a popover and copies the job id", async () => {
@@ -980,7 +1007,7 @@ function makeJobs(): JobRunSummary[] {
 
   return [
     ...base,
-    ...Array.from({ length: 12 }, (_, index) => ({
+    ...Array.from({ length: 18 }, (_, index) => ({
       id: `job-paged-${index + 1}`,
       name: `paged-job-${index + 1}`,
       state: "COMPLETED" as const,
