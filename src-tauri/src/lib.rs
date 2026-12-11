@@ -61,6 +61,7 @@ pub fn run() {
             commands::credentials::submit_aws_mfa_code,
             commands::emr::list_virtual_clusters,
             commands::emr::list_job_runs,
+            commands::emr::list_dashboard_job_runs,
             commands::emr::sync_job_runs,
             commands::emr::list_submission_history,
             commands::emr::describe_job_run,

@@ -1,40 +1,22 @@
+import { memo } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { useLocale, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { DailyJobCount, HourlyJobCount } from "@/services/jobRunStats";
 
-const completedColor = "color-mix(in oklab, var(--color-muted-foreground) 74%, var(--color-primary) 26%)";
-const failedColor = "var(--color-destructive)";
-
-export function JobRunLegend() {
-  const t = useT();
-  return (
-    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-      {[[t("Completed"), completedColor], [t("Failed"), failedColor]].map(([label, color]) => (
-        <span key={label} className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2 rounded-xs" style={{ backgroundColor: color }} />
-          {label}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-export function JobRunTrendChart({
+export const JobRunTrendChart = memo(function JobRunTrendChart({
   data,
   mode,
   label,
   selectedStart,
-  onSelect,
-  loading
+  onSelect
 }: {
   data: DailyJobCount[] | HourlyJobCount[];
   mode: "hourly" | "daily";
   label: string;
   selectedStart?: number;
   onSelect?: (start: number) => void;
-  loading: boolean;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -48,8 +30,8 @@ export function JobRunTrendChart({
     ...(hourly && { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
   });
   const config = {
-    success: { label: t("Completed"), color: completedColor },
-    failed: { label: t("Failed"), color: failedColor }
+    success: { label: t("Completed"), color: "var(--job-run-completed)" },
+    failed: { label: t("Failed"), color: "var(--color-destructive)" }
   } satisfies ChartConfig;
   const empty = !data.some(({ success, failed }) => success > 0 || failed > 0);
   const max = Math.max(1, ...data.map(({ success, failed }) => success + failed));
@@ -117,9 +99,9 @@ export function JobRunTrendChart({
       </ChartContainer>
       {empty && (
         <p className="pointer-events-none absolute inset-0 grid place-items-center px-8 pb-5 text-center text-xs text-muted-foreground">
-          {loading ? t("Syncing…") : t("No completed or failed runs in this range.")}
+          {t("No completed or failed runs in this range.")}
         </p>
       )}
     </div>
   );
-}
+});

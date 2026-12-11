@@ -36,7 +36,11 @@ import { getAdjacentPageId, getNavigationIndex, getPageIdByNavigationIndex } fro
 import type { FailedJobHistoryIntent, FailedJobHistoryQuery } from "@/services/jobRunStats";
 import { useSessionStore } from "@/stores/sessionStore";
 
-const DashboardPage = lazy(() => import("@/pages/DashboardPage").then((module) => ({ default: module.DashboardPage })));
+const loadDashboardPage = () => import("@/pages/DashboardPage");
+const DashboardPage = lazy(() => loadDashboardPage().then((module) => ({ default: module.DashboardPage })));
+function preloadDashboard() {
+  void loadDashboardPage().then(({ preloadDashboardCharts }) => preloadDashboardCharts()).catch(() => undefined);
+}
 const JobHistoryPage = lazy(() => import("@/pages/JobHistoryPage").then((module) => ({ default: module.JobHistoryPage })));
 const TemplatesPage = lazy(() => import("@/pages/TemplatesPage").then((module) => ({ default: module.TemplatesPage })));
 const VirtualClustersPage = lazy(() =>
@@ -647,6 +651,8 @@ function renderNavButton({
       key={item.id}
       type="button"
       onClick={() => setActivePage(item.id)}
+      onPointerEnter={item.id === "dashboard" ? preloadDashboard : undefined}
+      onFocus={item.id === "dashboard" ? preloadDashboard : undefined}
       className={cn(
         "flex w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors",
         compact ? "py-2" : "py-2.5",

@@ -2,7 +2,8 @@ use crate::db::app_data_dir;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AccountTemplateVariable, AccountTemplateVariables, ApplicationTemplate, AwsAccount,
-    JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter, JobRunSummary, ResourceTemplate,
+    DashboardJobRun, JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter, JobRunSummary,
+    ResourceTemplate,
 };
 use chrono::{Duration, Utc};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -551,6 +552,37 @@ pub async fn list_active_job_runs(
         .collect()
 }
 
+pub async fn list_dashboard_job_runs(
+    pool: &SqlitePool,
+    account_id: &str,
+    region: &str,
+    virtual_cluster_id: &str,
+    created_after: &str,
+) -> AppResult<Vec<DashboardJobRun>> {
+    sqlx::query_as(
+        "select id, case when json_extract(payload, '$.state') = 'FAILED'
+                         then coalesce(json_extract(payload, '$.name'), '') else '' end as name,
+                json_extract(payload, '$.state') as state, created_at
+         from job_history
+         where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
+           and json_extract(payload, '$.state') in ('COMPLETED', 'FAILED')
+           and julianday(created_at) >= julianday(?4)
+         union all
+         select id, '' as name, 'RUNNING' as state, created_at
+         from job_history
+         where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
+           and json_extract(payload, '$.state') = 'RUNNING'
+         order by created_at desc, id",
+    )
+    .bind(account_id)
+    .bind(region)
+    .bind(virtual_cluster_id)
+    .bind(created_after)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))
+}
+
 pub async fn job_run_coverage(
     pool: &SqlitePool,
     account_id: &str,
@@ -766,6 +798,11 @@ pub async fn upsert_job_history(pool: &SqlitePool, job: &JobRunSummary) -> AppRe
              else excluded.payload
            end
          where coalesce(json_extract(job_history.payload, '$.state'), '') not in ('COMPLETED', 'FAILED', 'CANCELLED')
+           and (job_history.payload <> excluded.payload
+             or job_history.account_id is not excluded.account_id
+             or job_history.region is not excluded.region
+             or job_history.virtual_cluster_id is not excluded.virtual_cluster_id
+             or job_history.created_at <> excluded.created_at)
            and (json_extract(job_history.payload, '$.state') is not 'CANCEL_PENDING'
              or json_extract(excluded.payload, '$.state') in ('CANCEL_PENDING', 'COMPLETED', 'FAILED', 'CANCELLED'))
            and not (json_extract(excluded.payload, '$.state') is 'SUBMITTED'
@@ -886,6 +923,8 @@ async fn migrate(pool: &SqlitePool) -> AppResult<()> {
         "create table if not exists application_templates (id text primary key, name text not null, payload text not null)",
         "create table if not exists resource_templates (id text primary key, name text not null, payload text not null)",
         "create table if not exists job_history (id text primary key, account_id text, region text, virtual_cluster_id text, created_at text not null, payload text not null)",
+        "create index if not exists job_history_scope_state_created_at
+         on job_history (account_id, region, virtual_cluster_id, json_extract(payload, '$.state'), julianday(created_at))",
         "create table if not exists job_run_coverage (
             account_id text not null, region text not null, virtual_cluster_id text not null,
             start_at integer not null, end_at integer not null,
@@ -1004,6 +1043,49 @@ mod tests {
     use chrono::{Duration, Utc};
     use sqlx::sqlite::SqlitePoolOptions;
     use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn dashboard_history_reads_only_recent_results_and_all_running_jobs_in_scope() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+
+        for (id, state, account, cluster, created) in [
+            ("old-running", "RUNNING", "acct-1", "vc-1", "2026-07-01T00:00:00Z"),
+            ("old-failure", "FAILED", "acct-1", "vc-1", "2026-07-01T00:00:00Z"),
+            ("failure", "FAILED", "acct-1", "vc-1", "2026-07-09T08:00:00+08:00"),
+            ("completed", "COMPLETED", "acct-1", "vc-1", "2026-07-10T00:00:00Z"),
+            ("pending", "PENDING", "acct-1", "vc-1", "2026-07-10T00:00:00Z"),
+            ("other-account", "RUNNING", "acct-2", "vc-1", "2026-07-10T00:00:00Z"),
+            ("other-cluster", "RUNNING", "acct-1", "vc-2", "2026-07-10T00:00:00Z"),
+        ] {
+            assert!(upsert_job_history(&pool, &job(id, "etl", state, account, cluster, created))
+                .await
+                .unwrap());
+        }
+
+        let running = job("old-running", "etl", "RUNNING", "acct-1", "vc-1", "2026-07-01T00:00:00Z");
+        assert!(!upsert_job_history(&pool, &running).await.unwrap());
+        let mut other_region = running;
+        other_region.id = "other-region".into();
+        other_region.region = Some("us-west-2".into());
+        upsert_job_history(&pool, &other_region).await.unwrap();
+
+        let rows = super::list_dashboard_job_runs(&pool, "acct-1", "us-east-1", "vc-1", "2026-07-09T00:00:00Z")
+            .await
+            .unwrap();
+        let summary: Vec<_> = rows.iter()
+            .map(|row| (row.id.as_str(), row.name.as_str(), row.state.as_str()))
+            .collect();
+        assert_eq!(summary, [
+            ("completed", "", "COMPLETED"),
+            ("failure", "etl", "FAILED"),
+            ("old-running", "", "RUNNING"),
+        ]);
+    }
 
     #[tokio::test]
     async fn imports_keep_the_original_name_until_it_conflicts_with_a_visible_template() {

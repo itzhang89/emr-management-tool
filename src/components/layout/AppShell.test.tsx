@@ -118,6 +118,7 @@ vi.mock("@/hooks/useJobConfigTemplates", () => ({
 
 vi.mock("@/hooks/useEmr", () => ({
   useVirtualClusters: () => ({ data: { clusters: [] } }),
+  useDashboardJobRuns: () => ({ data: [], isFetching: false }),
   useJobRuns: () => ({
     data: [
       {

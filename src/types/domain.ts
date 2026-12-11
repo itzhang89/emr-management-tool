@@ -180,6 +180,8 @@ export interface JobHistoryFilter {
   exactId?: string;
 }
 
+export type DashboardJobRun = Pick<JobRunSummary, "id" | "name" | "state" | "createdAt">;
+
 export interface JobRunDescribeJobDriver {
   type: "sparkSubmit" | "sparkSql";
   entryPoint?: string;

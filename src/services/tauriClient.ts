@@ -24,6 +24,7 @@ import type {
   JobLogsRequest,
   JobConfigTemplate,
   JobRunSummary,
+  DashboardJobRun,
   JobHistoryFilter,
   ListVirtualClustersRequest,
   ListVirtualClustersResponse,
@@ -157,6 +158,8 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
       createdAfterDays?: number;
       historyFilter?: JobHistoryFilter;
     }) => call<JobRunSummary[]>("list_job_runs", request),
+    listDashboardJobRuns: (request: { accountId: string; virtualClusterId: string; createdAfter: string }) =>
+      call<DashboardJobRun[]>("list_dashboard_job_runs", request),
     syncJobRuns: (request: {
       accountId?: string;
       virtualClusterId?: string;

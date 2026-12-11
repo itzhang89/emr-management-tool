@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { JobHistoryFilter, JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
@@ -49,11 +49,8 @@ export function useJobRuns(
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
   const region = activeAccount.data?.region;
-  const queryClient = useQueryClient();
   const normalizedVirtualClusterId = virtualClusterId?.trim() || undefined;
   const normalizedKeyword = keyword?.trim() || undefined;
-  const [backgroundSyncing, setBackgroundSyncing] = useState(false);
-  const throttleUntilRef = useRef(0);
 
   const query = useQuery({
     queryKey: ["job-runs", accountId, normalizedVirtualClusterId, normalizedKeyword, createdAfterDays, region, historyFilter],
@@ -65,9 +62,46 @@ export function useJobRuns(
     // Local reads only; AWS sync runs in a separate effect so the table stays interactive.
     refetchInterval: false
   });
+  useJobRunCacheUpdates(accountId, region, normalizedVirtualClusterId, enabled);
+  const backgroundSyncing = useJobRunSync(
+    accountId, region, normalizedVirtualClusterId, enabled && !normalizedKeyword && !historyFilter, autoRefresh, createdAfterDays
+  );
+  return { ...query, isFetching: query.isFetching || backgroundSyncing };
+}
 
+export function useDashboardJobRuns(virtualClusterId: string | undefined, createdAfter: string, backfillDays: number) {
+  const { data: account } = useActiveAwsAccount();
+  const accountId = account?.id;
+  const region = account?.region;
+  const enabled = Boolean(accountId && virtualClusterId);
+  const query = useQuery({
+    queryKey: ["job-runs", accountId, virtualClusterId, "dashboard", region, createdAfter],
+    queryFn: accountId && virtualClusterId
+      ? () => emrService.listDashboardJobRuns(accountId, virtualClusterId, createdAfter)
+      : skipToken,
+    enabled,
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey;
+      return key && key[1] === accountId && key[2] === virtualClusterId && key[4] === region
+        ? previous
+        : undefined;
+    }
+  });
+  useJobRunCacheUpdates(accountId, region, virtualClusterId, enabled, 450);
+  const backgroundSyncing = useJobRunSync(accountId, region, virtualClusterId, enabled, false, backfillDays);
+  return { ...query, isFetching: query.isFetching || backgroundSyncing };
+}
+
+function useJobRunCacheUpdates(
+  accountId: string | undefined,
+  region: string | undefined,
+  virtualClusterId: string | undefined,
+  enabled: boolean,
+  delay = 150
+) {
+  const queryClient = useQueryClient();
   useEffect(() => {
-    if (!enabled || !accountId || !normalizedVirtualClusterId || !isTauriRuntime()) return;
+    if (!enabled || !accountId || !virtualClusterId || !isTauriRuntime()) return;
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,15 +112,15 @@ export function useJobRuns(
           cancelled ||
           payload.accountId !== accountId ||
           payload.region !== region ||
-          payload.virtualClusterId !== normalizedVirtualClusterId ||
+          payload.virtualClusterId !== virtualClusterId ||
           timer
         ) return;
         timer = setTimeout(() => {
           timer = undefined;
           void queryClient.invalidateQueries({
-            queryKey: ["job-runs", accountId, normalizedVirtualClusterId]
+            queryKey: ["job-runs", accountId, virtualClusterId]
           });
-        }, 150);
+        }, delay);
       }
     ).catch(() => undefined);
 
@@ -95,10 +129,22 @@ export function useJobRuns(
       if (timer) clearTimeout(timer);
       void subscription.then((unlisten) => unlisten?.());
     };
-  }, [accountId, enabled, normalizedVirtualClusterId, queryClient, region]);
+  }, [accountId, delay, enabled, virtualClusterId, queryClient, region]);
+}
 
+function useJobRunSync(
+  accountId: string | undefined,
+  region: string | undefined,
+  virtualClusterId: string | undefined,
+  enabled: boolean,
+  autoRefresh: boolean,
+  createdAfterDays?: number
+) {
+  const queryClient = useQueryClient();
+  const [backgroundSyncing, setBackgroundSyncing] = useState(false);
+  const throttleUntilRef = useRef(0);
   useEffect(() => {
-    if (!enabled || !accountId || !normalizedVirtualClusterId || normalizedKeyword || historyFilter) {
+    if (!enabled || !accountId || !virtualClusterId) {
       setBackgroundSyncing(false);
       return;
     }
@@ -130,10 +176,10 @@ export function useJobRuns(
       inFlight = true;
       setBackgroundSyncing(true);
       try {
-        await emrService.syncJobRuns(normalizedVirtualClusterId, accountId, createdAfterDays);
-        if (!cancelled) {
+        const written = await emrService.syncJobRuns(virtualClusterId, accountId, createdAfterDays);
+        if (!cancelled && written > 0) {
           await queryClient.invalidateQueries({
-            queryKey: ["job-runs", accountId, normalizedVirtualClusterId]
+            queryKey: ["job-runs", accountId, virtualClusterId]
           });
         }
       } catch (error) {
@@ -141,11 +187,11 @@ export function useJobRuns(
           const throttled = noteThrottlePause(
             throttleUntilRef,
             error,
-            `job-runs-sync-throttle:${accountId}:${normalizedVirtualClusterId}`
+            `job-runs-sync-throttle:${accountId}:${virtualClusterId}`
           );
           if (!throttled) {
             toast.error(formatAppError(error, "Failed to sync job runs from AWS."), {
-              id: `job-runs-sync:${accountId}:${normalizedVirtualClusterId}`
+              id: `job-runs-sync:${accountId}:${virtualClusterId}`
             });
           }
         }
@@ -167,17 +213,12 @@ export function useJobRuns(
     autoRefresh,
     createdAfterDays,
     enabled,
-    historyFilter,
-    normalizedKeyword,
-    normalizedVirtualClusterId,
+    virtualClusterId,
     queryClient,
     region
   ]);
 
-  return {
-    ...query,
-    isFetching: query.isFetching || backgroundSyncing
-  };
+  return backgroundSyncing;
 }
 
 export function useSubmissionHistory(virtualClusterId?: string, autoRefresh = false, enabled = true) {

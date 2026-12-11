@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardPage } from "@/pages/DashboardPage";
 import type { JobCountBucket } from "@/services/jobRunStats";
 
-const useJobRuns = vi.fn();
+const useDashboardJobRuns = vi.fn();
 const useEffectiveVirtualClusterId = vi.fn();
 
 vi.mock("@/hooks/useEmr", () => ({
-  useJobRuns: (...args: unknown[]) => useJobRuns(...args)
+  useDashboardJobRuns: (...args: unknown[]) => useDashboardJobRuns(...args)
 }));
 
 vi.mock("@/components/emr/VirtualClusterSelect", () => ({
@@ -17,7 +17,6 @@ vi.mock("@/components/emr/VirtualClusterSelect", () => ({
 }));
 
 vi.mock("@/components/emr/JobRunTrendChart", () => ({
-  JobRunLegend: () => null,
   JobRunTrendChart: ({ data, mode, onSelect }: {
     data: JobCountBucket[];
     mode: string;
@@ -37,7 +36,7 @@ vi.mock("@/components/emr/JobRunTrendChart", () => ({
 describe("DashboardPage", () => {
   beforeEach(() => {
     useEffectiveVirtualClusterId.mockReturnValue("vc-1");
-    useJobRuns.mockReturnValue({
+    useDashboardJobRuns.mockReturnValue({
       data: [
         {
           id: "job-1",
@@ -74,7 +73,7 @@ describe("DashboardPage", () => {
     });
   });
 
-  it("shows a 7-day trend and defaults the hour chart and ranking to 24 hours", () => {
+  it("shows a 7-day trend and defaults the hour chart and ranking to 24 hours", async () => {
     render(<DashboardPage />);
 
     expect(screen.getByText("Running")).toBeInTheDocument();
@@ -82,14 +81,17 @@ describe("DashboardPage", () => {
     expect(screen.getByText("50%")).toBeInTheDocument();
     expect(screen.getByText("Failed (24h)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "7d" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("daily-chart")).toHaveTextContent("7 buckets");
-    expect(screen.getByTestId("hourly-chart")).toHaveTextContent("24 buckets");
+    expect(await screen.findByTestId("daily-chart")).toHaveTextContent("7 buckets");
+    expect(await screen.findByTestId("hourly-chart")).toHaveTextContent("24 buckets");
     expect(screen.getByRole("combobox", { name: "Recent activity range" })).toHaveTextContent("Last 24 hours");
     const ranking = screen.getByRole("table", { name: "Most frequent job failures" });
     expect(within(ranking).getAllByRole("row")).toHaveLength(2);
     expect(within(ranking).getByRole("row", { name: "bad 1" })).toBeInTheDocument();
     expect(screen.queryByText("Recent Jobs")).not.toBeInTheDocument();
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", false, undefined, true, 7);
+    const oldestDay = new Date();
+    oldestDay.setDate(oldestDay.getDate() - 6);
+    oldestDay.setHours(0, 0, 0, 0);
+    expect(useDashboardJobRuns).toHaveBeenCalledWith("vc-1", oldestDay.toISOString(), 7);
   });
 
   it("keeps the recent range independent until a daily bucket is selected, and passes that window to history", async () => {
@@ -99,8 +101,8 @@ describe("DashboardPage", () => {
 
     await user.click(screen.getByRole("button", { name: "15d" }));
 
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", false, undefined, true, 15);
-    expect(screen.getByTestId("daily-chart")).toHaveTextContent("15 buckets");
+    expect(useDashboardJobRuns).toHaveBeenLastCalledWith("vc-1", expect.any(String), 15);
+    expect(await screen.findByTestId("daily-chart")).toHaveTextContent("15 buckets");
     expect(screen.getByTestId("hourly-chart")).toHaveTextContent("1 failures");
     expect(screen.getByText("Success Rate (15d)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Select earliest day with failures" }));
@@ -120,13 +122,14 @@ describe("DashboardPage", () => {
   });
 
   it("distinguishes an empty ranking from a sync in progress", () => {
-    useJobRuns.mockReturnValue({ data: [], isFetching: true });
+    useDashboardJobRuns.mockReturnValue({ data: undefined, isFetching: true });
     const { rerender } = render(<DashboardPage />);
 
     expect(screen.getByRole("status")).toHaveTextContent("Syncing…");
+    expect(screen.queryByTestId("daily-chart")).toBeNull();
     expect(screen.queryByText("No failed jobs in this range.")).toBeNull();
 
-    useJobRuns.mockReturnValue({ data: [], isFetching: false });
+    useDashboardJobRuns.mockReturnValue({ data: [], isFetching: false });
     rerender(<DashboardPage />);
     expect(screen.getByText("No failed jobs in this range.")).toBeInTheDocument();
   });

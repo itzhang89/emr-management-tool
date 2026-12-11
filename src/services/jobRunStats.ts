@@ -2,12 +2,11 @@ import {
   addDays,
   eachDayOfInterval,
   format,
-  parseISO,
   startOfDay,
   subDays
 } from "date-fns";
 import { jobGroupName, jobTitleKey } from "@/services/aiAnalyzeJob";
-import type { JobRunSummary } from "@/types/domain";
+import type { DashboardJobRun } from "@/types/domain";
 
 export type StatsRangeDays = 7 | 15 | 30;
 
@@ -71,32 +70,32 @@ export function recentJobStatsWindow(now: Date, date?: string): JobStatsWindow {
   return { from: start.getTime(), to: addDays(start, 1).getTime() - 1 };
 }
 
-function isTerminalSuccessOrFailed(job: JobRunSummary): job is JobRunSummary & {
+function isTerminalSuccessOrFailed(job: DashboardJobRun): job is DashboardJobRun & {
   state: "COMPLETED" | "FAILED";
 } {
   return job.state === "COMPLETED" || job.state === "FAILED";
 }
 
+function calendarDayNumber(date: Date): number {
+  return date.getFullYear() * 10_000 + date.getMonth() * 100 + date.getDate();
+}
+
 export function aggregateDailyJobCounts(
-  jobs: JobRunSummary[],
+  jobs: DashboardJobRun[],
   now: Date,
   rangeDays: StatsRangeDays
 ): DailyJobCount[] {
   const start = rangeStartDate(now, rangeDays);
   const end = startOfDay(now);
   const days = eachDayOfInterval({ start, end });
-  const buckets = new Map<string, DailyJobCount>();
+  const buckets = new Map<number, DailyJobCount>();
   for (const day of days) {
-    const date = toLocalDateKey(day);
-    buckets.set(date, { date, start: day.getTime(), success: 0, failed: 0 });
+    buckets.set(calendarDayNumber(day), { date: toLocalDateKey(day), start: day.getTime(), success: 0, failed: 0 });
   }
 
   for (const job of jobs) {
     if (!isTerminalSuccessOrFailed(job)) continue;
-    const created = parseISO(job.createdAt);
-    if (Number.isNaN(created.getTime())) continue;
-    const key = toLocalDateKey(created);
-    const bucket = buckets.get(key);
+    const bucket = buckets.get(calendarDayNumber(new Date(job.createdAt)));
     if (!bucket) continue;
     if (job.state === "COMPLETED") bucket.success += 1;
     else bucket.failed += 1;
@@ -106,7 +105,7 @@ export function aggregateDailyJobCounts(
 }
 
 export function aggregateHourlyJobCounts(
-  jobs: JobRunSummary[],
+  jobs: DashboardJobRun[],
   { from, to }: JobStatsWindow
 ): HourlyJobCount[] {
   const buckets = Array.from({ length: Math.ceil((to - from) / HOUR_MS) }, (_, index) => ({
@@ -130,7 +129,7 @@ export function aggregateHourlyJobCounts(
 }
 
 export function rankFailedJobs(
-  jobs: JobRunSummary[],
+  jobs: DashboardJobRun[],
   { from, to }: JobStatsWindow
 ): FailedJobCount[] {
   const countsByName = new Map<string, FailedJobCount>();
@@ -153,27 +152,17 @@ export function rankFailedJobs(
     .slice(0, FAILED_JOB_RANKING_LIMIT);
 }
 
-export function countRunningJobs(jobs: JobRunSummary[]): number {
+export function countRunningJobs(jobs: DashboardJobRun[]): number {
   return jobs.filter((job) => job.state === "RUNNING").length;
 }
 
-export function successRatePercent(
-  jobs: JobRunSummary[],
-  now: Date,
-  rangeDays: StatsRangeDays
-): number | null {
-  const start = rangeStartDate(now, rangeDays);
-  const endExclusive = addDays(startOfDay(now), 1);
+export function successRatePercent(daily: DailyJobCount[]): number | null {
   let completed = 0;
   let failed = 0;
 
-  for (const job of jobs) {
-    if (!isTerminalSuccessOrFailed(job)) continue;
-    const created = parseISO(job.createdAt);
-    if (Number.isNaN(created.getTime())) continue;
-    if (created < start || created >= endExclusive) continue;
-    if (job.state === "COMPLETED") completed += 1;
-    else failed += 1;
+  for (const bucket of daily) {
+    completed += bucket.success;
+    failed += bucket.failed;
   }
 
   const total = completed + failed;
@@ -181,7 +170,7 @@ export function successRatePercent(
   return Math.round((completed / total) * 1000) / 10;
 }
 
-export function countFailedInLast24Hours(jobs: JobRunSummary[], now: Date): number {
+export function countFailedInLast24Hours(jobs: DashboardJobRun[], now: Date): number {
   const { from, to } = recentJobStatsWindow(now);
   return jobs.filter((job) => {
     if (job.state !== "FAILED") return false;

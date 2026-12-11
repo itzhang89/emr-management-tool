@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { JobRunLegend, JobRunTrendChart } from "@/components/emr/JobRunTrendChart";
 import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components/emr/VirtualClusterSelect";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useJobRuns } from "@/hooks/useEmr";
+import { useDashboardJobRuns } from "@/hooks/useEmr";
 import { useLocale, useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import {
@@ -17,6 +16,7 @@ import {
   aggregateHourlyJobCounts,
   countFailedInLast24Hours,
   countRunningJobs,
+  parseLocalDateKey,
   rangeStartDate,
   rankFailedJobs,
   recentJobStatsWindow,
@@ -25,10 +25,16 @@ import {
   type FailedJobHistoryQuery,
   type StatsRangeDays
 } from "@/services/jobRunStats";
-import type { JobRunSummary } from "@/types/domain";
+import type { DashboardJobRun } from "@/types/domain";
 
-const emptyJobList: JobRunSummary[] = [];
+const emptyJobList: DashboardJobRun[] = [];
 const rollingRange = "last-24-hours";
+const loadTrendChart = () => import("@/components/emr/JobRunTrendChart");
+const JobRunTrendChart = lazy(() => loadTrendChart().then(({ JobRunTrendChart }) => ({ default: JobRunTrendChart })));
+
+export function preloadDashboardCharts() {
+  void loadTrendChart().catch(() => undefined);
+}
 
 export function DashboardPage({ onOpenFailedJob }: {
   onOpenFailedJob?: (query: FailedJobHistoryQuery) => void;
@@ -39,11 +45,18 @@ export function DashboardPage({ onOpenFailedJob }: {
   const [rangeDays, setRangeDays] = useState<StatsRangeDays>(7);
   const [selectedDate, setSelectedDate] = useState<string>();
   const [clock, setClock] = useState(Date.now);
-  const jobsQuery = useJobRuns(virtualClusterId, false, undefined, Boolean(virtualClusterId), rangeDays);
+  const localDate = toLocalDateKey(new Date(clock));
+  const dayStart = useMemo(() => parseLocalDateKey(localDate), [localDate]);
+  const createdAfter = rangeStartDate(dayStart, rangeDays).toISOString();
+  const jobsQuery = useDashboardJobRuns(virtualClusterId, createdAfter, rangeDays);
   const jobs = jobsQuery.data ?? emptyJobList;
-  const now = useMemo(() => new Date(Math.max(clock, jobsQuery.dataUpdatedAt || 0)), [clock, jobsQuery.dataUpdatedAt]);
+  const now = useMemo(
+    () => new Date(jobsQuery.data ? Math.max(clock, Date.now()) : clock),
+    [clock, jobsQuery.data]
+  );
 
   useEffect(() => {
+    preloadDashboardCharts();
     const timer = window.setInterval(() => setClock(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -52,20 +65,25 @@ export function DashboardPage({ onOpenFailedJob }: {
     setSelectedDate(undefined);
   }, [virtualClusterId]);
 
-  const daily = useMemo(() => aggregateDailyJobCounts(jobs, now, rangeDays), [jobs, now, rangeDays]);
+  const daily = useMemo(() => aggregateDailyJobCounts(jobs, dayStart, rangeDays), [jobs, dayStart, rangeDays]);
   const recentDates = useMemo(() => [...daily].reverse(), [daily]);
   const selectedIndex = recentDates.findIndex(({ date }) => date === selectedDate);
   const selectedDay = recentDates[selectedIndex];
-  const recentWindow = useMemo(() => recentJobStatsWindow(now, selectedDay?.date), [now, selectedDay?.date]);
+  const recentWindow = useMemo(
+    () => selectedDay ? recentJobStatsWindow(dayStart, selectedDay.date) : recentJobStatsWindow(now),
+    [dayStart, now, selectedDay]
+  );
   const hourly = useMemo(() => aggregateHourlyJobCounts(jobs, recentWindow), [jobs, recentWindow]);
   const failedJobs = useMemo(() => rankFailedJobs(jobs, recentWindow), [jobs, recentWindow]);
-  const successRate = successRatePercent(jobs, now, rangeDays);
+  const successRate = successRatePercent(daily);
+  const running = useMemo(() => countRunningJobs(jobs), [jobs]);
+  const recentFailures = useMemo(() => countFailedInLast24Hours(jobs, now), [jobs, now]);
   const dayLabel = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" });
   const rankingTitle = t("Most frequent job failures");
-  const firstLoad = jobsQuery.isFetching && !jobsQuery.data;
+  const selectDay = useCallback((start: number) => setSelectedDate(toLocalDateKey(new Date(start))), []);
 
   return (
-    <div className="@container/dashboard flex min-w-0 flex-col gap-3">
+    <div className="@container/dashboard flex min-w-0 flex-col gap-3 [--job-run-completed:color-mix(in_oklab,var(--color-muted-foreground)_74%,var(--color-primary)_26%)]">
       <PageHeader pageId="dashboard" actions={<VirtualClusterSelect className="h-8 w-44" />} />
 
       {!virtualClusterId ? (
@@ -78,9 +96,9 @@ export function DashboardPage({ onOpenFailedJob }: {
         <>
           <dl className="grid grid-cols-3 divide-x rounded-lg border bg-card py-2">
             {[
-              { label: t("Running"), value: countRunningJobs(jobs) },
-              { label: t("Failed (24h)"), value: countFailedInLast24Hours(jobs, now), failed: true },
-              { label: t("Success Rate ({days}d)", { days: rangeDays }), value: successRate == null ? "—" : `${successRate}%` }
+              { label: t("Running"), value: running },
+              { label: t("Failed (24h)"), value: recentFailures, failed: true },
+              { label: t("Success Rate ({days}d)", { days: rangeDays }), value: successRate == null || jobsQuery.isPlaceholderData ? "—" : `${successRate}%` }
             ].map(({ label, value, failed }) => (
               <div key={label} className="flex min-w-0 items-baseline justify-between gap-2 px-4">
                 <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -161,7 +179,11 @@ export function DashboardPage({ onOpenFailedJob }: {
                   <CardTitle className="text-sm">{t("By hour")}</CardTitle>
                   <JobRunLegend />
                 </div>
-                <JobRunTrendChart data={hourly} mode="hourly" label={t("By hour")} loading={firstLoad} />
+                <Suspense fallback={<ChartPlaceholder hourly />}>
+                  {jobsQuery.data ? (
+                    <JobRunTrendChart data={hourly} mode="hourly" label={t("By hour")} />
+                  ) : <ChartPlaceholder hourly />}
+                </Suspense>
               </Card>
 
               <Card className="min-w-0 p-3 shadow-none">
@@ -237,17 +259,34 @@ export function DashboardPage({ onOpenFailedJob }: {
                 </div>
               </div>
             </div>
-            <JobRunTrendChart
-              label={t("Daily trend")}
-              data={daily}
-              mode="daily"
-              loading={firstLoad}
-              selectedStart={selectedDay?.start}
-              onSelect={(start) => setSelectedDate(toLocalDateKey(new Date(start)))}
-            />
+            <Suspense fallback={<ChartPlaceholder />}>
+              {jobsQuery.data && !jobsQuery.isPlaceholderData ? (
+                <JobRunTrendChart
+                  label={t("Daily trend")}
+                  data={daily}
+                  mode="daily"
+                  selectedStart={selectedDay?.start}
+                  onSelect={selectDay}
+                />
+              ) : <ChartPlaceholder />}
+            </Suspense>
           </Card>
         </>
       )}
     </div>
   );
+}
+
+function JobRunLegend() {
+  const t = useT();
+  return (
+    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+      <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-xs bg-(--job-run-completed)" />{t("Completed")}</span>
+      <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-xs bg-destructive" />{t("Failed")}</span>
+    </div>
+  );
+}
+
+function ChartPlaceholder({ hourly = false }: { hourly?: boolean }) {
+  return <div aria-hidden className={hourly ? "h-54" : "h-44"} />;
 }

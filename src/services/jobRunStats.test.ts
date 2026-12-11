@@ -102,8 +102,8 @@ describe("jobRunStats", () => {
       job({ id: "2", state: "FAILED", createdAt: new Date(2026, 7, 2).toISOString() }),
       job({ id: "3", state: "RUNNING", createdAt: new Date(2026, 7, 3).toISOString() })
     ];
-    expect(successRatePercent(jobs, now, 7)).toBe(50);
-    expect(successRatePercent([], now, 7)).toBeNull();
+    expect(successRatePercent(aggregateDailyJobCounts(jobs, now, 7))).toBe(50);
+    expect(successRatePercent([])).toBeNull();
   });
 
   it("counts running jobs and rolling 24h failures", () => {

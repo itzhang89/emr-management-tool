@@ -413,6 +413,23 @@ pub struct JobRunRequest {
     pub history_filter: Option<JobHistoryFilter>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardJobRunsRequest {
+    pub account_id: String,
+    pub virtual_cluster_id: String,
+    pub created_after: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardJobRun {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobHistoryFilter {

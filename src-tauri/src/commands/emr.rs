@@ -3,8 +3,9 @@ use crate::db::repository;
 use crate::diagnostics;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AwsCommandContext, JobRunDescribeDetails, JobRunRequest, JobRunSummary,
-    ListVirtualClustersRequest, ListVirtualClustersResponse, StartJobRunRequest, VirtualCluster,
+    AwsCommandContext, DashboardJobRun, DashboardJobRunsRequest, JobRunDescribeDetails, JobRunRequest,
+    JobRunSummary, ListVirtualClustersRequest, ListVirtualClustersResponse, StartJobRunRequest,
+    VirtualCluster,
 };
 use aws_sdk_emrcontainers::types::{
     CloudWatchMonitoringConfiguration, Configuration, ConfigurationOverrides, ContainerInfo,
@@ -138,6 +139,24 @@ pub async fn sync_job_runs(app: AppHandle, request: JobRunRequest) -> AppResult<
         virtual_cluster_id,
         request.created_after_days,
         request.max_results,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn list_dashboard_job_runs(
+    request: DashboardJobRunsRequest,
+) -> AppResult<Vec<DashboardJobRun>> {
+    let pool = repository::pool().await?;
+    let Some(account) = repository::get_aws_account(&pool, &request.account_id).await? else {
+        return Ok(Vec::new());
+    };
+    repository::list_dashboard_job_runs(
+        &pool,
+        &account.id,
+        &account.region,
+        &request.virtual_cluster_id,
+        &request.created_after,
     )
     .await
 }
