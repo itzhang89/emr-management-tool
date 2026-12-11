@@ -12,8 +12,10 @@ import { useJobRuns } from "@/hooks/useEmr";
 import { useJobHistoryAutoRefresh } from "@/hooks/useJobHistoryAutoRefresh";
 import { useT } from "@/i18n";
 import { formatModShortcut, isFocusSearchKey } from "@/lib/keyboardShortcut";
+import { jobGroupName, jobTitleKey } from "@/services/aiAnalyzeJob";
 import { isLikelyEmrJobRunId, normalizeEmrJobRunId } from "@/services/emrJobId";
 import { JOB_HISTORY_REFRESH_INTERVAL_SECONDS } from "@/services/jobHistoryConstants";
+import type { FailedJobHistoryIntent } from "@/services/jobRunStats";
 import {
   readJobHistorySearchHistory,
   rememberJobHistorySearch
@@ -30,11 +32,13 @@ import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
  */
 export function JobHistoryTab({
   active,
+  initialFailureQuery,
   onOpenLogs,
   onOpenSubmit,
   onOpenAiAssistant
 }: {
   active: boolean;
+  initialFailureQuery?: FailedJobHistoryIntent;
   /** Opens (or focuses) a tab for the job whose Logs button was pressed. */
   onOpenLogs?: (job: JobRunSummary) => void;
   onOpenSubmit?: () => void;
@@ -44,13 +48,20 @@ export function JobHistoryTab({
   const effectiveVirtualClusterId = useEffectiveVirtualClusterId();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
-  const [searchInput, setSearchInput] = useState("");
+  const [groupQuery, setGroupQuery] = useState(initialFailureQuery);
+  const [searchInput, setSearchInput] = useState(initialFailureQuery?.name ?? "");
   const [submittedSearch, setSubmittedSearch] = useState("");
-  const [status, setStatus] = useState<HistoryStatus>("all");
-  const [timeRange, setTimeRange] = useState<HistoryTimeRange>({ hours: 24 });
+  const [status, setStatus] = useState<HistoryStatus>(initialFailureQuery ? "failed" : "all");
+  const [timeRange, setTimeRange] = useState<HistoryTimeRange>(() => initialFailureQuery ? {
+    from: new Date(initialFailureQuery.window.from).toISOString(),
+    to: new Date(initialFailureQuery.window.to).toISOString()
+  } : { hours: 24 });
   const [findInAwsSignal, setFindInAwsSignal] = useState(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const searchInputRef = useRef<RecentSearchInputHandle>(null);
+  const activeGroup = groupQuery?.accountId === accountId && groupQuery?.virtualClusterId === effectiveVirtualClusterId
+    ? groupQuery
+    : undefined;
   const submittedKeyword = submittedSearch.trim() || undefined;
   const exactId = submittedKeyword && isLikelyEmrJobRunId(submittedKeyword) ? submittedKeyword : undefined;
   const historyFilter = useMemo<JobHistoryFilter>(() => {
@@ -66,11 +77,24 @@ export function JobHistoryTab({
   const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh();
   const history = useJobRuns(effectiveVirtualClusterId, autoRefresh, undefined);
   const jobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, true, undefined, historyFilter);
+  const matchingJobs = useMemo(() => {
+    if (!activeGroup) return jobs.data;
+    // Apply the ranking's grouping rule to all matching runs before pagination.
+    const groupKey = jobTitleKey(activeGroup.name);
+    return jobs.data?.filter((job) => jobTitleKey(jobGroupName(job.name, job.id)) === groupKey);
+  }, [activeGroup, jobs.data]);
   const exactSearch = Boolean(exactId && (!jobs.data?.length || jobs.data.some((job) => job.id === exactId)));
 
   useEffect(() => {
     setRecentSearches(accountId ? readJobHistorySearchHistory(accountId) : []);
   }, [accountId]);
+
+  useEffect(() => {
+    if (groupQuery && accountId && effectiveVirtualClusterId && !activeGroup) {
+      setGroupQuery(undefined);
+      setSearchInput("");
+    }
+  }, [accountId, activeGroup, effectiveVirtualClusterId, groupQuery]);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -90,6 +114,8 @@ export function JobHistoryTab({
 
   const submitLocalSearch = (rawQuery: string) => {
     const original = rawQuery.trim();
+    if (activeGroup && jobTitleKey(original) === jobTitleKey(activeGroup.name)) return;
+    setGroupQuery(undefined);
     if (original && accountId) {
       setRecentSearches(rememberJobHistorySearch(accountId, original));
     }
@@ -126,6 +152,7 @@ export function JobHistoryTab({
             setSearchInput(value);
             if (!value.trim()) {
               setSubmittedSearch("");
+              setGroupQuery(undefined);
             }
           }}
           onSubmit={submitLocalSearch}
@@ -157,13 +184,13 @@ export function JobHistoryTab({
         showFindInAws
         searchedJobId={exactId}
         findInAwsSignal={findInAwsSignal}
-        filterKey={JSON.stringify(historyFilter)}
+        filterKey={JSON.stringify([historyFilter, activeGroup?.name])}
         historySyncing={history.isFetching && !exactSearch}
         emptyFilterMessage={emptyMessage}
         onExpandTimeRange={!exactSearch && "hours" in timeRange && timeRange.hours < 168
           ? () => setTimeRange({ hours: 168 })
           : undefined}
-        clusterJobsQuery={jobs}
+        clusterJobsQuery={activeGroup && jobs.data && matchingJobs ? { ...jobs, data: matchingJobs } : jobs}
         historyJobs={history.data}
       />
     </div>

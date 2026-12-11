@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -65,7 +66,7 @@ vi.mock("@/hooks/useAwsSettings", () => ({
 
 let jobs: JobRunSummary[];
 
-function renderJobHistoryPage(props?: { logTabIntent?: LogTabIntent; onOpenSubmit?: () => void; onOpenAiAssistant?: () => void }) {
+function renderJobHistoryPage(props?: ComponentProps<typeof JobHistoryPage>) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       {/* The toolbar's hints are Radix tooltips, which the app provides at the
@@ -113,6 +114,34 @@ describe("JobHistoryPage", () => {
       selectedS3Prefix: undefined
     });
     window.localStorage.removeItem("emr-eks:job-history-search-recent:acct-test");
+  });
+
+  it("opens a failed job group with the exact dashboard time window", () => {
+    const from = Date.parse("2026-06-10T00:00:00.123Z");
+    const to = Date.parse("2026-06-10T23:59:59.999Z");
+    const example = { ...jobs[0], state: "FAILED" as const, createdAt: "2026-06-10T01:00:00Z" };
+    jobs = [
+      { ...example, id: "first", name: "ETL_260610_0100" },
+      { ...example, id: "second", name: "etl-2026-06-10" },
+      { ...example, id: "other", name: "etl-copy-2026-06-10" },
+      { ...example, id: "completed", name: "etl", state: "COMPLETED" },
+      { ...example, id: "outside", name: "etl", createdAt: new Date(to + 1).toISOString() }
+    ];
+
+    renderJobHistoryPage({ initialFailureQuery: { accountId: "acct-test", virtualClusterId: "vc-1", name: "etl", window: { from, to } } });
+
+    expect(screen.getByRole("button", { name: "Failed" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByPlaceholderText("Search job names or IDs")).toHaveValue("etl");
+    expect(screen.getByText("ETL_260610_0100")).toBeInTheDocument();
+    expect(screen.getByText("etl-2026-06-10")).toBeInTheDocument();
+    expect(screen.queryByText("etl-copy-2026-06-10")).toBeNull();
+    expect(screen.queryByText("etl")).toBeNull();
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), undefined, true, undefined, {
+      exactId: undefined,
+      states: ["FAILED"],
+      createdAfter: new Date(from).toISOString(),
+      createdBefore: new Date(to).toISOString()
+    });
   });
 
   it("shows recent searches on focus and applies one immediately", async () => {
@@ -1068,6 +1097,8 @@ function mockHistoryResults(sourceJobs: JobRunSummary[], keyword?: string, filte
   const normalized = keyword?.trim().toLowerCase();
   return sourceJobs.filter((job) => (
     (!filter?.states || filter.states.includes(job.state)) &&
+    (!filter?.createdAfter || Date.parse(job.createdAt) >= Date.parse(filter.createdAfter)) &&
+    (!filter?.createdBefore || Date.parse(job.createdAt) <= Date.parse(filter.createdBefore)) &&
     (!normalized || [job.name, job.id].some((value) => value.toLowerCase().includes(normalized)))
   ));
 }

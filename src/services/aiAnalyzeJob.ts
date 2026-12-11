@@ -48,10 +48,18 @@ export function jobSessionTitle(jobName?: string): string {
   return current || name;
 }
 
+export function jobTitleKey(title: string): string {
+  return title.trim().toLowerCase();
+}
+
+export function jobGroupName(jobName: string | undefined, jobId: string): string {
+  return jobSessionTitle(jobName) || jobId;
+}
+
 /** Whether a session's title is the same analyzed job as `title`. */
 export function sameJobTitle(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return jobTitleKey(a) === jobTitleKey(b);
 }
 
 /** The question the assistant is sent for a failed job. */

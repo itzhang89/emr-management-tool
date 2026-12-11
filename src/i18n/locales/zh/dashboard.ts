@@ -15,22 +15,26 @@ const dashboard: TranslationDictionary = {
   "Rolling last 24 hours": "最近 24 小时滚动统计",
   "{days}d": "{days} 天",
 
-  // Daily chart.
-  "Job Runs ({days} days)": "作业运行（{days} 天）",
-  // Shared with the `jobHistory` shard, which also renders these charts and the
-  // cluster picker — the wording must stay identical or `shards.test.ts` fails.
-  "Daily completed vs failed job counts for the selected cluster.": "所选集群每日已完成与失败的作业数。",
+  // Job trends.
+  "Daily trend": "按日趋势",
+  "Daily trend range": "日趋势时间范围",
+  "By hour": "按小时",
+  "Completed": "已完成",
+  "Recent activity": "近期作业",
+  "Recent activity range": "近期作业时间范围",
+  "Back to last 24 hours": "回到最近 24 小时",
+  "No completed or failed runs in this range.": "所选时间范围内没有已完成或失败的作业。",
   "Syncing…": "正在同步…",
-  "Success": "成功",
-  "Failed": "失败",
-
-  // Hourly chart.
-  "{date} · Hourly": "{date} · 每小时",
-  "Completed vs failed job counts by local hour.": "按本地小时统计的已完成与失败作业数。",
   "Previous day": "前一天",
-  "Today": "今天",
   "Next day": "后一天",
-  "No completed/failed jobs this day.": "当天没有已完成或失败的作业。",
+
+  // Failure ranking.
+  "Most frequent job failures": "作业失败排行",
+  "Top {limit}": "前 {limit} 项",
+  "Failed runs": "失败次数",
+  "No failed jobs in this range.": "所选时间范围内没有失败作业。",
+  "Could not load job history.": "无法加载作业历史。",
+  "Retry": "重试",
 
   // Virtual clusters page.
   "Clusters": "集群",

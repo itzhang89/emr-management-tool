@@ -9,6 +9,7 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { HISTORY_TAB_ID, useJobLogTabs, type TabSnapshot } from "@/hooks/useJobLogTabs";
 import { useT } from "@/i18n";
 import { stripJobNameTimestamp } from "@/services/jobRunDisplay";
+import type { FailedJobHistoryIntent } from "@/services/jobRunStats";
 import { isCloseTabKey, isNewTabKey, isTabCycleNextKey, isTabCyclePreviousKey } from "@/lib/keyboardShortcut";
 import type { JobRunSummary } from "@/types/domain";
 
@@ -38,10 +39,12 @@ export interface LogTabIntent {
 
 export function JobHistoryPage({
   logTabIntent,
+  initialFailureQuery,
   onOpenSubmit,
   onOpenAiAssistant
 }: {
   logTabIntent?: LogTabIntent;
+  initialFailureQuery?: FailedJobHistoryIntent;
   onOpenSubmit?: () => void;
   onOpenAiAssistant?: () => void;
 }) {
@@ -61,6 +64,7 @@ export function JobHistoryPage({
     reportSnapshot
   } = useJobLogTabs();
   const [handledNonce, setHandledNonce] = useState<LogTabIntent["nonce"]>();
+  const handledFailureQuery = useRef<FailedJobHistoryIntent>(undefined);
   // Bumped when a shortcut moved the tab, so the strip can carry the focus ring
   // across with it (Radix only does that for its own arrow keys).
   const [stripFocusRequest, setStripFocusRequest] = useState(0);
@@ -153,6 +157,13 @@ export function JobHistoryPage({
     }
   }, [accountId, effectiveVirtualClusterId, handledNonce, logTabIntent, openJobTab, refuseAtCapacity]);
 
+  useEffect(() => {
+    if (!initialFailureQuery || initialFailureQuery.accountId !== accountId ||
+      handledFailureQuery.current === initialFailureQuery) return;
+    handledFailureQuery.current = initialFailureQuery;
+    selectTab(HISTORY_TAB_ID);
+  }, [accountId, initialFailureQuery, selectTab]);
+
   const stripTabs: JobTabStripItem[] = [
     { id: HISTORY_TAB_ID, title: t("Job History"), closable: false },
     ...tabs
@@ -201,6 +212,7 @@ export function JobHistoryPage({
           <PersistMount visible={historyActive} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <JobHistoryTab
               active={historyActive}
+              initialFailureQuery={initialFailureQuery}
               onOpenLogs={openLogsForJob}
               onOpenSubmit={onOpenSubmit}
               onOpenAiAssistant={onOpenAiAssistant}

@@ -27,7 +27,7 @@ import {
 import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { isClearContextKey, isImeComposing } from "@/lib/keyboardShortcut";
 import { dbAnalysisPrompt, dbSessionTitle } from "@/services/aiAnalyzeDb";
-import { jobAnalysisPrompt, jobSessionTitle, sameJobTitle } from "@/services/aiAnalyzeJob";
+import { jobAnalysisPrompt, jobGroupName, sameJobTitle } from "@/services/aiAnalyzeJob";
 import { useSessionStore } from "@/stores/sessionStore";
 import {
   useChatAssistants,
@@ -213,7 +213,7 @@ export function ChatPanel({
       return;
     }
 
-    const title = jobSessionTitle(data.jobName) || data.jobId;
+    const title = jobGroupName(data.jobName, data.jobId);
     const text = jobAnalysisPrompt(data);
 
     const existing = sessionList.find((session) => sameJobTitle(session.title, title));

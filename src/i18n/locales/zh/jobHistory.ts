@@ -112,17 +112,7 @@ const jobHistory: TranslationDictionary = {
   "Loading virtual clusters...": "正在加载虚拟集群...",
   "Select virtual cluster": "选择虚拟集群",
 
-  // Job run charts.
-  "{date} · Hourly": "{date} · 每小时",
-  "Completed vs failed job counts by local hour.": "按本地小时统计的已完成与失败作业数。",
-  "Previous day": "前一天",
-  "Next day": "后一天",
-  Today: "今天",
-  "No completed/failed jobs this day.": "当天没有已完成或失败的作业。",
-  "Job Runs ({days} days)": "作业运行（{days} 天）",
-  "Daily completed vs failed job counts for the selected cluster.":
-    "所选集群每日已完成与失败的作业数。",
-  "Syncing…": "正在同步…",
+  // Shared job status labels.
   Success: "成功",
   Failed: "失败"
 };

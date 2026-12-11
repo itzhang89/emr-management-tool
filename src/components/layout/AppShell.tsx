@@ -33,6 +33,8 @@ import { appUpdater, type UpdateCheckResult } from "@/services/appUpdater";
 import { getReleaseInfo } from "@/services/releaseInfo";
 import { bindHelpMenuEvents } from "@/services/helpMenuEvents";
 import { getAdjacentPageId, getNavigationIndex, getPageIdByNavigationIndex } from "@/services/pageNavigation";
+import type { FailedJobHistoryIntent, FailedJobHistoryQuery } from "@/services/jobRunStats";
+import { useSessionStore } from "@/stores/sessionStore";
 
 const DashboardPage = lazy(() => import("@/pages/DashboardPage").then((module) => ({ default: module.DashboardPage })));
 const JobHistoryPage = lazy(() => import("@/pages/JobHistoryPage").then((module) => ({ default: module.JobHistoryPage })));
@@ -74,6 +76,7 @@ export function AppShell() {
   // the nonce is what makes each request distinct, so a tab the user closed
   // does not come back the next time the page re-renders.
   const [logTabIntent, setLogTabIntent] = useState<LogTabIntent>();
+  const [failureHistoryIntent, setFailureHistoryIntent] = useState<FailedJobHistoryIntent>();
   const [, startPageTransition] = useTransition();
   const accounts = useAwsAccounts();
   const accountList = accounts.data ?? [];
@@ -81,6 +84,7 @@ export function AppShell() {
   const { activateAccount: requestAccountActivation, authenticationDialog, isActivating } = useAwsAccountActivation();
   // Logs live inside Job History now: go there and ask for a tab.
   const openLogsPage = useCallback((job: JobRunSummary) => {
+    setFailureHistoryIntent(undefined);
     setLogTabIntent((current) => ({
       jobId: job.id,
       virtualClusterId: job.virtualClusterId,
@@ -91,11 +95,23 @@ export function AppShell() {
   const openSubmitPage = useCallback(() => {
     startPageTransition(() => setActivePage("submit"));
   }, []);
+  const openFailedJobHistory = useCallback((query: FailedJobHistoryQuery) => {
+    if (!activeAccount) return;
+    startPageTransition(() => {
+      useSessionStore.getState().setSelectedVirtualClusterId(query.virtualClusterId);
+      setLogTabIntent(undefined);
+      setFailureHistoryIntent({ ...query, accountId: activeAccount.id });
+      setActivePage("history");
+    });
+  }, [activeAccount]);
   const openAiAssistantPage = useCallback(() => {
     startPageTransition(() => setActivePage("ai"));
   }, []);
   const navigateToPage = useCallback((page: PageId) => {
-    startPageTransition(() => setActivePage(page));
+    startPageTransition(() => {
+      setFailureHistoryIntent(undefined);
+      setActivePage(page);
+    });
   }, []);
   // Sidebar sub-navigation: jump straight into a DBHub tab (Glue Catalog or a
   // pinned connection's workspace).
@@ -284,13 +300,14 @@ export function AppShell() {
   const activePageContent = useMemo(() => {
     switch (activePage) {
       case "dashboard":
-        return <DashboardPage />;
+        return <DashboardPage onOpenFailedJob={openFailedJobHistory} />;
       case "submit":
         return <SubmitJobPage onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
       case "history":
         return (
           <JobHistoryPage
             logTabIntent={logTabIntent}
+            initialFailureQuery={failureHistoryIntent}
             onOpenSubmit={openSubmitPage}
             onOpenAiAssistant={openAiAssistantPage}
           />
@@ -314,7 +331,7 @@ export function AppShell() {
       default:
         return <SubmitJobPage onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [activePage, dbHubTabIntent, logTabIntent, openLogsPage, openSubmitPage, openAiAssistantPage]);
+  }, [activePage, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage]);
 
   return (
     // `h-screen overflow-hidden`, not `min-h-screen`: the shell owns the

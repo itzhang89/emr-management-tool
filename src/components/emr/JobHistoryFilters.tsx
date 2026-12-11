@@ -1,3 +1,4 @@
+import { format } from "date-fns";
 import { ChevronDown, Clock } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -54,6 +55,10 @@ const presets = [
 ] as const;
 export type HistoryTimeRange = { hours: typeof presets[number]["hours"] } | { from: string; to: string };
 
+function dateTimeInputValue(value: string): string {
+  return format(new Date(value), "yyyy-MM-dd'T'HH:mm:ss.SSS");
+}
+
 export function JobHistoryTimeFilter({ range, onChange }: { range: HistoryTimeRange; onChange: (range: HistoryTimeRange) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -75,8 +80,8 @@ export function JobHistoryTimeFilter({ range, onChange }: { range: HistoryTimeRa
       setOpen(next);
       if (next) {
         setEditingCustom("from" in range);
-        setFrom("from" in range ? range.from : "");
-        setTo("to" in range ? range.to : "");
+        setFrom("from" in range ? dateTimeInputValue(range.from) : "");
+        setTo("to" in range ? dateTimeInputValue(range.to) : "");
       }
     }}>
       <PopoverTrigger asChild>

@@ -1,93 +1,74 @@
 import { useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
-import { JobRunsDailyChart } from "@/components/emr/JobRunsDailyChart";
-import { JobRunsHourlyChart } from "@/components/emr/JobRunsHourlyChart";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { JobRunLegend, JobRunTrendChart } from "@/components/emr/JobRunTrendChart";
 import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components/emr/VirtualClusterSelect";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useJobRuns } from "@/hooks/useEmr";
-import { useT } from "@/i18n";
+import { useLocale, useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import {
+  FAILED_JOB_RANKING_LIMIT,
   STATS_RANGE_OPTIONS,
   aggregateDailyJobCounts,
   aggregateHourlyJobCounts,
-  canShiftSelectedDate,
-  clampSelectedDate,
   countFailedInLast24Hours,
   countRunningJobs,
-  shiftLocalDateKey,
+  rangeStartDate,
+  rankFailedJobs,
+  recentJobStatsWindow,
   successRatePercent,
   toLocalDateKey,
+  type FailedJobHistoryQuery,
   type StatsRangeDays
 } from "@/services/jobRunStats";
+import type { JobRunSummary } from "@/types/domain";
 
-export function DashboardPage() {
+const emptyJobList: JobRunSummary[] = [];
+const rollingRange = "last-24-hours";
+
+export function DashboardPage({ onOpenFailedJob }: {
+  onOpenFailedJob?: (query: FailedJobHistoryQuery) => void;
+}) {
   const t = useT();
-  const effectiveVirtualClusterId = useEffectiveVirtualClusterId();
+  const locale = useLocale();
+  const virtualClusterId = useEffectiveVirtualClusterId();
   const [rangeDays, setRangeDays] = useState<StatsRangeDays>(7);
-  const [selectedDate, setSelectedDate] = useState(() => toLocalDateKey(new Date()));
-  const [now] = useState(() => new Date());
-  const jobsQuery = useJobRuns(effectiveVirtualClusterId, false, undefined, Boolean(effectiveVirtualClusterId), rangeDays);
-  const jobList = jobsQuery.data ?? [];
+  const [selectedDate, setSelectedDate] = useState<string>();
+  const [clock, setClock] = useState(Date.now);
+  const jobsQuery = useJobRuns(virtualClusterId, false, undefined, Boolean(virtualClusterId), rangeDays);
+  const jobs = jobsQuery.data ?? emptyJobList;
+  const now = useMemo(() => new Date(Math.max(clock, jobsQuery.dataUpdatedAt || 0)), [clock, jobsQuery.dataUpdatedAt]);
 
   useEffect(() => {
-    setSelectedDate(toLocalDateKey(new Date()));
-  }, [effectiveVirtualClusterId]);
+    const timer = window.setInterval(() => setClock(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
-    setSelectedDate((current) => clampSelectedDate(current, new Date(), rangeDays));
-  }, [rangeDays]);
+    setSelectedDate(undefined);
+  }, [virtualClusterId]);
 
-  useEffect(() => {
-    if (!jobsQuery.error) return;
-    toast.error(formatAppError(jobsQuery.error, "Failed to load local job history for dashboard stats."));
-  }, [jobsQuery.error]);
-
-  const liveNow = useMemo(
-    () => (jobsQuery.dataUpdatedAt ? new Date(jobsQuery.dataUpdatedAt) : now),
-    [jobsQuery.dataUpdatedAt, now]
-  );
-  const daily = useMemo(
-    () => aggregateDailyJobCounts(jobList, liveNow, rangeDays),
-    [jobList, liveNow, rangeDays]
-  );
-  const hourly = useMemo(
-    () => aggregateHourlyJobCounts(jobList, selectedDate),
-    [jobList, selectedDate]
-  );
-  const runningJobs = countRunningJobs(jobList);
-  const successRate = successRatePercent(jobList, liveNow, rangeDays);
-  const failed24h = countFailedInLast24Hours(jobList, liveNow);
-  const canGoPrev = canShiftSelectedDate(selectedDate, -1, liveNow, rangeDays);
-  const canGoNext = canShiftSelectedDate(selectedDate, 1, liveNow, rangeDays);
+  const daily = useMemo(() => aggregateDailyJobCounts(jobs, now, rangeDays), [jobs, now, rangeDays]);
+  const recentDates = useMemo(() => [...daily].reverse(), [daily]);
+  const selectedIndex = recentDates.findIndex(({ date }) => date === selectedDate);
+  const selectedDay = recentDates[selectedIndex];
+  const recentWindow = useMemo(() => recentJobStatsWindow(now, selectedDay?.date), [now, selectedDay?.date]);
+  const hourly = useMemo(() => aggregateHourlyJobCounts(jobs, recentWindow), [jobs, recentWindow]);
+  const failedJobs = useMemo(() => rankFailedJobs(jobs, recentWindow), [jobs, recentWindow]);
+  const successRate = successRatePercent(jobs, now, rangeDays);
+  const dayLabel = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric" });
+  const rankingTitle = t("Most frequent job failures");
+  const firstLoad = jobsQuery.isFetching && !jobsQuery.data;
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        pageId="dashboard"
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <VirtualClusterSelect />
-            <div className="flex items-center gap-1 rounded-md border p-1">
-              {STATS_RANGE_OPTIONS.map((days) => (
-                <Button
-                  key={days}
-                  type="button"
-                  size="sm"
-                  variant={rangeDays === days ? "default" : "ghost"}
-                  onClick={() => setRangeDays(days)}
-                >
-                  {t("{days}d", { days })}
-                </Button>
-              ))}
-            </div>
-          </div>
-        }
-      />
+    <div className="@container/dashboard flex min-w-0 flex-col gap-3">
+      <PageHeader pageId="dashboard" actions={<VirtualClusterSelect className="h-8 w-44" />} />
 
-      {!effectiveVirtualClusterId ? (
+      {!virtualClusterId ? (
         <Card>
           <CardContent className="pt-6">
             <p className="text-sm text-muted-foreground">{t("Select a virtual cluster to view job statistics.")}</p>
@@ -95,44 +76,176 @@ export function DashboardPage() {
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-4">
+          <dl className="grid grid-cols-3 divide-x rounded-lg border bg-card py-2">
             {[
-              [t("Running"), String(runningJobs), t("Currently running jobs")],
-              [
-                t("Success Rate ({days}d)", { days: rangeDays }),
-                successRate == null ? "—" : `${successRate}%`,
-                t("Completed / (completed + failed)")
-              ],
-              [t("Failed (24h)"), String(failed24h), t("Rolling last 24 hours")]
-            ].map(([title, value, description]) => (
-              <Card key={title}>
-                <CardHeader>
-                  <CardTitle>{title}</CardTitle>
-                  <CardDescription>{description}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-semibold">{value}</div>
-                </CardContent>
-              </Card>
+              { label: t("Running"), value: countRunningJobs(jobs) },
+              { label: t("Failed (24h)"), value: countFailedInLast24Hours(jobs, now), failed: true },
+              { label: t("Success Rate ({days}d)", { days: rangeDays }), value: successRate == null ? "—" : `${successRate}%` }
+            ].map(({ label, value, failed }) => (
+              <div key={label} className="flex min-w-0 items-baseline justify-between gap-2 px-4">
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className={`shrink-0 text-lg font-semibold tabular-nums ${failed && value ? "text-destructive" : ""}`}>
+                  {jobsQuery.data ? value : "—"}
+                </dd>
+              </div>
             ))}
-          </div>
+          </dl>
 
-          <JobRunsDailyChart
-            data={daily}
-            rangeDays={rangeDays}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-            syncing={jobsQuery.isFetching}
-          />
-          <JobRunsHourlyChart
-            data={hourly}
-            selectedDate={selectedDate}
-            canGoPrev={canGoPrev}
-            canGoNext={canGoNext}
-            onPrev={() => setSelectedDate((current) => shiftLocalDateKey(current, -1))}
-            onNext={() => setSelectedDate((current) => shiftLocalDateKey(current, 1))}
-            onToday={() => setSelectedDate(toLocalDateKey(new Date()))}
-          />
+          {jobsQuery.error && (
+            <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 px-3 py-1.5">
+              <p role="alert" className="text-sm text-destructive">
+                {formatAppError(jobsQuery.error, t("Could not load job history."))}
+              </p>
+              <Button type="button" size="sm" variant="outline" disabled={jobsQuery.isFetching} onClick={() => void jobsQuery.refetch()}>
+                {t("Retry")}
+              </Button>
+            </div>
+          )}
+
+          <section aria-labelledby="recent-jobs-title" className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 id="recent-jobs-title" className="text-sm font-semibold">{t("Recent activity")}</h2>
+                {jobsQuery.isFetching && (
+                  <span role="status" className="text-xs text-muted-foreground">{t("Syncing…")}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-7"
+                  aria-label={t("Previous day")}
+                  disabled={selectedIndex === recentDates.length - 1}
+                  onClick={() => setSelectedDate(recentDates[selectedIndex === -1 ? 1 : selectedIndex + 1]?.date)}
+                >
+                  <ChevronLeft aria-hidden />
+                </Button>
+                <Select
+                  value={selectedDay?.date ?? rollingRange}
+                  onValueChange={(value) => setSelectedDate(value === rollingRange ? undefined : value)}
+                >
+                  <SelectTrigger className="h-7 min-w-36 gap-2 px-2 text-xs" aria-label={t("Recent activity range")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-72">
+                    <SelectItem value={rollingRange}>{t("Last 24 hours")}</SelectItem>
+                    {recentDates.map(({ date, start }) => (
+                      <SelectItem key={date} value={date}>{dayLabel.format(start)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-7"
+                  aria-label={t("Next day")}
+                  disabled={!selectedDay}
+                  onClick={() => setSelectedDate(recentDates[selectedIndex - 1]?.date)}
+                >
+                  <ChevronRight aria-hidden />
+                </Button>
+                {selectedDay && (
+                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelectedDate(undefined)}>
+                    {t("Back to last 24 hours")}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid min-w-0 gap-3 @min-[44rem]/dashboard:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <Card className="min-w-0 p-3 shadow-none">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm">{t("By hour")}</CardTitle>
+                  <JobRunLegend />
+                </div>
+                <JobRunTrendChart data={hourly} mode="hourly" label={t("By hour")} loading={firstLoad} />
+              </Card>
+
+              <Card className="min-w-0 p-3 shadow-none">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm">{rankingTitle}</CardTitle>
+                  <span className="shrink-0 text-xs text-muted-foreground">{t("Top {limit}", { limit: FAILED_JOB_RANKING_LIMIT })}</span>
+                </div>
+                {failedJobs.length > 0 ? (
+                  <Table
+                    aria-label={rankingTitle}
+                    className="table-fixed"
+                    containerClassName="max-h-56 overscroll-contain"
+                  >
+                    <TableHeader className="sticky top-0 z-10 bg-card">
+                      <TableRow>
+                        <TableHead scope="col" className="h-7 px-2 text-xs">{t("Job Name")}</TableHead>
+                        <TableHead scope="col" className="h-7 w-24 px-2 text-right text-xs">{t("Failed runs")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {failedJobs.map(({ name, count }) => (
+                        <TableRow key={name}>
+                          <TableCell className="h-7 px-2 py-0">
+                            <Button
+                              type="button"
+                              variant="link"
+                              title={name}
+                              disabled={!onOpenFailedJob}
+                              className="block h-auto w-full truncate rounded-sm p-0 text-left text-sm"
+                              onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow })}
+                            >
+                              {name}
+                            </Button>
+                          </TableCell>
+                          <TableCell className="h-7 px-2 py-0 text-right font-medium text-destructive tabular-nums">
+                            {count}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                ) : !jobsQuery.isFetching && !jobsQuery.error ? (
+                  <p className="pt-3 text-sm text-muted-foreground">{t("No failed jobs in this range.")}</p>
+                ) : null}
+              </Card>
+            </div>
+          </section>
+
+          <Card className="min-w-0 p-3 shadow-none">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-sm">{t("Daily trend")}</CardTitle>
+              <div className="flex flex-wrap items-center gap-3">
+                <JobRunLegend />
+                <div role="group" aria-label={t("Daily trend range")} className="flex gap-0.5 rounded-md border p-0.5">
+                  {STATS_RANGE_OPTIONS.map((days) => (
+                    <Button
+                      key={days}
+                      type="button"
+                      size="sm"
+                      variant={rangeDays === days ? "secondary" : "ghost"}
+                      className="h-6 px-2 text-xs"
+                      aria-pressed={rangeDays === days}
+                      onClick={() => {
+                        setRangeDays(days);
+                        if (selectedDate && selectedDate < toLocalDateKey(rangeStartDate(now, days))) {
+                          setSelectedDate(undefined);
+                        }
+                      }}
+                    >
+                      {t("{days}d", { days })}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <JobRunTrendChart
+              label={t("Daily trend")}
+              data={daily}
+              mode="daily"
+              loading={firstLoad}
+              selectedStart={selectedDay?.start}
+              onSelect={(start) => setSelectedDate(toLocalDateKey(new Date(start)))}
+            />
+          </Card>
         </>
       )}
     </div>
