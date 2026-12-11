@@ -222,9 +222,10 @@ describe("JobHistoryPage", () => {
     expect(screen.queryByText("running-etl")).not.toBeInTheDocument();
     expect(screen.getByText("failed-etl")).toBeInTheDocument();
 
+    useJobRuns.mockClear();
     await user.clear(screen.getByPlaceholderText(/search jobs/i));
-    await user.keyboard("{Enter}");
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined);
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined);
+    expect(screen.getByText("running-etl")).toBeInTheDocument();
     expect(screen.getByText(/Page 1/i)).toBeInTheDocument();
     expect(screen.queryByText("paged-job-12")).not.toBeInTheDocument();
 

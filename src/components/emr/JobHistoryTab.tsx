@@ -99,7 +99,12 @@ export function JobHistoryTab({
         <RecentSearchInput
           ref={searchInputRef}
           value={searchInput}
-          onChange={setSearchInput}
+          onChange={(value) => {
+            setSearchInput(value);
+            if (!value.trim()) {
+              setSubmittedSearch("");
+            }
+          }}
           onSubmit={submitLocalSearch}
           recentSearches={recentSearches}
           placeholder={t("Search jobs by name, id, or state")}
