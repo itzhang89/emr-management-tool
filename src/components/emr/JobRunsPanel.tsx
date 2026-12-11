@@ -149,9 +149,10 @@ export function JobRunsPanel({
   const visibleJobs = submittedOnly
     ? allJobs
     : allJobs.slice(pageStart, pageStart + pageSize);
-  const historyTableStyle = {
+  const tableRows = submittedOnly ? SUBMISSION_HISTORY_LIMIT : pageSize;
+  const tableStyle = {
     "--job-header-height": "2rem",
-    "--job-row-height": `calc((100cqh - var(--job-header-height)) / ${pageSize})`
+    "--job-row-height": `calc((100cqh - var(--job-header-height)) / ${tableRows})`
   } as CSSProperties;
 
   useLayoutEffect(() => {
@@ -289,22 +290,15 @@ export function JobRunsPanel({
       ) : null}
 
       <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border">
-        <div ref={viewportRef} className={cn("min-h-0 flex-1 overflow-auto", !submittedOnly && "[container-type:size]")}>
-          <Table
-            className="table-fixed"
-            containerClassName={submittedOnly ? undefined : "overflow-visible"}
-            style={submittedOnly ? undefined : historyTableStyle}
-          >
-            <TableHeader className={submittedOnly ? undefined : "sticky top-0 z-10 bg-card"}>
-              <TableRow className={cn("[&>th]:px-3", !submittedOnly && "[&>th]:h-(--job-header-height)")}>
+        <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto [container-type:size]">
+          <Table className="table-fixed" containerClassName="overflow-visible" style={tableStyle}>
+            <TableHeader className="sticky top-0 z-10 bg-card">
+              <TableRow className="[&>th]:h-(--job-header-height) [&>th]:px-3">
                 <TableHead className={cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
                 <TableHead className={cn(stateColumn, "w-36")}>{t("State")}</TableHead>
                 <TableHead className={cn(createdColumn, "w-48")}>{t("Created Time")}</TableHead>
                 <TableHead className={cn(durationColumn, "w-28")}>{t("Duration")}</TableHead>
-                <TableHead className={cn(
-                  "w-48",
-                  submittedOnly ? "@[44rem]/job-runs:w-[22rem]" : "@[44rem]/job-runs:w-[23rem]"
-                )}>
+                <TableHead className="w-48 @[44rem]/job-runs:w-[23rem]">
                   {t("Actions")}
                 </TableHead>
               </TableRow>
@@ -313,12 +307,7 @@ export function JobRunsPanel({
               {visibleJobs.map((job) => (
                 <TableRow
                   key={job.id}
-                  className={cn(
-                    "[&>td]:px-3",
-                    submittedOnly
-                      ? "[&>td]:py-2"
-                      : "h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:py-0.5"
-                  )}
+                  className="h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5"
                 >
                   <TableCell className={nameColumn}>
                     <div className="truncate font-medium" title={job.name}>{job.name}</div>
@@ -331,10 +320,7 @@ export function JobRunsPanel({
                     <JobRunDuration job={job} now={now} average={averages.get(jobRunDurationGroup(job))} />
                   </TableCell>
                   <TableCell aria-label={job.name}>
-                    <div className={cn(
-                      "flex flex-wrap items-center gap-1 [&>button]:px-2",
-                      !submittedOnly && "[&>button]:h-7 [&>button]:gap-1 [&_svg]:size-4"
-                    )}>
+                    <div className="flex flex-wrap items-center gap-1 [&>button]:h-7 [&>button]:gap-1 [&>button]:px-2 [&_svg]:size-4">
                       <JobDetailAction
                         job={job}
                         averageDuration={averages.get(jobRunDurationGroup(job))}
