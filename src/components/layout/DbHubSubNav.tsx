@@ -28,8 +28,6 @@ export function DbHubSubNav({
     (connection) => connection.showAsTab
   );
 
-  if (collapsed) return null;
-
   // Each connection carries its engine's own glyph — the same `DbKindIcon` the
   // tab bar and the Overview card use — so the list reads MySQL / PostgreSQL / SQL Server /
   // Yellowbrick at a glance instead of three identical cylinders.
@@ -42,12 +40,12 @@ export function DbHubSubNav({
     ...connections.map((connection) => ({
       value: connectionTabValue(connection.id),
       label: connection.name,
-      icon: <DbKindIcon kind={connection.kind} className="size-3" />
+      icon: <DbKindIcon kind={connection.kind} className="size-3 max-w-none" />
     }))
   ];
 
   return (
-    <div className="ml-8 space-y-0.5 border-l pl-2" role="list" aria-label="DBHub data sources">
+    <div className="ml-5 space-y-0.5 border-l pl-1" role="list" aria-label="DBHub data sources">
       {entries.map((entry) => {
         const active = entry.value === activeSubTab;
         return (
@@ -55,16 +53,23 @@ export function DbHubSubNav({
             key={entry.value}
             type="button"
             role="listitem"
+            aria-label={entry.label}
+            title={entry.label}
             onClick={() => onSelect(entry.value)}
             className={cn(
-              "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors",
+              "flex h-6 w-full items-center gap-2 overflow-hidden rounded-md px-1.5 text-left text-xs transition-colors",
               active
                 ? "bg-primary/10 font-medium text-primary"
                 : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             )}
           >
             {entry.icon}
-            <span className="min-w-0 truncate">{entry.label}</span>
+            <span
+              className="min-w-0 truncate transition-opacity duration-200 aria-hidden:opacity-0 motion-reduce:transition-none"
+              aria-hidden={collapsed}
+            >
+              {entry.label}
+            </span>
           </button>
         );
       })}

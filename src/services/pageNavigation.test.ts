@@ -3,9 +3,8 @@ import { getAdjacentPageId, getNavigationIndex, getPageIdByNavigationIndex } fro
 
 describe("pageNavigation", () => {
   it("maps sidebar order to page ids", () => {
-    expect(getPageIdByNavigationIndex(1)).toBe("submit");
-    expect(getPageIdByNavigationIndex(2)).toBe("history");
-    // Logs is no longer a page of its own, so S3 follows Job History.
+    expect(getPageIdByNavigationIndex(1)).toBe("history");
+    expect(getPageIdByNavigationIndex(2)).toBe("submit");
     expect(getPageIdByNavigationIndex(3)).toBe("s3");
     expect(getPageIdByNavigationIndex(4)).toBe("glue");
     expect(getPageIdByNavigationIndex(5)).toBe("ai");
@@ -20,16 +19,17 @@ describe("pageNavigation", () => {
   });
 
   it("maps page ids back to sidebar indexes", () => {
-    expect(getNavigationIndex("submit")).toBe(1);
+    expect(getNavigationIndex("history")).toBe(1);
+    expect(getNavigationIndex("submit")).toBe(2);
     expect(getNavigationIndex("glue")).toBe(4);
     expect(getNavigationIndex("ai")).toBe(5);
     expect(getNavigationIndex("settings")).toBe(10);
   });
 
   it("cycles pages in sidebar order", () => {
-    expect(getAdjacentPageId("submit", -1)).toBe("settings");
-    expect(getAdjacentPageId("settings", 1)).toBe("submit");
-    expect(getAdjacentPageId("history", 1)).toBe("s3");
-    expect(getAdjacentPageId("s3", -1)).toBe("history");
+    expect(getAdjacentPageId("history", -1)).toBe("settings");
+    expect(getAdjacentPageId("settings", 1)).toBe("history");
+    expect(getAdjacentPageId("history", 1)).toBe("submit");
+    expect(getAdjacentPageId("s3", -1)).toBe("submit");
   });
 });

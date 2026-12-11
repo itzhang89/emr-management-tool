@@ -243,8 +243,8 @@ describe("AppShell", () => {
       .map((button) => button.getAttribute("aria-label"));
 
     expect(labels).toEqual([
-      "Submit Job",
       "Job History",
+      "Submit Job",
       "S3 Browser",
       "DBHub",
       "AI Assistant",
@@ -266,7 +266,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
   });
 
-  it("prioritizes Submit Job and switches pages from the sidebar", async () => {
+  it("opens Submit Job by default and switches pages from the sidebar", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
@@ -288,12 +288,18 @@ describe("AppShell", () => {
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
 
+    const navigation = screen.getByRole("navigation", { name: "Primary" });
+    const jobHistory = within(navigation).getByRole("button", { name: "Job History" });
+    const label = within(jobHistory).getByText("Track and clone jobs").parentElement;
+    expect(label).toHaveAttribute("aria-hidden", "false");
+
     await user.click(screen.getByRole("button", { name: /Collapse navigation/i }));
 
-    const navigation = screen.getByRole("navigation", { name: "Primary" });
-    expect(within(navigation).queryByText("Template-driven submission")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Expand navigation/i })).toBeInTheDocument();
-    expect(within(navigation).getByRole("button", { name: "Submit Job" })).toBeInTheDocument();
+    expect(label).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByRole("button", { name: /Expand navigation/i })).toHaveAttribute("aria-expanded", "false");
+    expect(within(navigation).getByRole("button", { name: "Job History" })).toBe(jobHistory);
+    await user.click(jobHistory);
+    expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
   });
 
   it("opens Templates as a standalone page with Application Config as the default tab", async () => {
@@ -583,9 +589,12 @@ describe("AppShell", () => {
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
 
-    await user.keyboard("{Meta>}2{/Meta}");
+    await user.keyboard("{Meta>}1{/Meta}");
 
     expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
+
+    await user.keyboard("{Meta>}2{/Meta}");
+    expect(await screen.findByRole("tab", { name: "Template" })).toBeInTheDocument();
 
     await user.keyboard("{Meta>}4{/Meta}");
 
@@ -640,11 +649,11 @@ describe("AppShell", () => {
 
     expect(screen.getByRole("tab", { name: "Template" })).toBeInTheDocument();
 
-    fireEvent.keyDown(document, { key: "]", code: "BracketRight", metaKey: true });
+    fireEvent.keyDown(document, { key: "[", code: "BracketLeft", metaKey: true });
 
     expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
 
-    fireEvent.keyDown(document, { key: "[", code: "BracketLeft", metaKey: true });
+    fireEvent.keyDown(document, { key: "]", code: "BracketRight", metaKey: true });
 
     expect(await screen.findByRole("tab", { name: "Template" })).toBeInTheDocument();
   });

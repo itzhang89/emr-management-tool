@@ -60,6 +60,8 @@ const AiAssistantPage = lazy(() =>
 
 type AvailableUpdate = Extract<UpdateCheckResult, { status: "available" }>;
 
+const sidebarTextClass = "min-w-0 overflow-hidden transition-opacity duration-200 aria-hidden:pointer-events-none aria-hidden:opacity-0 motion-reduce:transition-none";
+
 export function AppShell() {
   const t = useT();
   const releaseInfo = getReleaseInfo();
@@ -347,36 +349,18 @@ export function AppShell() {
     // expanded is the usual one — grew the document past 100vh and dragged a
     // window scrollbar in, leaving the pinned pages short of the bottom edge.
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
-      <aside className={cn("flex shrink-0 flex-col overflow-hidden border-r bg-card transition-[width]", sidebarCollapsed ? "w-20" : "w-72")}>
-        <div
-          className={cn(
-            sidebarCollapsed
-              ? "flex flex-col items-center gap-2 px-2 py-3"
-              : "flex h-20 items-center justify-between gap-3 px-6"
-          )}
-        >
-          <div className={cn("flex min-w-0 items-center gap-3", sidebarCollapsed && "justify-center")}>
-            <div
-              className={cn(
-                "flex shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground",
-                sidebarCollapsed ? "size-9" : "size-10"
-              )}
-            >
-              <Cloud className={sidebarCollapsed ? "size-4" : "size-5"} />
-            </div>
-            {!sidebarCollapsed ? (
-              <div className="min-w-0">
-                <div className="font-semibold">EMR on EKS</div>
-                <div className="text-xs text-muted-foreground">Management Tool</div>
-              </div>
-            ) : null}
-          </div>
+      <aside className={cn(
+        "flex shrink-0 flex-col overflow-hidden border-r bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none",
+        sidebarCollapsed ? "w-20" : "w-72"
+      )}>
+        <div className="flex h-20 shrink-0 items-center gap-4 overflow-hidden px-5">
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className={sidebarCollapsed ? "size-8 shrink-0" : undefined}
+            className="shrink-0"
             aria-label={sidebarCollapsed ? t("Expand navigation") : t("Collapse navigation")}
+            aria-expanded={!sidebarCollapsed}
             title={
               sidebarCollapsed
                 ? `${t("Expand navigation")} (${sidebarToggleShortcut})`
@@ -384,46 +368,45 @@ export function AppShell() {
             }
             onClick={toggleSidebar}
           >
-            {sidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose />}
+            {sidebarCollapsed ? <PanelLeftOpen className="size-5" /> : <PanelLeftClose className="size-5" />}
           </Button>
+          <div className={sidebarTextClass} aria-hidden={sidebarCollapsed}>
+            <div className="truncate font-semibold">EMR on EKS</div>
+            <div className="truncate text-xs text-muted-foreground">Management Tool</div>
+          </div>
         </div>
         <Separator />
-        <div className={cn("py-4", sidebarCollapsed ? "px-2" : "px-4")}>
+        <div className="shrink-0 px-3 py-4">
           <button
             type="button"
-            className={cn(
-              "w-full rounded-lg bg-secondary/60 p-3 text-left shadow-none transition-colors hover:bg-secondary",
-              sidebarCollapsed ? "flex justify-center" : undefined
-            )}
+            className="flex w-full items-center gap-2.5 overflow-hidden rounded-lg bg-secondary/60 py-3 pr-3 pl-4.5 text-left shadow-none transition-colors hover:bg-secondary"
             aria-label={t("Switch AWS account")}
-            title={`${t("Switch AWS account")} (${accountSwitchShortcut})`}
+            title={[`${t("Switch AWS account")} (${accountSwitchShortcut})`, activeAccount?.name, activeAccount?.region]
+              .filter(Boolean).join(" · ")}
             onClick={openAccountDialog}
           >
-            {sidebarCollapsed ? (
-              <Cloud className="size-5 text-muted-foreground" />
-            ) : (
-              <>
-                <div className="text-xs font-medium text-muted-foreground">{t("Current Account")}</div>
-                <div className="mt-1 truncate text-sm font-semibold">
-                  {activeAccount?.name ?? t("No active account")}
-                </div>
-                <div className="truncate text-xs text-muted-foreground">
-                  {activeAccount?.region ?? t("Configure Settings first")}
-                </div>
-                {activeAccount?.authMethod && activeAccount.authMethod !== "accessKey" ? (
-                  <SessionExpiryLabel
-                    expiresAt={activeAccount.sessionExpiresAt}
-                    className="mt-0.5 block truncate"
-                  />
-                ) : null}
-              </>
-            )}
+            <Cloud className="size-5 shrink-0 text-muted-foreground" />
+            <div className={sidebarTextClass} aria-hidden={sidebarCollapsed}>
+              <div className="truncate text-xs font-medium text-muted-foreground">{t("Current Account")}</div>
+              <div className="mt-1 truncate text-sm font-semibold">
+                {activeAccount?.name ?? t("No active account")}
+              </div>
+              <div className="truncate text-xs text-muted-foreground">
+                {activeAccount?.region ?? t("Configure Settings first")}
+              </div>
+              {activeAccount?.authMethod && activeAccount.authMethod !== "accessKey" ? (
+                <SessionExpiryLabel
+                  expiresAt={activeAccount.sessionExpiresAt}
+                  className="mt-0.5 block truncate"
+                />
+              ) : null}
+            </div>
           </button>
         </div>
         {/* The nav is the sidebar's one growing region, so it scrolls inside the
             sidebar instead of stretching the shell: with 11 pages plus a DBHub
             second level the list is taller than a laptop window. */}
-        <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pb-3" aria-label={t("Primary")}>
+        <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-3 pb-3 [scrollbar-width:thin]" aria-label={t("Primary")}>
           {scrollingNavItems.map((item) => (
             <div key={item.id}>
               {renderNavButton({
@@ -447,7 +430,7 @@ export function AppShell() {
         </nav>
         {/* Pinned below the scrolling list, so the entry stays put no matter how
             many pages (or DBHub connections) the nav above grows to hold. */}
-        <div className={cn("shrink-0 border-t py-3", sidebarCollapsed ? "px-2" : "px-3")}>
+        <div className="shrink-0 border-t px-3 py-3">
           {bottomNavItems.map((item) =>
             renderNavButton({
               item,
@@ -460,37 +443,25 @@ export function AppShell() {
           {/* Which build is on screen matters most when it is not a stable one,
               so the channel is named whenever it differs. The title carries it
               either way. The update control stays visible until the user installs. */}
-          {sidebarCollapsed ? (
-            availableUpdate ? (
-              <div className="flex justify-center pt-2">
-                <UpdateAvailableButton
-                  version={availableUpdate.version}
-                  installing={installingUpdate}
-                  onInstall={installAvailableUpdate}
-                  t={t}
-                />
-              </div>
-            ) : null
-          ) : (
-            <div className="flex items-center gap-1 px-3 pt-2">
-              <p
-                className="min-w-0 flex-1 truncate text-[11px] leading-4 text-muted-foreground"
-                title={`${t("Version:")} ${releaseInfo.version} · ${t(releaseInfo.channelLabel)}`}
-                data-testid="sidebar-version"
-              >
-                {t("Version:")} {releaseInfo.version}
-                {releaseInfo.channelLabel === "Stable" ? null : ` · ${t(releaseInfo.channelLabel)}`}
-              </p>
-              {availableUpdate ? (
-                <UpdateAvailableButton
-                  version={availableUpdate.version}
-                  installing={installingUpdate}
-                  onInstall={installAvailableUpdate}
-                  t={t}
-                />
-              ) : null}
-            </div>
-          )}
+          <div className="flex h-8 items-center gap-2 pt-2 pr-3 pl-4">
+            {availableUpdate ? (
+              <UpdateAvailableButton
+                version={availableUpdate.version}
+                installing={installingUpdate}
+                onInstall={installAvailableUpdate}
+                t={t}
+              />
+            ) : null}
+            <p
+              className={cn(sidebarTextClass, "truncate text-[11px] leading-4 text-muted-foreground")}
+              aria-hidden={sidebarCollapsed}
+              title={`${t("Version:")} ${releaseInfo.version} · ${t(releaseInfo.channelLabel)}`}
+              data-testid="sidebar-version"
+            >
+              {t("Version:")} {releaseInfo.version}
+              {releaseInfo.channelLabel === "Stable" ? null : ` · ${t(releaseInfo.channelLabel)}`}
+            </p>
+          </div>
         </div>
       </aside>
 
@@ -630,8 +601,7 @@ function renderNavButton({
   activePage,
   setActivePage,
   sidebarCollapsed,
-  t,
-  compact = false
+  t
 }: {
   item: NavItem;
   activePage: PageId;
@@ -639,7 +609,6 @@ function renderNavButton({
   sidebarCollapsed: boolean;
   /** Threaded in because this helper is not a component and cannot call hooks. */
   t: Translator;
-  compact?: boolean;
 }) {
   const Icon = item.icon;
   const active = item.id === activePage;
@@ -654,23 +623,20 @@ function renderNavButton({
       onPointerEnter={item.id === "dashboard" ? preloadDashboard : undefined}
       onFocus={item.id === "dashboard" ? preloadDashboard : undefined}
       className={cn(
-        "flex w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors",
-        compact ? "py-2" : "py-2.5",
-        sidebarCollapsed ? "justify-center" : undefined,
+        "flex h-14 w-full items-center gap-3 overflow-hidden rounded-lg pr-3 pl-5 text-left text-sm transition-colors",
         active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
       )}
       aria-label={t(item.label)}
+      aria-current={active ? "page" : undefined}
       title={navigationShortcut ? `${t(item.label)} (${navigationShortcut})` : t(item.label)}
     >
       <Icon className="size-4 shrink-0" />
-      {!sidebarCollapsed ? (
-        <span className="flex flex-col">
-          <span className="font-medium">{t(item.label)}</span>
-          <span className={cn("text-xs", active ? "text-primary-foreground/80" : "text-muted-foreground")}>
-            {t(item.description)}
-          </span>
+      <span className={cn(sidebarTextClass, "flex flex-col")} aria-hidden={sidebarCollapsed}>
+        <span className="truncate font-medium">{t(item.label)}</span>
+        <span className={cn("truncate text-xs", active ? "text-primary-foreground/80" : "text-muted-foreground")}>
+          {t(item.description)}
         </span>
-      ) : null}
+      </span>
     </button>
   );
 }

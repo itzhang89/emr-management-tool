@@ -15,9 +15,9 @@ those patterns to EMR jobs, S3 files, SQL workspaces, and assistant conversation
 - Use a collapsible left sidebar for app-level destinations and a main workspace
   for the active task. Keep the AWS account and region discoverable in both
   sidebar states. Keep Settings at the bottom.
-- Open **Submit Job** by default and place **Job History** next to it in the
-  sidebar. Follow these with S3 Browser, DBHub, and AI Assistant. Keep supporting
-  destinations available through the same navigation.
+- Open **Submit Job** by default. List **Job History** first and **Submit Job**
+  second in the sidebar. Follow these with S3 Browser, DBHub, and AI Assistant.
+  Keep supporting destinations available through the same navigation.
 - Use page headers for the current destination and its main action. Put filters
   and local actions above their list or editor. Use an inline panel when the
   user needs to read details and retain the list or editor in view.

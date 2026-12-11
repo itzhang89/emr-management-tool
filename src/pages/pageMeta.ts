@@ -37,8 +37,8 @@ export type PageId =
  * it scroll with the rest (see `isBottomNavItem`).
  */
 export const navigationItems = [
-  { id: "submit", label: "Submit Job", description: "Template-driven submission", icon: Send },
   { id: "history", label: "Job History", description: "Track and clone jobs", icon: History },
+  { id: "submit", label: "Submit Job", description: "Template-driven submission", icon: Send },
   { id: "s3", label: "S3 Browser", description: "Text file editing", icon: FileCode2 },
   { id: "glue", label: "DBHub", description: "Databases, connections & queries", icon: Table2 },
   { id: "ai", label: "AI Assistant", description: "Chat, models, and MCP tools", icon: Sparkles },
