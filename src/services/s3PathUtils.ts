@@ -42,6 +42,14 @@ export function parseS3PathInput(value: string) {
   };
 }
 
+export function parseS3ObjectUri(uri: string) {
+  const match = /^s3:\/\/([^/\s]+)\/(.+)$/s.exec(uri);
+  const bucket = match?.[1];
+  const key = match?.[2];
+  if (!bucket || !key || key.endsWith("/")) return;
+  return { bucket, key, prefix: key.slice(0, key.lastIndexOf("/") + 1) };
+}
+
 export function parentPrefix(prefix: string) {
   const parent = prefix.split("/").filter(Boolean).slice(0, -1).join("/");
   return parent ? `${parent}/` : "";

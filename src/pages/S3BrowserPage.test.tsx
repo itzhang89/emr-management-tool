@@ -132,10 +132,10 @@ vi.mock("@/components/s3/S3ObjectEditor", async () => {
   };
 });
 
-function renderS3BrowserPage() {
+function renderS3BrowserPage(props: React.ComponentProps<typeof S3BrowserPage> = {}) {
   return render(
     <TooltipProvider delayDuration={0}>
-      <S3BrowserPage />
+      <S3BrowserPage {...props} />
     </TooltipProvider>
   );
 }
@@ -213,6 +213,28 @@ describe("S3BrowserPage", () => {
     downloadS3ObjectToDisk.mockResolvedValue(undefined);
   });
 
+  it("opens the exact object from an account-scoped S3 intent", async () => {
+    const onConsumeObjectIntent = vi.fn();
+    const objectIntent = { accountId: "acct-test", bucket: "logs-bucket", prefix: "logs/", key: "logs/stdout.log" };
+    renderS3BrowserPage({ objectIntent, onConsumeObjectIntent });
+
+    await waitFor(() => expect(useS3TextObject).toHaveBeenCalledWith("logs-bucket", "logs/stdout.log"));
+    expect(onConsumeObjectIntent).toHaveBeenCalledWith(objectIntent);
+  });
+
+  it("finds the linked entry file when it is beyond the initial folder page", async () => {
+    const objectIntent = { accountId: "acct-test", bucket: "logs-bucket", prefix: "logs/", key: "logs/zz-script.py" };
+    useS3Objects.mockImplementation((bucket?: string, prefix?: string) => ({
+      data: prefix === objectIntent.key
+        ? [{ bucket, key: objectIntent.key, kind: "file", size: 42 }]
+        : objectsFor(bucket, prefix),
+      isLoading: false,
+      error: null
+    }));
+    renderS3BrowserPage({ objectIntent });
+    await waitFor(() => expect(useS3TextObject).toHaveBeenCalledWith("logs-bucket", "logs/zz-script.py"));
+  });
+
   it("selects an S3 path through the browse dialog", async () => {
     const user = userEvent.setup();
 
@@ -234,7 +256,7 @@ describe("S3BrowserPage", () => {
     await user.type(pathInput, "data-bucket/");
     await user.click(within(dialog).getByRole("button", { name: /^Use path$/i }));
 
-    expect(useS3Objects).toHaveBeenLastCalledWith("data-bucket", "");
+    expectActiveListing("data-bucket", "");
     expect(screen.getByText("s3://data-bucket/")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Select S3 path/i })).not.toBeInTheDocument();
   });
@@ -245,7 +267,7 @@ describe("S3BrowserPage", () => {
 
     activeAccountId = "acct-a";
     const view = renderS3BrowserPage();
-    expect(useS3Objects).toHaveBeenLastCalledWith("logs-bucket", "logs/");
+    expectActiveListing("logs-bucket", "logs/");
     expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
 
     activeAccountId = "acct-b";
@@ -255,7 +277,7 @@ describe("S3BrowserPage", () => {
       </TooltipProvider>
     );
 
-    expect(useS3Objects).toHaveBeenLastCalledWith("data-bucket", "archive/");
+    expectActiveListing("data-bucket", "archive/");
     expect(screen.getByText("s3://data-bucket/archive/")).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("emr-eks:last-s3-path:acct-b")!)).toEqual({
       bucket: "data-bucket",
@@ -271,7 +293,7 @@ describe("S3BrowserPage", () => {
 
     renderS3BrowserPage();
 
-    expect(useS3Objects).toHaveBeenLastCalledWith("logs-bucket", "logs/");
+    expectActiveListing("logs-bucket", "logs/");
     expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
   });
 
@@ -300,7 +322,7 @@ describe("S3BrowserPage", () => {
 
     await user.dblClick(within(browser).getByRole("button", { name: /^logs\/$/i }));
 
-    expect(useS3Objects).toHaveBeenLastCalledWith("logs-bucket", "logs/");
+    expectActiveListing("logs-bucket", "logs/");
     expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
     expect(within(browser).getByRole("button", { name: /^app\/$/i })).toBeInTheDocument();
     expect(within(browser).getByRole("button", { name: /stdout\.log/i })).toBeInTheDocument();
@@ -310,7 +332,7 @@ describe("S3BrowserPage", () => {
     expect(upButton).not.toHaveTextContent(/Up/i);
     await user.click(upButton);
 
-    expect(useS3Objects).toHaveBeenLastCalledWith("logs-bucket", "");
+    expectActiveListing("logs-bucket", "");
     expect(screen.getByText("s3://logs-bucket/")).toBeInTheDocument();
   });
 
@@ -329,11 +351,11 @@ describe("S3BrowserPage", () => {
     expect(screen.getByRole("region", { name: /Selected S3 object/i })).toHaveTextContent("logs/");
 
     fireEvent.keyDown(browser, { key: "Enter" });
-    expect(useS3Objects).toHaveBeenLastCalledWith("logs-bucket", "logs/");
+    expectActiveListing("logs-bucket", "logs/");
     expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
 
     fireEvent.keyDown(browser, { key: "Escape" });
-    expect(useS3Objects).toHaveBeenLastCalledWith("logs-bucket", "");
+    expectActiveListing("logs-bucket", "");
     expect(screen.getByText("s3://logs-bucket/")).toBeInTheDocument();
   });
 
@@ -832,6 +854,11 @@ describe("S3BrowserPage", () => {
     });
   });
 });
+
+function expectActiveListing(bucket: string, prefix: string) {
+  const lastRequest = useS3Objects.mock.calls.filter(([requestedBucket]) => Boolean(requestedBucket)).at(-1);
+  expect(lastRequest).toEqual([bucket, prefix]);
+}
 
 function objectsFor(bucket?: string, prefix?: string) {
   if (bucket === "logs-bucket" && prefix === "year/month/day/run/") {

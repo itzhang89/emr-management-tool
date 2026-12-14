@@ -238,6 +238,7 @@ export interface AwsDescribedJobRun {
   state?: JobState;
   virtualClusterId?: string;
   createdAt?: string;
+  startedAt?: string;
   finishedAt?: string;
   releaseLabel?: string;
   stateDetails?: string;

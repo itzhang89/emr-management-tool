@@ -27,6 +27,7 @@ import { isBottomNavItem, navigationItems, type PageId } from "@/pages/pageMeta"
 import type { JobRunSummary } from "@/types/domain";
 import { OVERVIEW_TAB } from "@/pages/DbHubPage";
 import type { LogTabIntent } from "@/pages/JobHistoryPage";
+import type { S3ObjectIntent } from "@/pages/S3BrowserPage";
 import { DbHubSubNav } from "@/components/layout/DbHubSubNav";
 import { PageLoader } from "@/components/layout/PageLoader";
 import { appUpdater, type UpdateCheckResult } from "@/services/appUpdater";
@@ -34,6 +35,7 @@ import { getReleaseInfo } from "@/services/releaseInfo";
 import { bindHelpMenuEvents } from "@/services/helpMenuEvents";
 import { getAdjacentPageId, getNavigationIndex, getPageIdByNavigationIndex } from "@/services/pageNavigation";
 import type { FailedJobHistoryIntent, FailedJobHistoryQuery } from "@/services/jobRunStats";
+import { parseS3ObjectUri } from "@/services/s3PathUtils";
 import { useSessionStore } from "@/stores/sessionStore";
 
 const loadDashboardPage = () => import("@/pages/DashboardPage");
@@ -83,6 +85,7 @@ export function AppShell() {
   // does not come back the next time the page re-renders.
   const [logTabIntent, setLogTabIntent] = useState<LogTabIntent>();
   const [failureHistoryIntent, setFailureHistoryIntent] = useState<FailedJobHistoryIntent>();
+  const [s3ObjectIntent, setS3ObjectIntent] = useState<S3ObjectIntent>();
   const [, startPageTransition] = useTransition();
   const accounts = useAwsAccounts();
   const accountList = accounts.data ?? [];
@@ -100,6 +103,17 @@ export function AppShell() {
   }, []);
   const openSubmitPage = useCallback(() => {
     startPageTransition(() => setActivePage("submit"));
+  }, []);
+  const openS3Object = useCallback((uri: string) => {
+    const object = parseS3ObjectUri(uri);
+    if (!activeAccount || !object) return;
+    startPageTransition(() => {
+      setS3ObjectIntent({ ...object, accountId: activeAccount.id });
+      setActivePage("s3");
+    });
+  }, [activeAccount]);
+  const consumeS3ObjectIntent = useCallback((intent: S3ObjectIntent) => {
+    setS3ObjectIntent((current) => current === intent ? undefined : current);
   }, []);
   const openFailedJobHistory = useCallback((query: FailedJobHistoryQuery) => {
     if (!activeAccount) return;
@@ -315,6 +329,7 @@ export function AppShell() {
             logTabIntent={logTabIntent}
             initialFailureQuery={failureHistoryIntent}
             onOpenSubmit={openSubmitPage}
+            onOpenS3={openS3Object}
             onOpenAiAssistant={openAiAssistantPage}
           />
         );
@@ -323,7 +338,7 @@ export function AppShell() {
       case "clusters":
         return <VirtualClustersPage />;
       case "s3":
-        return <S3BrowserPage />;
+        return <S3BrowserPage objectIntent={s3ObjectIntent} onConsumeObjectIntent={consumeS3ObjectIntent} />;
       case "glue":
         return (
           <DbHubPage initialTab={dbHubTabIntent} onOpenAiAssistant={openAiAssistantPage} />
@@ -337,7 +352,8 @@ export function AppShell() {
       default:
         return <SubmitJobPage onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [activePage, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage]);
+  }, [activePage, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
+    s3ObjectIntent, openS3Object, consumeS3ObjectIntent]);
 
   return (
     // `h-screen overflow-hidden`, not `min-h-screen`: the shell owns the

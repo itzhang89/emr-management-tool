@@ -69,7 +69,17 @@ const BROWSER_PANE_DEFAULT_WIDTH = 280;
 
 type S3SortKey = "modified" | "name" | "size";
 
-export function S3BrowserPage() {
+export interface S3ObjectIntent {
+  accountId: string;
+  bucket: string;
+  prefix: string;
+  key: string;
+}
+
+export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
+  objectIntent?: S3ObjectIntent;
+  onConsumeObjectIntent?: (intent: S3ObjectIntent) => void;
+}) {
   const t = useT();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
@@ -88,6 +98,15 @@ export function S3BrowserPage() {
   const [browserPaneWidth, setBrowserPaneWidth] = useState(BROWSER_PANE_DEFAULT_WIDTH);
   const objects = useS3Objects(selectedBucket, prefix);
   const [selectedKey, setSelectedKey] = useState<string>();
+  const [openedObject, setOpenedObject] = useState<S3ObjectIntent>();
+  const isOpenedObject = openedObject && openedObject.accountId === accountId && openedObject.bucket === selectedBucket &&
+    openedObject.prefix === prefix && openedObject.key === selectedKey;
+  // A large folder's first page may not include the linked entry file.
+  const lookupExactObject = isOpenedObject && objects.data && !objects.data.some((object) => object.key === selectedKey);
+  const exactObjects = useS3Objects(lookupExactObject ? selectedBucket : undefined, lookupExactObject ? selectedKey : undefined);
+  const exactObject = lookupExactObject
+    ? exactObjects.data?.find((object) => object.kind === "file" && object.key === selectedKey)
+    : undefined;
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
   const [deleteSummary, setDeleteSummary] = useState<S3PrefixDeletionSummary>();
   const [deleteSummaryLoading, setDeleteSummaryLoading] = useState(false);
@@ -104,8 +123,8 @@ export function S3BrowserPage() {
   const [renameValue, setRenameValue] = useState("");
   const [sortKey, setSortKey] = useState<S3SortKey>("modified");
   const selectedObject = useMemo(
-    () => objects.data?.find((object) => object.key === selectedKey),
-    [objects.data, selectedKey]
+    () => objects.data?.find((object) => object.key === selectedKey) ?? exactObject,
+    [exactObject, objects.data, selectedKey]
   );
   const textObject = useS3TextObject(selectedBucket, selectedObject?.kind === "file" ? selectedKey : undefined);
   const saveObject = useSaveS3TextObject();
@@ -130,7 +149,7 @@ export function S3BrowserPage() {
   // is the default because the reason to open a prefix is usually the run that
   // just landed in it; name and size are the alternatives.
   const sortedObjects = useMemo(() => {
-    const rows = objects.data ?? [];
+    const rows = exactObject ? [...(objects.data ?? []), exactObject] : objects.data ?? [];
     const byName = (a: S3ObjectEntry, b: S3ObjectEntry) =>
       a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: "base" });
     const byModified = (a: S3ObjectEntry, b: S3ObjectEntry) => {
@@ -148,7 +167,7 @@ export function S3BrowserPage() {
       if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
       return compare(a, b);
     });
-  }, [objects.data, sortKey]);
+  }, [exactObject, objects.data, sortKey]);
 
   useEffect(() => {
     let disposed = false;
@@ -210,6 +229,19 @@ export function S3BrowserPage() {
       setSelectedKey(sortedObjects[0].key);
     }
   }, [sortedObjects, selectedKey]);
+
+  useEffect(() => {
+    if (!objectIntent || !accountId) return;
+    if (objectIntent.accountId === accountId) {
+      setOpenedObject(objectIntent);
+      setBucket(objectIntent.bucket);
+      setPrefix(objectIntent.prefix);
+      setSelectedKey(objectIntent.key);
+      setContent("");
+      setBaselineContent("");
+    }
+    onConsumeObjectIntent?.(objectIntent);
+  }, [accountId, objectIntent, onConsumeObjectIntent]);
 
   useEffect(() => {
     if (textObject.data?.content !== undefined) {
@@ -912,6 +944,13 @@ export function S3BrowserPage() {
             ) : null}
           </CardHeader>
           <CardContent className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+            {lookupExactObject && !exactObject && (exactObjects.data || exactObjects.error) ? (
+              <p role="status" className="shrink-0 text-xs text-muted-foreground">
+                {exactObjects.error
+                  ? formatS3BrowserError(exactObjects.error, "listObjects", selectedObjectPath)
+                  : t("The linked S3 object was not found.")}
+              </p>
+            ) : null}
             {textObject.error ? (
               <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
                 {formatS3BrowserError(textObject.error, "getObject", selectedObjectPath)}

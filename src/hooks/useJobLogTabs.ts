@@ -35,6 +35,7 @@ export interface WorkspaceTab {
   /** Session-only: bumped when the same job is opened again so the pane remounts
    *  instead of stacking a second TabsContent with the same value. Not persisted. */
   reloadToken?: number;
+  preferredLog?: "driver";
 }
 
 /** Why a tab request was refused, so the page can say so. */
@@ -181,7 +182,7 @@ export function useJobLogTabs() {
   }, []);
 
   const openJobTab = useCallback(
-    (jobId: string, virtualClusterId: string, jobName?: string): OpenTabResult => {
+    (jobId: string, virtualClusterId: string, jobName?: string, preferredLog?: "driver"): OpenTabResult => {
       const id = `${virtualClusterId}:${jobId}`;
       // Read through `latest`, not the render closure: a cross-page intent can
       // fire in the same tick as hydrate, and a second Logs click can land before
@@ -197,6 +198,8 @@ export function useJobLogTabs() {
                 ...tab,
                 lastViewedAt: now,
                 jobName: jobName ?? tab.jobName,
+                preferredLog,
+                ...(preferredLog === "driver" && { s3SelectedKey: undefined, cloudWatchSelectedStream: undefined, content: undefined }),
                 reloadToken: (tab.reloadToken ?? 0) + 1
               }
             : tab
@@ -218,6 +221,7 @@ export function useJobLogTabs() {
         jobId,
         virtualClusterId,
         jobName,
+        preferredLog,
         openedAt: now,
         lastViewedAt: now,
         reloadToken: 0
@@ -232,6 +236,8 @@ export function useJobLogTabs() {
                   ...entry,
                   lastViewedAt: now,
                   jobName: jobName ?? entry.jobName,
+                  preferredLog,
+                  ...(preferredLog === "driver" && { s3SelectedKey: undefined, cloudWatchSelectedStream: undefined, content: undefined }),
                   reloadToken: (entry.reloadToken ?? 0) + 1
                 }
               : entry

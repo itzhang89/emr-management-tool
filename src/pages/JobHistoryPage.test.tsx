@@ -47,6 +47,7 @@ vi.mock("@/hooks/useEmr", () => ({
     describeJob(id, virtualClusterId);
     return {
       data: describedJob,
+      rawJson: describedJob && JSON.stringify({ jobRun: describedJob }),
       isLoading: false,
       error: null
     };
@@ -321,7 +322,7 @@ describe("JobHistoryPage", () => {
     expect(rowCount()).toBe(15);
   });
 
-  it("shows job detail in a popover and copies the job id", async () => {
+  it("opens the drawer, copies the job id and restores the triggering row on Escape", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -337,6 +338,9 @@ describe("JobHistoryPage", () => {
 
     await user.click(screen.getByRole("button", { name: /Copy Job ID/i }));
     expect(writeText).toHaveBeenCalledWith("job-running");
+    expect(screen.getByRole("dialog", { name: /Job run details/i })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i })).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
   });
 
@@ -349,6 +353,7 @@ describe("JobHistoryPage", () => {
     renderJobHistoryPage();
 
     await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByRole("button", { name: /Download JSON/i }));
 
     expect(describeJobRunJson).toHaveBeenCalledWith("job-running", "vc-1", "acct-test");
@@ -392,18 +397,26 @@ describe("JobHistoryPage", () => {
     const dialog = screen.getByRole("dialog", { name: /Job run details/i });
     expect(within(dialog).getByRole("button", { name: /Copy Job ID/i })).toBeInTheDocument();
     expect(within(dialog).getByText("emr-7.2.0-latest")).toBeInTheDocument();
-    expect(within(dialog).getByText("arn:aws:iam::123456789012:role/EMR")).toBeInTheDocument();
     expect(within(dialog).getByText("Job is running")).toBeInTheDocument();
-    expect(within(dialog).getByText(/"sparkSubmitJobDriver"/)).toHaveTextContent("s3://bucket/app.jar");
-    expect(within(dialog).getByText(/"owner": "analytics"/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/"s3MonitoringConfiguration"/)).toHaveTextContent("s3://bucket/logs");
     expect(within(dialog).getByText("0")).toBeInTheDocument();
     expect(within(dialog).queryByText("Maximum Attempts")).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/Created Time|Duration|Started|Finished/i)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "View parameters" }));
+    expect(within(dialog).getByRole("tab", { name: "Parameters" })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByText("2026-06-10")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("tab", { name: "Configuration" }));
+    expect(within(dialog).getByText("s3://bucket/logs")).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent(/managedLogs|containerLogRotationConfiguration|applicationConfiguration|null/);
+    await user.click(within(dialog).getByRole("tab", { name: "Permissions and identity" }));
+    expect(within(dialog).getByText("arn:aws:iam::123456789012:role/EMR")).toBeInTheDocument();
+    expect(within(dialog).getByText("analytics")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("tab", { name: "Raw JSON" }));
+    await user.type(within(dialog).getByRole("searchbox", { name: "Search JSON" }), "managedLogs");
+    expect(within(dialog).getByText("1 matches")).toBeInTheDocument();
+    expect(dialog.querySelector("mark")).toHaveTextContent("managedLogs");
   });
 
-  it("derives duration from timestamps and closes detail on outside click", async () => {
+  it("derives duration from live timestamps and hides the two columns while open", async () => {
     const user = userEvent.setup();
     describedJob = {
       name: "completed-duration",
@@ -419,12 +432,70 @@ describe("JobHistoryPage", () => {
 
     await user.click(within(completedRow).getByRole("button", { name: /Detail/i }));
     const dialog = screen.getByRole("dialog", { name: /Job run details/i });
-    expect(within(dialog).getByText("completed-duration")).toBeInTheDocument();
+    expect(within(dialog).getByRole("heading", { name: "completed-duration" })).toBeInTheDocument();
     expect(within(dialog).getByText("Created Time")).toBeInTheDocument();
     expect(within(dialog).getByText("2m")).toBeInTheDocument();
 
-    await user.click(screen.getByPlaceholderText(/search job names/i));
+    const table = screen.getByRole("table", { hidden: true });
+    expect(within(table).getByText("Created Time")).toHaveClass("hidden");
+    expect(within(table).getByText("Actions")).toHaveClass("hidden");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
+    expect(within(table).getByText("Actions")).not.toHaveClass("hidden");
+  });
+
+  it("uses live Spark parameters for the drawer's rerun and S3 actions", async () => {
+    const user = userEvent.setup();
+    const onOpenSubmit = vi.fn();
+    const onOpenS3 = vi.fn();
+    jobs = jobs.map(job => job.id === "job-failed" ? { ...job, sourceRequest: undefined } : job);
+    describedJob = {
+      name: "failed-etl",
+      state: "FAILED",
+      stateDetails: "Main Spark container terminated.",
+      failureReason: "USER_ERROR",
+      executionRoleArn: "arn:aws:iam::123456789012:role/EMR",
+      releaseLabel: "emr-7.2.0-latest",
+      jobDriver: { sparkSubmitJobDriver: {
+        entryPoint: "s3://bucket/script.py",
+        entryPointArguments: ["previous date"],
+        sparkSubmitParameters: '--conf "spark.example=two words" --py-files=s3://bucket/a.py,s3://bucket/b.py'
+      }}
+    };
+    renderJobHistoryPage({ onOpenSubmit, onOpenS3 });
+
+    await user.click(within(screen.getByRole("row", { name: /failed-etl FAILED/i })).getByRole("button", { name: /Detail/i }));
+    const drawer = screen.getByRole("dialog", { name: "Job run details" });
+    expect(within(drawer).getByText("USER_ERROR")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Open in S3 Browser" }));
+    expect(onOpenS3).toHaveBeenCalledWith("s3://bucket/script.py");
+    await user.keyboard("2");
+    expect(within(drawer).getByText("s3://bucket/b.py")).toBeInTheDocument();
+    await user.keyboard("3");
+    expect(within(drawer).getByText("two words")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Rerun" }));
+    expect(onOpenSubmit).toHaveBeenCalledOnce();
+    expect(describeJobRun).not.toHaveBeenCalled();
+    expect(startMutate).not.toHaveBeenCalled();
+    expect(useSessionStore.getState().pendingSourceSubmit?.payload.jobDriver.sparkSubmitJobDriver).toEqual({
+      entryPoint: "s3://bucket/script.py",
+      entryPointArguments: ["previous date"],
+      sparkSubmitParameters: '--conf "spark.example=two words" --py-files=s3://bucket/a.py,s3://bucket/b.py'
+    });
+  });
+
+  it("asks for confirmation before terminating a running job", async () => {
+    const user = userEvent.setup();
+    describedJob = { name: "running-etl", state: "RUNNING" };
+    renderJobHistoryPage();
+
+    await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i }));
+    await user.click(screen.getByRole("button", { name: "Kill" }));
+    const confirmation = screen.getByRole("dialog", { name: "Terminate job?" });
+    expect(within(confirmation).getByText(/running-etl.*Test.*us-east-1/)).toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+    await user.click(within(confirmation).getByRole("button", { name: "Kill" }));
+    expect(mutate).toHaveBeenCalledWith({ id: "job-running", virtualClusterId: "vc-1" }, expect.anything());
   });
 
   it("ticks running duration and compares against history outside the active search", () => {
@@ -805,7 +876,7 @@ describe("JobHistoryPage", () => {
     await user.click(within(emptyResultRow).getByRole("button", { name: /Find in AWS/i }));
 
     expect(describeJobRun).toHaveBeenCalledWith("job-remote-only", "vc-1");
-    expect(screen.getByRole("row", { name: /remote-only-etl RUNNING/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "remote-only-etl" })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: /Job run details/i })).toBeInTheDocument();
   });
 
@@ -826,7 +897,7 @@ describe("JobHistoryPage", () => {
     await user.keyboard("{Enter}");
 
     expect(describeJobRun).toHaveBeenCalledWith("job-remote-only", "vc-1");
-    expect(screen.getByRole("row", { name: /remote-only-etl RUNNING/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "remote-only-etl" })).toBeInTheDocument();
   });
 
   it("keeps search local-first and does not look up AWS while local rows match", async () => {

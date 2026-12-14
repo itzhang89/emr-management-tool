@@ -354,6 +354,16 @@ describe("LogsTab", () => {
     expect(screen.getByText("20260612/vc-1/jobs/job-running/")).toBeInTheDocument();
   });
 
+  it("finds driver stderr in CloudWatch when the S3 source has no driver output", async () => {
+    useS3JobLogObjects.mockReturnValue({ data: { bucket: "logs-bucket", objects: [] }, isLoading: false, error: null });
+    renderLogsTab({ preferredLog: "driver" });
+
+    await waitFor(() => expect(useJobLogs).toHaveBeenCalledWith(expect.objectContaining({
+      logStreamName: "20260612/vc-1/jobs/job-running/containers/spark-app/driver/stderr"
+    })));
+    expect(screen.getByRole("tab", { name: /^CloudWatch$/i })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("defaults to driver stderr instead of the first returned log item", async () => {
     const user = userEvent.setup();
     const driverStderrKey = "logs/vc-1/jobs/job-running/containers/spark-app/driver/stderr.gz";

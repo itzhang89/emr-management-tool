@@ -1,4 +1,4 @@
-import { FileText, Play, Search, Skull, Sparkles } from "lucide-react";
+import { FileText, Play, Search, Skull, Sparkles, ZoomIn } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
 import { JobDetailAction } from "@/components/emr/JobDetailAction";
+import { JobDetailsDrawer } from "@/components/emr/JobDetailsDrawer";
 import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
 import {
   useCancelJobRun,
@@ -26,9 +27,9 @@ import {
   SUBMISSION_HISTORY_LIMIT
 } from "@/services/jobHistoryConstants";
 import { getJobRunDurationAverages, jobRunDurationGroup } from "@/services/jobRunDisplay";
-import { describeJobToStartJobPayload, isSparkSubmitDescribe } from "@/services/startJobPayload";
+import { describeJobToStartJobPayload, isSparkSubmitDescribe, liveDescribeToStartJobPayload } from "@/services/startJobPayload";
 import { useSessionStore } from "@/stores/sessionStore";
-import type { JobRunSummary } from "@/types/domain";
+import type { AwsDescribedJobRun, JobRunSummary } from "@/types/domain";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,8 @@ export function JobRunsPanel({
   virtualClusterId,
   keyword,
   onOpenLogs,
+  historyActive,
+  onOpenS3,
   title,
   className,
   autoRefresh = false,
@@ -66,7 +69,9 @@ export function JobRunsPanel({
   keyword?: string;
   /** Carries the job whose Logs button was pressed, so the caller does not have
    *  to re-read the session store to find out which one it was. */
-  onOpenLogs?: (job: JobRunSummary) => void;
+  onOpenLogs?: (job: JobRunSummary, preferredLog?: "driver") => void;
+  historyActive?: boolean;
+  onOpenS3?: (uri: string) => void;
   title?: string;
   className?: string;
   autoRefresh?: boolean;
@@ -94,6 +99,9 @@ export function JobRunsPanel({
   const t = useT();
   const locale = useLocale();
   const [detailJobId, setDetailJobId] = useState<string>();
+  const [drawerSelection, setDrawerSelection] = useState<{ key: string; job: JobRunSummary }>();
+  const [drawerWidth, setDrawerWidth] = useState(560);
+  const detailTrigger = useRef<HTMLButtonElement>(null);
   const [pageAnchor, setPageAnchor] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_JOB_HISTORY_PAGE_SIZE);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -107,11 +115,15 @@ export function JobRunsPanel({
   const clusters = useVirtualClusters();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
+  const drawerKey = JSON.stringify([accountId, activeAccount.data?.region, virtualClusterId]);
+  const usesDrawer = historyActive !== undefined;
+  const drawerJob = historyActive && drawerSelection?.key === drawerKey ? drawerSelection.job : undefined;
   const lookupScope = JSON.stringify([accountId, virtualClusterId, searchedJobId]);
   const currentLookupScope = useRef(lookupScope);
   currentLookupScope.current = lookupScope;
   const setPendingSourceSubmit = useSessionStore((state) => state.setPendingSourceSubmit);
   const setPendingAiAnalyze = useSessionStore((state) => state.setPendingAiAnalyze);
+  const setSelectedJobForLogs = useSessionStore((state) => state.setSelectedJobForLogs);
 
   const submittedKeyword = keyword?.trim() || undefined;
   const useExternalClusterQuery = Boolean(clusterJobsQuery && !submittedOnly);
@@ -149,6 +161,11 @@ export function JobRunsPanel({
   const visibleJobs = submittedOnly
     ? allJobs
     : allJobs.slice(pageStart, pageStart + pageSize);
+  const drawerIndex = drawerJob ? visibleJobs.findIndex((job) => job.id === drawerJob.id &&
+    job.virtualClusterId === drawerJob.virtualClusterId) : -1;
+  const drawerNameColumn = "table-cell truncate";
+  const drawerStateColumn = "hidden w-28 @[18rem]/job-runs:table-cell";
+  const drawerDurationColumn = "hidden w-24 @[30rem]/job-runs:table-cell";
   const tableRows = submittedOnly ? SUBMISSION_HISTORY_LIMIT : pageSize;
   const tableStyle = {
     "--job-header-height": "2rem",
@@ -180,7 +197,8 @@ export function JobRunsPanel({
       const job = await emrService.describeJobRun(searchedJobId, virtualClusterId);
       if (currentLookupScope.current !== lookupScope) return;
       setRemoteJob({ scope: lookupScope, job });
-      setDetailJobId(job.id);
+      if (usesDrawer) setDrawerSelection({ key: drawerKey, job });
+      else setDetailJobId(job.id);
       setPageAnchor(0);
       void jobs.refetch?.();
       toast.success(t("Found {name}", { name: job.name }));
@@ -213,7 +231,16 @@ export function JobRunsPanel({
     setPageAnchor(0);
   }, [accountId, filterKey, keyword, virtualClusterId, submittedOnly]);
 
-  async function handleResubmit(job: JobRunSummary) {
+  useEffect(() => {
+    setDrawerSelection(undefined);
+  }, [drawerKey, historyActive]);
+
+  const openLogs = (job: JobRunSummary, preferredLog?: "driver") => {
+    setSelectedJobForLogs(job.id, job.virtualClusterId);
+    onOpenLogs?.(job, preferredLog);
+  };
+
+  async function handleResubmit(job: JobRunSummary, detail?: AwsDescribedJobRun) {
     if (job.sourceRequest) {
       const templateLabel = job.sourceRequest.templateName?.trim() || job.name;
       startJob.mutate(job.sourceRequest, {
@@ -228,6 +255,12 @@ export function JobRunsPanel({
 
     setResubmitPending(true);
     try {
+      if (detail) {
+        const payload = liveDescribeToStartJobPayload(job, detail);
+        setPendingSourceSubmit({ payload, virtualClusterId: job.virtualClusterId });
+        onOpenSubmit?.();
+        return;
+      }
       let detailed = job;
       if (!job.describeDetails?.jobDriver) {
         detailed = await emrService.describeJobRun(job.id, job.virtualClusterId, accountId);
@@ -289,16 +322,17 @@ export function JobRunsPanel({
         </p>
       ) : null}
 
-      <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border">
+      <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border"
+        style={drawerJob ? { width: `max(0px, calc(100% - ${drawerWidth}px))` } : undefined}>
         <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto [container-type:size]">
           <Table className="table-fixed" containerClassName="overflow-visible" style={tableStyle}>
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow className="[&>th]:h-(--job-header-height) [&>th]:px-3">
-                <TableHead className={cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
-                <TableHead className={cn(stateColumn, "w-36")}>{t("State")}</TableHead>
-                <TableHead className={cn(createdColumn, "w-48")}>{t("Created Time")}</TableHead>
-                <TableHead className={cn(durationColumn, "w-28")}>{t("Duration")}</TableHead>
-                <TableHead className="w-48 @[44rem]/job-runs:w-[23rem]">
+                <TableHead className={drawerJob ? drawerNameColumn : cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
+                <TableHead className={drawerJob ? drawerStateColumn : cn(stateColumn, "w-36")}>{t("State")}</TableHead>
+                <TableHead className={drawerJob ? "hidden" : cn(createdColumn, "w-48")}>{t("Created Time")}</TableHead>
+                <TableHead className={drawerJob ? drawerDurationColumn : cn(durationColumn, "w-28")}>{t("Duration")}</TableHead>
+                <TableHead className={drawerJob ? "hidden" : "w-48 @[44rem]/job-runs:w-[23rem]"}>
                   {t("Actions")}
                 </TableHead>
               </TableRow>
@@ -307,27 +341,39 @@ export function JobRunsPanel({
               {visibleJobs.map((job) => (
                 <TableRow
                   key={job.id}
-                  className="h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5"
+                  data-state={drawerJob && visibleJobs[drawerIndex] === job ? "selected" : undefined}
+                  className={cn("h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
+                    drawerJob && "h-[max(2rem,var(--job-row-height))] data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary")}
                 >
-                  <TableCell className={nameColumn}>
+                  <TableCell className={drawerJob ? drawerNameColumn : nameColumn}>
                     <div className="truncate font-medium" title={job.name}>{job.name}</div>
                   </TableCell>
-                  <TableCell className={stateColumn}>
+                  <TableCell className={drawerJob ? drawerStateColumn : stateColumn}>
                     <JobStateBadge state={job.state} />
                   </TableCell>
-                  <TableCell className={cn(createdColumn, "truncate")}>{new Date(job.createdAt).toLocaleString(localeTag(locale))}</TableCell>
-                  <TableCell className={durationColumn}>
+                  <TableCell className={drawerJob ? "hidden" : cn(createdColumn, "truncate")}>{new Date(job.createdAt).toLocaleString(localeTag(locale))}</TableCell>
+                  <TableCell className={drawerJob ? drawerDurationColumn : durationColumn}>
                     <JobRunDuration job={job} now={now} average={averages.get(jobRunDurationGroup(job))} />
                   </TableCell>
-                  <TableCell aria-label={job.name}>
+                  <TableCell aria-label={job.name} className={drawerJob ? "hidden" : undefined}>
                     <div className="flex flex-wrap items-center gap-1 [&>button]:h-7 [&>button]:gap-1 [&>button]:px-2 [&_svg]:size-4">
-                      <JobDetailAction
+                      {usesDrawer ? (
+                        <Button variant="ghost" size="sm" aria-label={t("Job details")} aria-haspopup="dialog"
+                          onClick={(event) => {
+                            detailTrigger.current = event.currentTarget;
+                            setDrawerSelection({ key: drawerKey, job });
+                          }}>
+                          <ZoomIn data-icon="inline-start" />{t("Detail")}
+                        </Button>
+                      ) : <JobDetailAction
                         job={job}
                         averageDuration={averages.get(jobRunDurationGroup(job))}
                         open={detailJobId === job.id}
                         onOpenChange={(open) => setDetailJobId(open ? job.id : undefined)}
-                      />
-                      <JobLogActions job={job} onOpenLogs={onOpenLogs} />
+                      />}
+                      <Button variant="ghost" size="sm" onClick={() => openLogs(job)}>
+                        <FileText data-icon="inline-start" />{t("Logs")}
+                      </Button>
                       {job.state === "FAILED" && onOpenAiAssistant ? (
                         <Button
                           variant="ghost"
@@ -464,6 +510,25 @@ export function JobRunsPanel({
           </nav>
         ) : null}
       </div>
+      {drawerJob ? (
+        <JobDetailsDrawer
+          job={drawerJob}
+          width={drawerWidth}
+          onResize={(width) => setDrawerWidth(Math.min(720, Math.max(480, width)))}
+          onClose={() => setDrawerSelection(undefined)}
+          onRestoreFocus={() => detailTrigger.current?.focus()}
+          index={drawerIndex}
+          count={visibleJobs.length}
+          onStep={(direction) => {
+            const job = visibleJobs[drawerIndex + direction];
+            if (job) setDrawerSelection({ key: drawerKey, job });
+          }}
+          onOpenLogs={onOpenLogs ? openLogs : undefined}
+          onRerun={onOpenSubmit ? (job, detail) => { void handleResubmit(job, detail); } : undefined}
+          rerunPending={startJob.isPending || resubmitPending}
+          onOpenS3={onOpenS3}
+        />
+      ) : null}
     </div>
   );
 }
@@ -477,27 +542,6 @@ function JobStateBadge({ state }: { state: JobRunSummary["state"] }) {
     >
       {state}
     </Badge>
-  );
-}
-
-function JobLogActions({ job, onOpenLogs }: { job: JobRunSummary; onOpenLogs?: (job: JobRunSummary) => void }) {
-  const t = useT();
-  const setSelectedJobForLogs = useSessionStore((state) => state.setSelectedJobForLogs);
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      onClick={() => {
-        // The store handoff stays: Submit Job's Recent Submissions table reaches
-        // logs through the same callback from another page.
-        setSelectedJobForLogs(job.id, job.virtualClusterId);
-        onOpenLogs?.(job);
-      }}
-    >
-      <FileText data-icon="inline-start" />
-      {t("Logs")}
-    </Button>
   );
 }
 

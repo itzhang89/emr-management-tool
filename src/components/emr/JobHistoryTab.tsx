@@ -34,13 +34,15 @@ export function JobHistoryTab({
   active,
   initialFailureQuery,
   onOpenLogs,
+  onOpenS3,
   onOpenSubmit,
   onOpenAiAssistant
 }: {
   active: boolean;
   initialFailureQuery?: FailedJobHistoryIntent;
   /** Opens (or focuses) a tab for the job whose Logs button was pressed. */
-  onOpenLogs?: (job: JobRunSummary) => void;
+  onOpenLogs?: (job: JobRunSummary, preferredLog?: "driver") => void;
+  onOpenS3?: (uri: string) => void;
   onOpenSubmit?: () => void;
   onOpenAiAssistant?: () => void;
 }) {
@@ -181,6 +183,8 @@ export function JobHistoryTab({
 
       <JobRunsPanel
         className="flex-1"
+        historyActive={active}
+        onOpenS3={onOpenS3}
         virtualClusterId={effectiveVirtualClusterId}
         keyword={submittedKeyword}
         autoRefresh={autoRefresh}

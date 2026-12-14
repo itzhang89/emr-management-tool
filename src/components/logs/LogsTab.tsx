@@ -55,6 +55,7 @@ export function LogsTab({
   active,
   jobId,
   virtualClusterId,
+  preferredLog,
   restored,
   cachedContent,
   onSnapshot,
@@ -65,6 +66,7 @@ export function LogsTab({
   /** Undefined while the tab is still a draft. */
   jobId?: string;
   virtualClusterId?: string;
+  preferredLog?: "driver";
   restored?: LogsTabRestoredState;
   /** Text this tab was last showing, read back from the local cache. */
   cachedContent?: CachedLogContent;
@@ -96,11 +98,33 @@ export function LogsTab({
   const [cloudWatchSelectedStream, setCloudWatchSelectedStream] = useState<string | undefined>(
     restored?.cloudWatchSelectedStream
   );
+  const [lookingForDriver, setLookingForDriver] = useState(preferredLog === "driver");
+  const [searchedSource, setSearchedSource] = useState<"s3" | "cloudwatch">();
+  const [driverUnavailable, setDriverUnavailable] = useState(false);
   const [, startTabTransition] = useTransition();
   const preferredSourceAvailable = activeSource === "s3" ? s3Destination : cloudWatchDestination;
   const resolvedActiveSource = activeSource && preferredSourceAvailable
     ? activeSource
     : s3Destination ? "s3" : "cloudwatch";
+  const finishDriverSearch = (found: boolean) => {
+    if (found) {
+      setLookingForDriver(false);
+      return;
+    }
+    const alternate = resolvedActiveSource === "s3" ? "cloudwatch" : "s3";
+    if (!searchedSource && (alternate === "s3" ? s3Destination : cloudWatchDestination)) {
+      setSearchedSource(resolvedActiveSource);
+      setActiveSource(alternate);
+      return;
+    }
+    setLookingForDriver(false);
+    setDriverUnavailable(true);
+  };
+  const changeSource = (source: "s3" | "cloudwatch") => {
+    setLookingForDriver(false);
+    setDriverUnavailable(false);
+    startTabTransition(() => setActiveSource(source));
+  };
   const cachedText = cachedContent?.text;
 
   useEffect(() => {
@@ -226,6 +250,9 @@ export function LogsTab({
           {t("No CloudWatch or S3 monitoring configuration was found for this job.")}
         </p>
       ) : null}
+      {active && driverUnavailable ? (
+        <p role="status" className="shrink-0 text-xs text-muted-foreground">{t("No driver log was found in the configured sources.")}</p>
+      ) : null}
 
       {showViewer && s3Destination && (visitedSources.has("s3") || resolvedActiveSource === "s3") ? (
         <S3LogsSource
@@ -236,11 +263,12 @@ export function LogsTab({
           jobId={jobId}
           accountId={accountId}
           selectedKey={s3SelectedKey}
+          onDriverSearch={active && lookingForDriver && resolvedActiveSource === "s3" ? finishDriverSearch : undefined}
           onSelectedKeyChange={setS3SelectedKey}
           cachedContent={cachedContent}
           onContent={onSnapshot}
           activeSource={resolvedActiveSource}
-          onSourceChange={(source) => startTabTransition(() => setActiveSource(source))}
+          onSourceChange={changeSource}
           sourceAvailability={sourceAvailability}
         />
       ) : null}
@@ -254,11 +282,12 @@ export function LogsTab({
           jobId={jobId}
           accountId={accountId}
           selectedStream={cloudWatchSelectedStream}
+          onDriverSearch={active && lookingForDriver && resolvedActiveSource === "cloudwatch" ? finishDriverSearch : undefined}
           onSelectedStreamChange={setCloudWatchSelectedStream}
           cachedContent={cachedContent}
           onContent={onSnapshot}
           activeSource={resolvedActiveSource}
-          onSourceChange={(source) => startTabTransition(() => setActiveSource(source))}
+          onSourceChange={changeSource}
           sourceAvailability={sourceAvailability}
         />
       ) : null}
@@ -274,6 +303,7 @@ function S3LogsSource({
   jobId,
   accountId,
   selectedKey,
+  onDriverSearch,
   onSelectedKeyChange,
   cachedContent,
   onContent,
@@ -290,6 +320,7 @@ function S3LogsSource({
   jobId: string;
   accountId?: string;
   selectedKey?: string;
+  onDriverSearch?: (found: boolean) => void;
   onSelectedKeyChange: (key: string | undefined) => void;
   cachedContent?: CachedLogContent;
   onContent?: (snapshot: LogsTabSnapshot) => void;
@@ -311,7 +342,8 @@ function S3LogsSource({
       : undefined
   );
   const objects = s3LogObjects.data?.objects ?? [];
-  const resolvedSelectedKey = selectedKey ?? pickDefaultLogItem(objects)?.s3Key;
+  const defaultObject = pickDefaultLogItem(objects);
+  const resolvedSelectedKey = selectedKey ?? (!onDriverSearch || defaultObject?.type === "driver" ? defaultObject?.s3Key : undefined);
   const s3LogObject = useS3JobLogObject(isActive ? destination.bucket : undefined, isActive ? resolvedSelectedKey : undefined);
   const s3Tree = useMemo(() => buildEmrLogTree(objects), [objects]);
   const selectedS3Item = useMemo(
@@ -323,6 +355,11 @@ function S3LogsSource({
   // would be worse than showing nothing.
   const cachedForItem =
     cachedContent && cachedContent.itemKey === resolvedSelectedKey ? cachedContent.text : undefined;
+  const driverSearchFinished = Boolean(s3LogObjects.data || s3LogObjects.error);
+  const hasDriver = defaultObject?.type === "driver";
+  useEffect(() => {
+    if (driverSearchFinished) onDriverSearch?.(hasDriver);
+  }, [driverSearchFinished, hasDriver, onDriverSearch]);
 
   useEffect(() => {
     if (!selectedKey || !objects.length) return;
@@ -383,6 +420,7 @@ function CloudWatchLogsSource({
   jobId,
   accountId,
   selectedStream,
+  onDriverSearch,
   onSelectedStreamChange,
   cachedContent,
   onContent,
@@ -397,6 +435,7 @@ function CloudWatchLogsSource({
   jobId: string;
   accountId?: string;
   selectedStream?: string;
+  onDriverSearch?: (found: boolean) => void;
   onSelectedStreamChange: (stream: string | undefined) => void;
   cachedContent?: CachedLogContent;
   onContent?: (snapshot: LogsTabSnapshot) => void;
@@ -415,7 +454,8 @@ function CloudWatchLogsSource({
       : undefined
   );
   const streams = logStreams.data?.streams ?? [];
-  const resolvedSelectedStream = selectedStream ?? pickDefaultLogItem(streams)?.cloudWatchStreamName;
+  const defaultStream = pickDefaultLogItem(streams);
+  const resolvedSelectedStream = selectedStream ?? (!onDriverSearch || defaultStream?.type === "driver" ? defaultStream?.cloudWatchStreamName : undefined);
   const logs = useJobLogs(
     isActive && resolvedSelectedStream
       ? {
@@ -435,6 +475,11 @@ function CloudWatchLogsSource({
   const hasLiveText = Boolean(logs.data);
   const cachedForStream =
     cachedContent && cachedContent.itemKey === resolvedSelectedStream ? cachedContent.text : undefined;
+  const driverSearchFinished = Boolean(logStreams.data || logStreams.error);
+  const hasDriver = defaultStream?.type === "driver";
+  useEffect(() => {
+    if (driverSearchFinished) onDriverSearch?.(hasDriver);
+  }, [driverSearchFinished, hasDriver, onDriverSearch]);
 
   useEffect(() => {
     if (!selectedStream || !streams.length) return;

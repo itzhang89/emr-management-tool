@@ -40,11 +40,13 @@ export interface LogTabIntent {
 export function JobHistoryPage({
   logTabIntent,
   initialFailureQuery,
+  onOpenS3,
   onOpenSubmit,
   onOpenAiAssistant
 }: {
   logTabIntent?: LogTabIntent;
   initialFailureQuery?: FailedJobHistoryIntent;
+  onOpenS3?: (uri: string) => void;
   onOpenSubmit?: () => void;
   onOpenAiAssistant?: () => void;
 }) {
@@ -76,8 +78,8 @@ export function JobHistoryPage({
   }, [jobTabCount, maxJobTabs, t]);
 
   const openLogsForJob = useCallback(
-    (job: JobRunSummary) => {
-      if (openJobTab(job.id, job.virtualClusterId, job.name) === "at-capacity") {
+    (job: JobRunSummary, preferredLog?: "driver") => {
+      if (openJobTab(job.id, job.virtualClusterId, job.name, preferredLog) === "at-capacity") {
         refuseAtCapacity();
       }
     },
@@ -214,6 +216,7 @@ export function JobHistoryPage({
               active={historyActive}
               initialFailureQuery={initialFailureQuery}
               onOpenLogs={openLogsForJob}
+              onOpenS3={onOpenS3}
               onOpenSubmit={onOpenSubmit}
               onOpenAiAssistant={onOpenAiAssistant}
             />
@@ -238,6 +241,7 @@ export function JobHistoryPage({
                 <LogsTab
                   active={tabActive}
                   jobId={tab.jobId}
+                  preferredLog={tab.preferredLog}
                   virtualClusterId={tab.virtualClusterId}
                   restored={{
                     activeSource: tab.activeSource,

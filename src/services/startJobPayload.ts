@@ -1,5 +1,5 @@
 import { applyResourceOverride } from "@/services/resourceOverride";
-import type { JobRunSummary, ResolvedJobPayload, SparkResourceConfig } from "@/types/domain";
+import type { AwsDescribedJobRun, JobRunSummary, ResolvedJobPayload, SparkResourceConfig } from "@/types/domain";
 
 export type StartJobPayloadJson = ResolvedJobPayload;
 
@@ -39,6 +39,38 @@ export function describeJobToStartJobPayload(job: JobRunSummary): StartJobPayloa
   }
 
   return payload;
+}
+
+export function liveSparkSubmitDriver(job?: AwsDescribedJobRun | null) {
+  const driver = job?.jobDriver;
+  if (!driver || typeof driver !== "object" || !("sparkSubmitJobDriver" in driver)) return;
+  const spark = driver.sparkSubmitJobDriver;
+  if (!spark || typeof spark !== "object" || !("entryPoint" in spark) ||
+      typeof spark.entryPoint !== "string" || !spark.entryPoint.trim()) return;
+  const args = "entryPointArguments" in spark ? spark.entryPointArguments : undefined;
+  const options = "sparkSubmitParameters" in spark ? spark.sparkSubmitParameters : undefined;
+  return {
+    entryPoint: spark.entryPoint,
+    entryPointArguments: Array.isArray(args) ? args.filter((arg): arg is string => typeof arg === "string") : undefined,
+    sparkSubmitParameters: typeof options === "string" ? options : undefined
+  };
+}
+
+export function liveDescribeToStartJobPayload(job: JobRunSummary, detail: AwsDescribedJobRun): StartJobPayloadJson {
+  const spark = liveSparkSubmitDriver(detail);
+  if (!spark) throw new Error("Source Rerun currently supports sparkSubmit jobs only.");
+  return describeJobToStartJobPayload({
+    ...job,
+    name: detail.name ?? job.name,
+    describeDetails: {
+      executionRoleArn: detail.executionRoleArn,
+      releaseLabel: detail.releaseLabel,
+      jobDriver: { type: "sparkSubmit", ...spark },
+      configurationOverrides: detail.configurationOverrides && typeof detail.configurationOverrides === "object"
+        ? detail.configurationOverrides
+        : undefined
+    }
+  });
 }
 
 export function parseSourceJobPayload(

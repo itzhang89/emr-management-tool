@@ -255,13 +255,16 @@ export function useSubmissionHistory(virtualClusterId?: string, autoRefresh = fa
 export function useDescribeJobRun(id?: string, virtualClusterId?: string) {
   const { data: account } = useActiveAwsAccount();
 
-  return useQuery({
+  const query = useQuery({
     queryKey: ["job-run-live", account?.id, account?.region, id, virtualClusterId],
     queryFn: account && id && virtualClusterId
       ? async () => {
           const response = await emrService.describeJobRunJson(id, virtualClusterId, account.id);
           const { jobRun } = JSON.parse(response) as { jobRun: AwsDescribedJobRun };
-          return jobRun;
+          if (!jobRun || typeof jobRun !== "object" || Array.isArray(jobRun)) {
+            throw new Error("AWS did not return a job run.");
+          }
+          return { jobRun, response };
         }
       : skipToken,
     staleTime: 0,
@@ -270,6 +273,7 @@ export function useDescribeJobRun(id?: string, virtualClusterId?: string) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false
   });
+  return { ...query, data: query.data?.jobRun, rawJson: query.data?.response };
 }
 
 export function useJobLogConfiguration(id?: string, virtualClusterId?: string, active = true) {
