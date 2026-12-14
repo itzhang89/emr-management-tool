@@ -13,6 +13,7 @@ const mutate = vi.fn();
 const startMutate = vi.fn();
 const describeJob = vi.fn();
 const describeJobRun = vi.fn();
+const downloadJobRunJson = vi.fn();
 const useJobRuns = vi.fn();
 const useVirtualClusters = vi.fn();
 const saveTextFile = vi.fn();
@@ -32,13 +33,15 @@ vi.mock("@/services/fileDownload", () => ({
 
 vi.mock("@/services/emrService", () => ({
   emrService: {
-    describeJobRun: (...args: unknown[]) => describeJobRun(...args)
+    describeJobRun: (...args: unknown[]) => describeJobRun(...args),
+    downloadJobRunJson: (...args: unknown[]) => downloadJobRunJson(...args)
   }
 }));
 
 vi.mock("@/hooks/useEmr", () => ({
   useJobRuns: (...args: unknown[]) => useJobRuns(...args),
   useSubmissionHistory: () => ({ data: [], isLoading: false, error: null, isFetching: false }),
+  useJobLogConfiguration: () => ({ data: undefined, isLoading: false, error: null }),
   useVirtualClusters: (...args: unknown[]) => useVirtualClusters(...args),
   useDescribeJobRun: (id?: string, virtualClusterId?: string) => {
     describeJob(id, virtualClusterId);
@@ -84,6 +87,7 @@ describe("JobHistoryPage", () => {
     startMutate.mockClear();
     describeJob.mockClear();
     describeJobRun.mockClear();
+    downloadJobRunJson.mockReset();
     saveTextFile.mockClear();
     toastError.mockClear();
     describedJob = undefined;
@@ -336,25 +340,22 @@ describe("JobHistoryPage", () => {
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
   });
 
-  it("downloads the described job detail as JSON", async () => {
+  it("requests a fresh AWS response for each JSON download", async () => {
     const user = userEvent.setup();
-    describedJob = {
-      ...jobs[0],
-      describeDetails: {
-        arn: "arn:aws:emr-containers:us-east-1:123456789012:/virtualclusters/vc-1/jobruns/job-running",
-        releaseLabel: "emr-7.2.0-latest"
-      }
-    };
+    const running = '{"jobRun":{"id":"job-running","state":"RUNNING","extra":{"flag":true}}}';
+    const completed = '{"jobRun":{"id":"job-running","state":"COMPLETED","extra":{"flag":true}}}';
+    downloadJobRunJson.mockResolvedValueOnce(running).mockResolvedValueOnce(completed);
 
     renderJobHistoryPage();
 
     await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i }));
     await user.click(screen.getByRole("button", { name: /Download JSON/i }));
 
-    expect(saveTextFile).toHaveBeenCalledWith(
-      "job-running-description.json",
-      expect.stringContaining('"releaseLabel": "emr-7.2.0-latest"')
-    );
+    expect(downloadJobRunJson).toHaveBeenCalledWith("job-running", "vc-1", "acct-test");
+    expect(saveTextFile).toHaveBeenNthCalledWith(1, "job-running-description.json", running);
+    await user.click(screen.getByRole("button", { name: /Download JSON/i }));
+    expect(downloadJobRunJson).toHaveBeenCalledTimes(2);
+    expect(saveTextFile).toHaveBeenNthCalledWith(2, "job-running-description.json", completed);
   });
 
   it("shows describe_job_run details in the detail popover", async () => {

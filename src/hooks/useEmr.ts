@@ -253,13 +253,34 @@ export function useSubmissionHistory(virtualClusterId?: string, autoRefresh = fa
 }
 
 export function useDescribeJobRun(id?: string, virtualClusterId?: string) {
-  const accountId = useActiveAccountId();
+  const { data: account } = useActiveAwsAccount();
 
   return useQuery({
-    queryKey: ["job-run", accountId, id, virtualClusterId],
-    queryFn: () => emrService.describeJobRun(id!, virtualClusterId!, accountId),
-    enabled: Boolean(accountId && id && virtualClusterId),
-    staleTime: 60_000
+    queryKey: ["job-run-live", account?.id, account?.region, id, virtualClusterId],
+    queryFn: account && id && virtualClusterId
+      ? () => emrService.describeJobRunLive(id, virtualClusterId, account.id)
+      : skipToken,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false
+  });
+}
+
+export function useJobLogConfiguration(id?: string, virtualClusterId?: string, active = true) {
+  const { data: account } = useActiveAwsAccount();
+
+  return useQuery({
+    queryKey: ["job-log-configuration", account?.id, account?.region, id, virtualClusterId],
+    queryFn: active && account && id && virtualClusterId
+      ? () => emrService.getJobLogConfiguration(id, virtualClusterId, account.id)
+      : skipToken,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false
   });
 }
 

@@ -18,6 +18,12 @@ export const emrService = {
     tauriClient.listSubmissionHistory({ virtualClusterId, accountId }),
   describeJobRun: (id: string, virtualClusterId: string, accountId?: string) =>
     tauriClient.describeJobRun({ id, virtualClusterId, accountId }),
+  describeJobRunLive: (id: string, virtualClusterId: string, accountId: string) =>
+    tauriClient.describeJobRunLive({ id, virtualClusterId, accountId }),
+  downloadJobRunJson: (id: string, virtualClusterId: string, accountId: string) =>
+    tauriClient.downloadJobRunJson({ id, virtualClusterId, accountId }),
+  getJobLogConfiguration: (id: string, virtualClusterId: string, accountId: string) =>
+    tauriClient.getJobLogConfiguration({ id, virtualClusterId, accountId }),
   startJobRun: (request: StartJobRunRequest) => tauriClient.startJobRun(request),
   cancelJobRun: (id: string, virtualClusterId: string, accountId?: string) =>
     tauriClient.cancelJobRun({ id, virtualClusterId, accountId })

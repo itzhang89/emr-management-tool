@@ -1,4 +1,4 @@
-import type { JobRunConfigurationOverrides, JobRunSummary } from "@/types/domain";
+import type { JobLogConfiguration } from "@/types/domain";
 
 export interface CloudWatchLogDestination {
   logGroupName: string;
@@ -13,13 +13,6 @@ export interface S3LogDestination {
 export interface JobLogDestinations {
   cloudWatch?: CloudWatchLogDestination;
   s3?: S3LogDestination;
-}
-
-export function defaultCloudWatchDestination(job: Pick<JobRunSummary, "id">): CloudWatchLogDestination {
-  return {
-    logGroupName: `/aws/emr-containers/jobs/${job.id}`,
-    streamNamePrefix: job.id
-  };
 }
 
 export function buildJobCloudWatchStreamPrefix(
@@ -55,29 +48,26 @@ export function buildJobS3LogPrefix(logUri: string, virtualClusterId: string, jo
   };
 }
 
-export function getMonitoringConfiguration(
-  job: Pick<JobRunSummary, "describeDetails">
-): JobRunConfigurationOverrides["monitoringConfiguration"] | undefined {
-  const overrides = job.describeDetails?.configurationOverrides as JobRunConfigurationOverrides | undefined;
-  return overrides?.monitoringConfiguration;
-}
-
-export function resolveJobLogDestinations(job: JobRunSummary): JobLogDestinations {
-  const monitoring = getMonitoringConfiguration(job);
-  const cloudWatchConfig = monitoring?.cloudWatchMonitoringConfiguration;
-  const s3Config = monitoring?.s3MonitoringConfiguration;
-
+export function resolveJobLogDestinations(
+  configuration: JobLogConfiguration,
+  virtualClusterId: string,
+  jobId: string
+): JobLogDestinations {
   const destinations: JobLogDestinations = {};
 
-  if (cloudWatchConfig?.logGroupName?.trim()) {
+  if (configuration.cloudWatchLogGroupName?.trim()) {
     destinations.cloudWatch = {
-      logGroupName: cloudWatchConfig.logGroupName.trim(),
-      streamNamePrefix: buildJobCloudWatchStreamPrefix(cloudWatchConfig.logStreamNamePrefix, job.virtualClusterId, job.id)
+      logGroupName: configuration.cloudWatchLogGroupName.trim(),
+      streamNamePrefix: buildJobCloudWatchStreamPrefix(
+        configuration.cloudWatchLogStreamNamePrefix ?? undefined,
+        virtualClusterId,
+        jobId
+      )
     };
   }
 
-  if (s3Config?.logUri?.trim()) {
-    destinations.s3 = buildJobS3LogPrefix(s3Config.logUri.trim(), job.virtualClusterId, job.id);
+  if (configuration.s3LogUri?.trim()) {
+    destinations.s3 = buildJobS3LogPrefix(configuration.s3LogUri, virtualClusterId, jobId);
   }
 
   return destinations;

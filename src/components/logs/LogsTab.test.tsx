@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { MAX_LOG_VIEW_CHARACTERS } from "@/services/logDisplay";
 import { useSessionStore } from "@/stores/sessionStore";
 
-const useDescribeJobRun = vi.fn();
+const useJobLogConfiguration = vi.fn();
 const useJobLogStreams = vi.fn();
 const useJobLogs = vi.fn();
 const useS3JobLogObjects = vi.fn();
@@ -29,7 +29,7 @@ vi.mock("@/components/emr/VirtualClusterSelect", () => ({
 }));
 
 vi.mock("@/hooks/useEmr", () => ({
-  useDescribeJobRun: (...args: unknown[]) => useDescribeJobRun(...args),
+  useJobLogConfiguration: (...args: unknown[]) => useJobLogConfiguration(...args),
   useVirtualClusters: (...args: unknown[]) => useVirtualClusters(...args)
 }));
 
@@ -77,26 +77,13 @@ describe("LogsTab", () => {
       selectedS3Prefix: undefined
     });
     window.localStorage.removeItem("emr-eks:logs-job-id-search-recent:acct-test");
-    useDescribeJobRun.mockReturnValue({
+    useJobLogConfiguration.mockReturnValue({
       data: {
         id: "job-running",
         name: "running-etl",
-        state: "RUNNING",
-        virtualClusterId: "vc-1",
-        createdAt: "2026-06-10T00:00:00Z",
-        describeDetails: {
-          configurationOverrides: {
-            monitoringConfiguration: {
-              cloudWatchMonitoringConfiguration: {
-                logGroupName: "/emr-containers/jobs",
-                logStreamNamePrefix: "20260612"
-              },
-              s3MonitoringConfiguration: {
-                logUri: "s3://logs-bucket/logs/"
-              }
-            }
-          }
-        }
+        cloudWatchLogGroupName: "/emr-containers/jobs",
+        cloudWatchLogStreamNamePrefix: "20260612",
+        s3LogUri: "s3://logs-bucket/logs/"
       },
       isLoading: false,
       error: null
@@ -344,7 +331,7 @@ describe("LogsTab", () => {
 
     renderLogsTab();
 
-    expect(useDescribeJobRun).toHaveBeenCalledWith("job-running", "vc-1");
+    expect(useJobLogConfiguration).toHaveBeenCalledWith("job-running", "vc-1", true);
     expect(useJobLogStreams).not.toHaveBeenCalled();
     expect(useS3JobLogObjects).toHaveBeenCalledWith({
       bucket: "logs-bucket",
@@ -445,22 +432,13 @@ describe("LogsTab", () => {
   });
 
   it("defaults to S3 when the job only has S3 monitoring configured", () => {
-    useDescribeJobRun.mockReturnValue({
+    useJobLogConfiguration.mockReturnValue({
       data: {
         id: "job-running",
         name: "running-etl",
-        state: "RUNNING",
-        virtualClusterId: "vc-1",
-        createdAt: "2026-06-10T00:00:00Z",
-        describeDetails: {
-          configurationOverrides: {
-            monitoringConfiguration: {
-              s3MonitoringConfiguration: {
-                logUri: "s3://logs-bucket/logs/"
-              }
-            }
-          }
-        }
+        cloudWatchLogGroupName: null,
+        cloudWatchLogStreamNamePrefix: null,
+        s3LogUri: "s3://logs-bucket/logs/"
       },
       isLoading: false,
       error: null
@@ -476,15 +454,13 @@ describe("LogsTab", () => {
     });
   });
 
-  it("uses the default CloudWatch destination when monitoring config is absent", async () => {
-    const user = userEvent.setup();
-    useDescribeJobRun.mockReturnValue({
+  it("reports missing monitoring configuration without querying a guessed log group", () => {
+    useJobLogConfiguration.mockReturnValue({
       data: {
-        id: "job-running",
         name: "running-etl",
-        state: "RUNNING",
-        virtualClusterId: "vc-1",
-        createdAt: "2026-06-10T00:00:00Z"
+        cloudWatchLogGroupName: null,
+        cloudWatchLogStreamNamePrefix: null,
+        s3LogUri: null
       },
       isLoading: false,
       error: null
@@ -492,16 +468,15 @@ describe("LogsTab", () => {
 
     renderLogsTab();
 
-    expect(screen.getByRole("tab", { name: /^CloudWatch$/i })).toHaveAttribute("aria-selected", "true");
-    await openDestinationPopover(user);
-    expect(screen.getByText("/aws/emr-containers/jobs/job-running")).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog")).getByText("job-running")).toBeInTheDocument();
+    expect(screen.getByText(/No CloudWatch or S3 monitoring configuration/i)).toBeInTheDocument();
+    expect(useJobLogStreams).not.toHaveBeenCalled();
+    expect(useS3JobLogObjects).not.toHaveBeenCalled();
   });
 
   it("shows the cached copy instead of an error when the job cannot be described", () => {
     // The whole point of caching the text: a restart with no AWS reachable
     // still shows the log that was on screen, not a failure notice.
-    useDescribeJobRun.mockReturnValue({
+    useJobLogConfiguration.mockReturnValue({
       data: undefined,
       isLoading: false,
       error: new Error("network down")

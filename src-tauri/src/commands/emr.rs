@@ -3,15 +3,18 @@ use crate::db::repository;
 use crate::diagnostics;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AwsCommandContext, DashboardJobRun, DashboardJobRunsRequest, JobRunDescribeDetails, JobRunRequest,
-    JobRunSummary, ListVirtualClustersRequest, ListVirtualClustersResponse, StartJobRunRequest,
-    VirtualCluster,
+    AwsAccount, AwsCommandContext, DashboardJobRun, DashboardJobRunsRequest, JobLogConfiguration,
+    JobRunDescribeDetails, JobRunRequest, JobRunSummary, ListVirtualClustersRequest,
+    ListVirtualClustersResponse, StartJobRunRequest, VirtualCluster,
 };
+use aws_sdk_emrcontainers::config::interceptors::AfterDeserializationInterceptorContextRef;
+use aws_sdk_emrcontainers::config::{ConfigBag, Intercept, RuntimeComponents};
 use aws_sdk_emrcontainers::types::{
     CloudWatchMonitoringConfiguration, Configuration, ConfigurationOverrides, ContainerInfo,
-    JobDriver, MonitoringConfiguration, S3MonitoringConfiguration, SparkSubmitJobDriver,
+    JobDriver, JobRun, MonitoringConfiguration, S3MonitoringConfiguration, SparkSubmitJobDriver,
 };
 use chrono::Utc;
+use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
 const MAX_CONFIGURATION_DEPTH: usize = 32;
@@ -237,6 +240,136 @@ pub async fn describe_job_run(app: AppHandle, request: JobRunRequest) -> AppResu
     )
     .await?;
     store_and_read_job_run(&pool, job).await
+}
+
+#[tauri::command]
+pub async fn describe_job_run_live(
+    app: AppHandle,
+    request: JobRunRequest,
+) -> AppResult<JobRunSummary> {
+    let (id, cluster_id) = job_action_ids(&request)?;
+    let pool = repository::pool().await?;
+    let (account, job, _) =
+        fetch_job_for_action(&app, &pool, request.account_id, &id, &cluster_id, None).await?;
+    Ok(map_job_run(&job, Some(account.id), Some(account.region)))
+}
+
+#[tauri::command]
+pub async fn download_job_run_json(app: AppHandle, request: JobRunRequest) -> AppResult<String> {
+    let (id, cluster_id) = job_action_ids(&request)?;
+    let pool = repository::pool().await?;
+    let capture = JobRunResponseBody::default();
+    fetch_job_for_action(
+        &app,
+        &pool,
+        request.account_id,
+        &id,
+        &cluster_id,
+        Some(capture.clone()),
+    )
+    .await?;
+    capture
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut body| body.take())
+        .and_then(|body| String::from_utf8(body).ok())
+        .ok_or_else(|| AppError::validation("EMR did not return a readable job run JSON response."))
+}
+
+#[tauri::command]
+pub async fn get_job_log_configuration(
+    app: AppHandle,
+    request: JobRunRequest,
+) -> AppResult<JobLogConfiguration> {
+    let (id, cluster_id) = job_action_ids(&request)?;
+    let pool = repository::pool().await?;
+    let account = match request.account_id {
+        Some(id) => repository::get_aws_account(&pool, &id).await?,
+        None => repository::active_aws_account(&pool).await?,
+    }
+    .ok_or_else(|| AppError::validation("No AWS account is configured for this job."))?;
+    if let Some(configuration) =
+        repository::get_job_log_configuration(&pool, &account, &cluster_id, &id).await?
+    {
+        return Ok(configuration);
+    }
+    let (_, _, configuration) =
+        fetch_job_for_action(&app, &pool, Some(account.id), &id, &cluster_id, None).await?;
+    Ok(configuration)
+}
+
+fn job_action_ids(request: &JobRunRequest) -> AppResult<(String, String)> {
+    let id = request
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| AppError::validation("Job id is required."))?;
+    let cluster_id = normalized_virtual_cluster_id(request.virtual_cluster_id.clone())
+        .ok_or_else(|| AppError::validation("Virtual cluster id is required."))?;
+    Ok((id.to_owned(), cluster_id))
+}
+
+async fn fetch_job_for_action(
+    app: &AppHandle,
+    pool: &sqlx::SqlitePool,
+    account_id: Option<String>,
+    id: &str,
+    cluster_id: &str,
+    capture: Option<JobRunResponseBody>,
+) -> AppResult<(AwsAccount, JobRun, JobLogConfiguration)> {
+    let runtime = runtime_for_context(app, AwsCommandContext { account_id }).await?;
+    let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
+    let job = fetch_described_job(&client, id, cluster_id, &runtime.account.id, capture)
+        .await
+        .map_err(|error| runtime.annotate_aws_error(error))?;
+    let configuration = job_log_configuration(&job);
+    cache_terminal_job_log_configuration(
+        pool,
+        &runtime.account,
+        cluster_id,
+        id,
+        &job,
+        &configuration,
+    )
+    .await;
+    Ok((runtime.account, job, configuration))
+}
+
+fn job_log_configuration(job: &JobRun) -> JobLogConfiguration {
+    let monitoring = job
+        .configuration_overrides()
+        .and_then(|config| config.monitoring_configuration());
+    let s3 = monitoring.and_then(|config| config.s3_monitoring_configuration());
+    let cloud_watch = monitoring.and_then(|config| config.cloud_watch_monitoring_configuration());
+    JobLogConfiguration {
+        name: job.name().unwrap_or_default().to_owned(),
+        s3_log_uri: s3.map(|config| config.log_uri().to_owned()),
+        cloud_watch_log_group_name: cloud_watch.map(|config| config.log_group_name().to_owned()),
+        cloud_watch_log_stream_name_prefix: cloud_watch
+            .and_then(|config| config.log_stream_name_prefix())
+            .map(ToOwned::to_owned),
+    }
+}
+
+async fn cache_terminal_job_log_configuration(
+    pool: &sqlx::SqlitePool,
+    account: &AwsAccount,
+    cluster_id: &str,
+    id: &str,
+    job: &JobRun,
+    configuration: &JobLogConfiguration,
+) {
+    if job
+        .state()
+        .is_some_and(|state| is_terminal_job_state(state.as_str()))
+        && repository::upsert_job_log_configuration(pool, account, cluster_id, id, configuration)
+            .await
+            .is_err()
+    {
+        diagnostics::append_log_line("WARN", "Could not cache the EMR job log configuration.");
+    }
 }
 
 #[tauri::command]
@@ -662,7 +795,7 @@ fn map_monitoring_configuration(
     monitoring: &aws_sdk_emrcontainers::types::MonitoringConfiguration,
 ) -> serde_json::Value {
     serde_json::json!({
-        "persistentAppUi": monitoring.persistent_app_ui().map(|value| format!("{value:?}")),
+        "persistentAppUi": monitoring.persistent_app_ui().map(|value| value.as_str()),
         "cloudWatchMonitoringConfiguration": monitoring
             .cloud_watch_monitoring_configuration()
             .map(|cloud_watch| {
@@ -678,6 +811,16 @@ fn map_monitoring_configuration(
                     "logUri": s3.log_uri(),
                 })
             }),
+        "managedLogs": monitoring.managed_logs().map(|logs| serde_json::json!({
+            "allowAWSToRetainLogs": logs.allow_aws_to_retain_logs().map(|value| value.as_str()),
+            "encryptionKeyArn": logs.encryption_key_arn(),
+        })),
+        "containerLogRotationConfiguration": monitoring
+            .container_log_rotation_configuration()
+            .map(|config| serde_json::json!({
+                "maxFilesToKeep": config.max_files_to_keep(),
+                "rotationSize": config.rotation_size(),
+            })),
     })
 }
 
@@ -747,21 +890,59 @@ pub(super) async fn fetch_job_run(
     account_id: &str,
     region: &str,
 ) -> AppResult<JobRunSummary> {
-    let response = client
-        .describe_job_run()
-        .id(id)
-        .virtual_cluster_id(virtual_cluster_id)
-        .send()
-        .await
-        .map_err(|error| AppError::aws_for_account_sdk("emr-containers", account_id, error))?;
-    let job_run = response
-        .job_run()
-        .ok_or_else(|| AppError::validation(format!("Job {id} was not returned by EMR.")))?;
+    let job = fetch_described_job(client, id, virtual_cluster_id, account_id, None).await?;
     Ok(map_job_run(
-        job_run,
+        &job,
         Some(account_id.to_string()),
         Some(region.to_string()),
     ))
+}
+
+#[derive(Clone, Debug, Default)]
+struct JobRunResponseBody(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl Intercept for JobRunResponseBody {
+    fn name(&self) -> &'static str {
+        "JobRunResponseBody"
+    }
+
+    fn read_after_deserialization(
+        &self,
+        context: &AfterDeserializationInterceptorContextRef<'_>,
+        _components: &RuntimeComponents,
+        _config: &mut ConfigBag,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        // The SDK buffers non-streaming responses during deserialization.
+        if context.response().status().is_success() {
+            *self
+                .0
+                .lock()
+                .map_err(|_| "Unable to capture EMR response body")? =
+                context.response().body().bytes().map(<[u8]>::to_vec);
+        }
+        Ok(())
+    }
+}
+
+async fn fetch_described_job(
+    client: &aws_sdk_emrcontainers::Client,
+    id: &str,
+    virtual_cluster_id: &str,
+    account_id: &str,
+    capture: Option<JobRunResponseBody>,
+) -> AppResult<JobRun> {
+    let operation = client
+        .describe_job_run()
+        .id(id)
+        .virtual_cluster_id(virtual_cluster_id);
+    let response = match capture {
+        Some(capture) => operation.customize().interceptor(capture).send().await,
+        None => operation.send().await,
+    }
+    .map_err(|error| AppError::aws_for_account_sdk("emr-containers", account_id, error))?;
+    response
+        .job_run
+        .ok_or_else(|| AppError::validation(format!("Job {id} was not returned by EMR.")))
 }
 
 async fn store_and_read_job_run(
@@ -836,6 +1017,79 @@ mod tests {
         MonitoringConfiguration, RetryPolicyConfiguration, RetryPolicyExecution,
         S3MonitoringConfiguration, SparkSubmitJobDriver,
     };
+
+    #[tokio::test]
+    async fn captures_the_complete_describe_job_run_response() {
+        use super::{fetch_described_job, job_log_configuration, JobRunResponseBody};
+        use aws_sdk_emrcontainers::config::{BehaviorVersion, Credentials, Region};
+
+        const RESPONSE: &str = r#"{
+          "jobRun": {
+            "id": "job-completed",
+            "name": "daily-etl",
+            "state": "COMPLETED",
+            "jobDriver": {"sparkSubmitJobDriver": {"entryPoint": "s3://app/main.py"}},
+            "configurationOverrides": {"monitoringConfiguration": {
+              "cloudWatchMonitoringConfiguration": {"logGroupName": "/custom/jobs", "logStreamNamePrefix": "daily"},
+              "s3MonitoringConfiguration": {"logUri": "s3://logs/jobs/"}
+            }},
+            "newServiceField": {"keptInExport": true}
+          }
+        }"#;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let routes = axum::Router::new().route(
+                "/virtualclusters/vc-1/jobruns/job-completed",
+                axum::routing::get(|| async {
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        RESPONSE,
+                    )
+                }),
+            );
+            axum::serve(listener, routes).await.unwrap();
+        });
+        let client = aws_sdk_emrcontainers::Client::from_conf(
+            aws_sdk_emrcontainers::Config::builder()
+                .behavior_version(BehaviorVersion::latest())
+                .region(Region::new("us-east-1"))
+                .credentials_provider(Credentials::new("test", "test", None, None, "test"))
+                .endpoint_url(endpoint)
+                .build(),
+        );
+
+        let capture = JobRunResponseBody::default();
+        let result = fetch_described_job(
+            &client,
+            "job-completed",
+            "vc-1",
+            "test",
+            Some(capture.clone()),
+        )
+        .await;
+        server.abort();
+
+        let job = result.unwrap();
+        assert_eq!(job.state(), Some(&JobRunState::Completed));
+        assert!(job.job_driver().is_some());
+        let configuration = job_log_configuration(&job);
+        assert_eq!(configuration.s3_log_uri.as_deref(), Some("s3://logs/jobs/"));
+        assert_eq!(
+            configuration.cloud_watch_log_group_name.as_deref(),
+            Some("/custom/jobs")
+        );
+        assert_eq!(
+            configuration.cloud_watch_log_stream_name_prefix.as_deref(),
+            Some("daily")
+        );
+        assert_eq!(
+            capture.0.lock().unwrap().as_deref(),
+            Some(RESPONSE.as_bytes())
+        );
+    }
 
     #[test]
     fn maps_describe_job_run_details_without_dropping_remote_fields() {

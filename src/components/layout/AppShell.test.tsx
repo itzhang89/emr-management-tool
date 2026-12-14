@@ -151,6 +151,7 @@ vi.mock("@/hooks/useEmr", () => ({
   }),
   useSubmissionHistory: () => ({ data: [], isLoading: false, error: null, isFetching: false }),
   useDescribeJobRun: () => ({ data: undefined, isLoading: false, error: null }),
+  useJobLogConfiguration: () => ({ data: undefined, isLoading: false, error: null }),
   useCancelJobRun: () => ({ mutate: vi.fn(), isPending: false }),
   useStartJobRun: () => ({ mutate: vi.fn(), isPending: false })
 }));

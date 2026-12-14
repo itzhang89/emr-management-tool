@@ -5,7 +5,7 @@ import { LogsEmptyState } from "@/components/logs/LogsEmptyState";
 import { LogWorkspace } from "@/components/logs/LogWorkspace";
 import { RecentSearchInput, type RecentSearchInputHandle } from "@/components/search/RecentSearchInput";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
-import { useDescribeJobRun } from "@/hooks/useEmr";
+import { useJobLogConfiguration } from "@/hooks/useEmr";
 import { useJobLogs, useJobLogStreams, useS3JobLogObject, useS3JobLogObjects } from "@/hooks/useLogs";
 import { localeTag, useLocale, useT } from "@/i18n";
 import { isFocusSearchKey } from "@/lib/keyboardShortcut";
@@ -14,7 +14,6 @@ import { buildEmrLogTree, pickDefaultLogItem } from "@/services/emrLogTree";
 import { saveTextFile } from "@/services/fileDownload";
 import { formatCloudWatchMessages } from "@/services/logDisplay";
 import {
-  defaultCloudWatchDestination,
   resolveJobLogDestinations,
   type CloudWatchLogDestination,
   type S3LogDestination
@@ -80,14 +79,12 @@ export function LogsTab({
   const [jobIdInput, setJobIdInput] = useState(jobId ?? "");
   const [recentJobIdSearches, setRecentJobIdSearches] = useState<string[]>([]);
   const jobIdInputRef = useRef<RecentSearchInputHandle>(null);
-  const describedJob = useDescribeJobRun(jobId, clusterId);
+  const configuration = useJobLogConfiguration(jobId, clusterId, active);
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
-  const destinations = useMemo(() => {
-    if (!describedJob.data) return {};
-    const resolved = resolveJobLogDestinations(describedJob.data);
-    return resolved.cloudWatch || resolved.s3 ? resolved : { cloudWatch: defaultCloudWatchDestination(describedJob.data) };
-  }, [describedJob.data]);
+  const destinations = configuration.data && clusterId && jobId
+    ? resolveJobLogDestinations(configuration.data, clusterId, jobId)
+    : {};
   const cloudWatchDestination = destinations.cloudWatch;
   const s3Destination = destinations.s3;
   const hasDestinations = Boolean(cloudWatchDestination || s3Destination);
@@ -100,7 +97,10 @@ export function LogsTab({
     restored?.cloudWatchSelectedStream
   );
   const [, startTabTransition] = useTransition();
-  const resolvedActiveSource = activeSource ?? (s3Destination ? "s3" : cloudWatchDestination ? "cloudwatch" : "s3");
+  const preferredSourceAvailable = activeSource === "s3" ? s3Destination : cloudWatchDestination;
+  const resolvedActiveSource = activeSource && preferredSourceAvailable
+    ? activeSource
+    : s3Destination ? "s3" : "cloudwatch";
   const cachedText = cachedContent?.text;
 
   useEffect(() => {
@@ -113,6 +113,7 @@ export function LogsTab({
   }, [jobId]);
 
   useEffect(() => {
+    if (!hasDestinations) return;
     setVisitedSources((current) => {
       if (current.has(resolvedActiveSource)) {
         return current;
@@ -121,16 +122,16 @@ export function LogsTab({
       next.add(resolvedActiveSource);
       return next;
     });
-  }, [resolvedActiveSource]);
+  }, [hasDestinations, resolvedActiveSource]);
 
   // Report upward only what the workspace cannot see for itself. The content is
   // reported wherever it is fetched, not from the cached fallback, so restoring
   // a tab never rewrites the cache with the copy it just read.
   useEffect(() => {
-    if (describedJob.data?.name) {
-      onSnapshot?.({ jobName: describedJob.data.name });
+    if (configuration.data?.name) {
+      onSnapshot?.({ jobName: configuration.data.name });
     }
-  }, [describedJob.data?.name, onSnapshot]);
+  }, [configuration.data?.name, onSnapshot]);
 
   useEffect(() => {
     onSnapshot?.({ activeSource });
@@ -191,18 +192,18 @@ export function LogsTab({
   // A job we cannot describe is still a job whose logs we may have on disk.
   // Showing the cached copy beats showing an error, which is the whole reason
   // the text is cached at all.
-  const showCachedOnly = Boolean(cachedText && describedJob.error);
-  const showViewer = Boolean(hasDestinations && !describedJob.isLoading && !describedJob.error);
+  const showCachedOnly = Boolean(cachedText && configuration.error);
+  const showViewer = Boolean(hasDestinations && !configuration.error);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      {describedJob.isLoading ? (
+      {configuration.isLoading ? (
         <p className="shrink-0 text-sm text-muted-foreground">{t("Loading job log configuration...")}</p>
       ) : null}
 
-      {describedJob.error && !showCachedOnly ? (
+      {configuration.error && !showCachedOnly ? (
         <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-          {errorMessage(describedJob.error)}
+          {errorMessage(configuration.error)}
         </p>
       ) : null}
 
@@ -211,7 +212,7 @@ export function LogsTab({
           <p className="shrink-0 text-xs text-muted-foreground">
             {t("Offline copy saved {savedAt} — {reason}", {
               savedAt: new Date(cachedContent.savedAt).toLocaleString(localeTag(locale)),
-              reason: errorMessage(describedJob.error)
+              reason: errorMessage(configuration.error)
             })}
           </p>
           <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-xs">
@@ -220,7 +221,7 @@ export function LogsTab({
         </div>
       ) : null}
 
-      {!describedJob.isLoading && !describedJob.error && !hasDestinations ? (
+      {configuration.data && !configuration.error && !hasDestinations ? (
         <p className="shrink-0 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
           {t("No CloudWatch or S3 monitoring configuration was found for this job.")}
         </p>

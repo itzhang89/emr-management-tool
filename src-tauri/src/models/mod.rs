@@ -383,6 +383,15 @@ pub struct JobRunDescribeDetails {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct JobLogConfiguration {
+    pub name: String,
+    pub s3_log_uri: Option<String>,
+    pub cloud_watch_log_group_name: Option<String>,
+    pub cloud_watch_log_stream_name_prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JobRunSummary {
     pub id: String,
     pub name: String,

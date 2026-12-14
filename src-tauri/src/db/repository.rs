@@ -2,8 +2,8 @@ use crate::db::app_data_dir;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AccountTemplateVariable, AccountTemplateVariables, ApplicationTemplate, AwsAccount,
-    DashboardJobRun, JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter, JobRunSummary,
-    ResourceTemplate,
+    DashboardJobRun, JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter,
+    JobLogConfiguration, JobRunSummary, ResourceTemplate,
 };
 use chrono::{Duration, Utc};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -690,6 +690,52 @@ pub async fn get_job_history(pool: &SqlitePool, id: &str) -> AppResult<Option<Jo
         .transpose()
 }
 
+pub async fn get_job_log_configuration(
+    pool: &SqlitePool,
+    account: &AwsAccount,
+    virtual_cluster_id: &str,
+    job_id: &str,
+) -> AppResult<Option<JobLogConfiguration>> {
+    let payload = sqlx::query_scalar::<_, String>(
+        "select payload from job_log_configurations
+         where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3 and job_id = ?4",
+    )
+    .bind(&account.id)
+    .bind(&account.region)
+    .bind(virtual_cluster_id)
+    .bind(job_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    payload.map(from_payload).transpose()
+}
+
+pub async fn upsert_job_log_configuration(
+    pool: &SqlitePool,
+    account: &AwsAccount,
+    virtual_cluster_id: &str,
+    job_id: &str,
+    configuration: &JobLogConfiguration,
+) -> AppResult<()> {
+    let payload = serde_json::to_string(configuration)
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    sqlx::query(
+        "insert into job_log_configurations (account_id, region, virtual_cluster_id, job_id, payload)
+         values (?1, ?2, ?3, ?4, ?5)
+         on conflict(account_id, region, virtual_cluster_id, job_id)
+         do update set payload = excluded.payload",
+    )
+    .bind(&account.id)
+    .bind(&account.region)
+    .bind(virtual_cluster_id)
+    .bind(job_id)
+    .bind(payload)
+    .execute(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    Ok(())
+}
+
 /// Write one MCP tool invocation to the audit table, then prune entries older
 /// than the retention window. Both transports record through the shared
 /// [`crate::mcp::audit`] helper — the Streamable HTTP server after each external
@@ -931,6 +977,12 @@ async fn migrate(pool: &SqlitePool) -> AppResult<()> {
             primary key (account_id, region, virtual_cluster_id, start_at)
         )",
         "create table if not exists aws_accounts (id text primary key, name text not null, region text not null, is_active integer not null default 0, payload text not null)",
+        "create table if not exists job_log_configurations (
+            account_id text not null references aws_accounts(id) on delete cascade,
+            region text not null, virtual_cluster_id text not null, job_id text not null,
+            payload text not null,
+            primary key (account_id, region, virtual_cluster_id, job_id)
+        )",
         "create table if not exists mcp_audit (id text primary key, timestamp text not null, status text not null, tool text not null, client text, duration_ms integer not null, args_json text not null default '{}', result_json text not null default '{}', error text, provider_id text, model_id text)",
         JOB_CONFIG_TEMPLATES_SCHEMA,
         "create table if not exists account_template_variables (
@@ -1290,6 +1342,80 @@ mod tests {
             assert_eq!(migrated.payload_template, template.payload_template);
             assert!(list_job_config_templates(&pool, "acct-b").await.unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn cached_log_configuration_distinguishes_empty_results_and_job_scope() {
+        use super::{get_job_log_configuration, upsert_aws_account, upsert_job_log_configuration};
+        use crate::models::{AwsAccount, JobLogConfiguration};
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let mut account: AwsAccount = serde_json::from_value(serde_json::json!({
+            "id": "account-1",
+            "name": "test",
+            "region": "us-east-1",
+            "accessKeyIdMasked": "",
+            "isActive": true,
+            "createdAt": "2026-06-10T00:00:00Z",
+            "updatedAt": "2026-06-10T00:00:00Z"
+        }))
+        .unwrap();
+        upsert_aws_account(&pool, &account).await.unwrap();
+        assert!(
+            get_job_log_configuration(&pool, &account, "vc-1", "job-completed")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let empty_configuration = JobLogConfiguration {
+            name: "completed-job".into(),
+            s3_log_uri: None,
+            cloud_watch_log_group_name: None,
+            cloud_watch_log_stream_name_prefix: None,
+        };
+        upsert_job_log_configuration(
+            &pool,
+            &account,
+            "vc-1",
+            "job-completed",
+            &empty_configuration,
+        )
+        .await
+        .unwrap();
+        let cached = get_job_log_configuration(&pool, &account, "vc-1", "job-completed")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.name, "completed-job");
+        assert!(cached.s3_log_uri.is_none());
+        assert!(cached.cloud_watch_log_group_name.is_none());
+        assert!(
+            get_job_log_configuration(&pool, &account, "vc-2", "job-completed")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        account.region = "us-west-2".into();
+        assert!(
+            get_job_log_configuration(&pool, &account, "vc-1", "job-completed")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        account.region = "us-east-1".into();
+        account.id = "account-2".into();
+        assert!(
+            get_job_log_configuration(&pool, &account, "vc-1", "job-completed")
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]

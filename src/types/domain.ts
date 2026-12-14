@@ -205,6 +205,13 @@ export interface JobRunMonitoringConfiguration {
   s3MonitoringConfiguration?: S3MonitoringConfiguration;
 }
 
+export interface JobLogConfiguration {
+  name: string;
+  s3LogUri: string | null;
+  cloudWatchLogGroupName: string | null;
+  cloudWatchLogStreamNamePrefix: string | null;
+}
+
 export interface JobRunConfigurationOverrides {
   applicationConfiguration?: unknown[];
   monitoringConfiguration?: JobRunMonitoringConfiguration;

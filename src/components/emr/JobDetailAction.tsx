@@ -4,10 +4,12 @@ import { toast } from "sonner";
 import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useDescribeJobRun } from "@/hooks/useEmr";
 import { localeTag, useLocale, useT, type EffectiveLocale } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { formatAppError } from "@/services/appErrorMessage";
+import { emrService } from "@/services/emrService";
 import { saveTextFile } from "@/services/fileDownload";
 import type { JobRunDescribeDetails, JobRunSummary } from "@/types/domain";
 
@@ -61,6 +63,8 @@ function JobDetailPopoverContent({
   const t = useT();
   const locale = useLocale();
   const [width, setWidth] = useState(jobDetailPopoverDefaultWidth);
+  const [downloading, setDownloading] = useState(false);
+  const { data: account } = useActiveAwsAccount();
   const describedJob = useDescribeJobRun(job.id, job.virtualClusterId);
   const detail = describedJob.data ?? job;
   const now = useJobRunClock(detail.state === "RUNNING");
@@ -73,13 +77,18 @@ function JobDetailPopoverContent({
   };
 
   const downloadDescription = async () => {
+    if (!account || downloading) return;
+    setDownloading(true);
     try {
-      const savedPath = await saveTextFile(`${detail.id}-description.json`, JSON.stringify(detail, null, 2));
+      const response = await emrService.downloadJobRunJson(job.id, job.virtualClusterId, account.id);
+      const savedPath = await saveTextFile(`${job.id}-description.json`, response);
       if (savedPath) {
         toast.success(t("Saved to {path}", { path: savedPath }));
       }
     } catch (error) {
       toast.error(errorMessage(error));
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -133,6 +142,8 @@ function JobDetailPopoverContent({
           size="icon"
           className="size-8"
           aria-label={t("Download JSON")}
+          aria-busy={downloading}
+          disabled={!account || downloading}
           onClick={() => void downloadDescription()}
         >
           <Download className="size-4" />
