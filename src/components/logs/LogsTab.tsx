@@ -91,9 +91,6 @@ export function LogsTab({
   const s3Destination = destinations.s3;
   const hasDestinations = Boolean(cloudWatchDestination || s3Destination);
   const [activeSource, setActiveSource] = useState<"cloudwatch" | "s3" | undefined>(restored?.activeSource);
-  const [visitedSources, setVisitedSources] = useState<Set<"cloudwatch" | "s3">>(
-    () => new Set(restored?.activeSource ? [restored.activeSource] : [])
-  );
   const [s3SelectedKey, setS3SelectedKey] = useState<string | undefined>(restored?.s3SelectedKey);
   const [cloudWatchSelectedStream, setCloudWatchSelectedStream] = useState<string | undefined>(
     restored?.cloudWatchSelectedStream
@@ -135,18 +132,6 @@ export function LogsTab({
     if (!jobId) return;
     setJobIdInput(jobId);
   }, [jobId]);
-
-  useEffect(() => {
-    if (!hasDestinations) return;
-    setVisitedSources((current) => {
-      if (current.has(resolvedActiveSource)) {
-        return current;
-      }
-      const next = new Set(current);
-      next.add(resolvedActiveSource);
-      return next;
-    });
-  }, [hasDestinations, resolvedActiveSource]);
 
   // Report upward only what the workspace cannot see for itself. The content is
   // reported wherever it is fetched, not from the cached fallback, so restoring
@@ -254,16 +239,16 @@ export function LogsTab({
         <p role="status" className="shrink-0 text-xs text-muted-foreground">{t("No driver log was found in the configured sources.")}</p>
       ) : null}
 
-      {showViewer && s3Destination && (visitedSources.has("s3") || resolvedActiveSource === "s3") ? (
+      {/* Only the selected source may publish content to the tab's single snapshot.
+          React Query caches both sources, and this tab keeps their selections. */}
+      {showViewer && s3Destination && resolvedActiveSource === "s3" ? (
         <S3LogsSource
           active={active}
-          hidden={resolvedActiveSource !== "s3"}
-          isActive={resolvedActiveSource === "s3"}
           destination={s3Destination}
           jobId={jobId}
           accountId={accountId}
           selectedKey={s3SelectedKey}
-          onDriverSearch={active && lookingForDriver && resolvedActiveSource === "s3" ? finishDriverSearch : undefined}
+          onDriverSearch={active && lookingForDriver ? finishDriverSearch : undefined}
           onSelectedKeyChange={setS3SelectedKey}
           cachedContent={cachedContent}
           onContent={onSnapshot}
@@ -273,16 +258,14 @@ export function LogsTab({
         />
       ) : null}
 
-      {showViewer && cloudWatchDestination && (visitedSources.has("cloudwatch") || resolvedActiveSource === "cloudwatch") ? (
+      {showViewer && cloudWatchDestination && resolvedActiveSource === "cloudwatch" ? (
         <CloudWatchLogsSource
           active={active}
-          hidden={resolvedActiveSource !== "cloudwatch"}
-          isActive={resolvedActiveSource === "cloudwatch"}
           destination={cloudWatchDestination}
           jobId={jobId}
           accountId={accountId}
           selectedStream={cloudWatchSelectedStream}
-          onDriverSearch={active && lookingForDriver && resolvedActiveSource === "cloudwatch" ? finishDriverSearch : undefined}
+          onDriverSearch={active && lookingForDriver ? finishDriverSearch : undefined}
           onSelectedStreamChange={setCloudWatchSelectedStream}
           cachedContent={cachedContent}
           onContent={onSnapshot}
@@ -297,8 +280,6 @@ export function LogsTab({
 
 function S3LogsSource({
   active,
-  hidden,
-  isActive,
   destination,
   jobId,
   accountId,
@@ -313,9 +294,6 @@ function S3LogsSource({
 }: {
   /** The tab is on screen — a hidden tab's ⌘F must not reach this workspace. */
   active: boolean;
-  /** The other source is front-most; this pane is mounted but not rendered. */
-  hidden: boolean;
-  isActive: boolean;
   destination: S3LogDestination;
   jobId: string;
   accountId?: string;
@@ -329,22 +307,14 @@ function S3LogsSource({
   sourceAvailability: { s3: boolean; cloudwatch: boolean };
 }) {
   const t = useT();
-  // Only the front-most source fetches: a job with both destinations would
-  // otherwise pull its whole S3 archive the moment the tab opens. The pane
-  // stays mounted either way, so the query it already ran stays warm and
-  // switching sources is instant.
-  const s3LogObjects = useS3JobLogObjects(
-    isActive
-      ? {
-          bucket: destination.bucket,
-          prefix: destination.prefix
-        }
-      : undefined
-  );
+  const s3LogObjects = useS3JobLogObjects({
+    bucket: destination.bucket,
+    prefix: destination.prefix
+  });
   const objects = s3LogObjects.data?.objects ?? [];
   const defaultObject = pickDefaultLogItem(objects);
   const resolvedSelectedKey = selectedKey ?? (!onDriverSearch || defaultObject?.type === "driver" ? defaultObject?.s3Key : undefined);
-  const s3LogObject = useS3JobLogObject(isActive ? destination.bucket : undefined, isActive ? resolvedSelectedKey : undefined);
+  const s3LogObject = useS3JobLogObject(destination.bucket, resolvedSelectedKey);
   const s3Tree = useMemo(() => buildEmrLogTree(objects), [objects]);
   const selectedS3Item = useMemo(
     () => objects.find((object) => object.s3Key === resolvedSelectedKey),
@@ -388,8 +358,6 @@ function S3LogsSource({
     }
   };
 
-  if (hidden) return null;
-
   return (
     <LogWorkspace
       active={active}
@@ -414,8 +382,6 @@ function S3LogsSource({
 
 function CloudWatchLogsSource({
   active,
-  hidden,
-  isActive,
   destination,
   jobId,
   accountId,
@@ -429,8 +395,6 @@ function CloudWatchLogsSource({
   sourceAvailability
 }: {
   active: boolean;
-  hidden: boolean;
-  isActive: boolean;
   destination: CloudWatchLogDestination;
   jobId: string;
   accountId?: string;
@@ -444,20 +408,16 @@ function CloudWatchLogsSource({
   sourceAvailability: { s3: boolean; cloudwatch: boolean };
 }) {
   const t = useT();
-  const logStreams = useJobLogStreams(
-    isActive
-      ? {
-          jobId,
-          logGroupName: destination.logGroupName,
-          streamNamePrefix: destination.streamNamePrefix ?? ""
-        }
-      : undefined
-  );
+  const logStreams = useJobLogStreams({
+    jobId,
+    logGroupName: destination.logGroupName,
+    streamNamePrefix: destination.streamNamePrefix ?? ""
+  });
   const streams = logStreams.data?.streams ?? [];
   const defaultStream = pickDefaultLogItem(streams);
   const resolvedSelectedStream = selectedStream ?? (!onDriverSearch || defaultStream?.type === "driver" ? defaultStream?.cloudWatchStreamName : undefined);
   const logs = useJobLogs(
-    isActive && resolvedSelectedStream
+    resolvedSelectedStream
       ? {
           jobId,
           logGroupName: destination.logGroupName,
@@ -472,7 +432,7 @@ function CloudWatchLogsSource({
     () => streams.find((stream) => stream.cloudWatchStreamName === resolvedSelectedStream),
     [streams, resolvedSelectedStream]
   );
-  const hasLiveText = Boolean(logs.data);
+  const hasLiveText = Boolean(logs.data) && !logs.isPlaceholderData;
   const cachedForStream =
     cachedContent && cachedContent.itemKey === resolvedSelectedStream ? cachedContent.text : undefined;
   const driverSearchFinished = Boolean(logStreams.data || logStreams.error);
@@ -507,8 +467,6 @@ function CloudWatchLogsSource({
       toast.error(errorMessage(error));
     }
   };
-
-  if (hidden) return null;
 
   return (
     <LogWorkspace

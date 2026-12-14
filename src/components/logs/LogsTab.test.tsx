@@ -354,6 +354,32 @@ describe("LogsTab", () => {
     expect(screen.getByText("20260612/vc-1/jobs/job-running/")).toBeInTheDocument();
   });
 
+  it("only snapshots the visible log when switching back and forth with cached data", async () => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    const writes: string[] = [];
+    // Job History supplies a new callback when its tab snapshots change.
+    const viewer = () => (
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <LogsTab active jobId="job-running" virtualClusterId="vc-1" onSnapshot={({ content }) => {
+            if (content) writes.push(content.text);
+          }} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(viewer());
+    expect(writes[0]).toContain("hello s3");
+    for (const source of ["CloudWatch", "S3", "CloudWatch"]) {
+      writes.length = 0;
+      await user.click(screen.getByRole("tab", { name: source }));
+      rerender(viewer());
+      const visibleText = screen.getByTestId("log-content").textContent;
+      expect(visibleText).toContain(`hello ${source.toLowerCase()}`);
+      expect(new Set(writes)).toEqual(new Set([visibleText]));
+    }
+  });
+
   it("finds driver stderr in CloudWatch when the S3 source has no driver output", async () => {
     useS3JobLogObjects.mockReturnValue({ data: { bucket: "logs-bucket", objects: [] }, isLoading: false, error: null });
     renderLogsTab({ preferredLog: "driver" });
