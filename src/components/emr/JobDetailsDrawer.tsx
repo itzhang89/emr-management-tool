@@ -87,7 +87,11 @@ export function JobDetailsDrawer({
     [detail?.configurationOverrides, options]);
   const tags = useMemo(() => configurationEntries(detail?.tags), [detail?.tags]);
   const args = spark?.entryPointArguments ?? [];
-  const s3Path = spark && parseS3ObjectUri(spark.entryPoint);
+  const entryPoint = spark?.entryPoint ?? "";
+  const fileNameStart = entryPoint.lastIndexOf("/") + 1;
+  const directory = entryPoint.slice(0, fileNameStart);
+  const fileName = entryPoint.slice(fileNameStart);
+  const s3Path = parseS3ObjectUri(entryPoint);
   const start = detail?.startedAt;
   const now = useJobRunClock(state === "RUNNING");
   const created = detail?.createdAt;
@@ -153,14 +157,20 @@ export function JobDetailsDrawer({
   const entryFile = spark && (
     <div className="flex min-w-0 items-center gap-2">
       <FileText className={cn(inlineIcon, "text-muted-foreground")} />
-      <code className="min-w-0 flex-1 truncate font-mono text-[13px]" title={spark.entryPoint}>{spark.entryPoint}</code>
+      <Button type="button" variant="ghost" size="sm" className="group h-auto min-h-7 min-w-0 justify-start gap-2 px-0 text-left"
+        aria-label={t("Copy path")} title={entryPoint} onClick={() => void copy(entryPoint)}>
+        <code className="flex min-w-0 items-center font-mono text-[13px]">
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
+          <span className="max-w-full flex-none overflow-x-auto whitespace-nowrap text-foreground">{fileName}</span>
+        </code>
+        <Copy className={cn(inlineIcon, "text-muted-foreground group-hover:text-foreground")} />
+      </Button>
       {s3Path && onOpenS3 ? (
         <Button variant="ghost" size="icon" className={cn("size-7", iconButton)} title={t("Open in S3 Browser")}
-          aria-label={t("Open in S3 Browser")} onClick={() => onOpenS3(spark.entryPoint)}>
+          aria-label={t("Open in S3 Browser")} onClick={() => onOpenS3(entryPoint)}>
           <ExternalLink className={inlineIcon} />
         </Button>
       ) : null}
-      {copyIcon(spark.entryPoint, t("Copy path"))}
     </div>
   );
 

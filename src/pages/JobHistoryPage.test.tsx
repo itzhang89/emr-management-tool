@@ -448,6 +448,9 @@ describe("JobHistoryPage", () => {
     const user = userEvent.setup();
     const onOpenSubmit = vi.fn();
     const onOpenS3 = vi.fn();
+    const directory = "s3://cyprus-bigdata-etl-new/jars/releases/production/spark/";
+    const fileName = "spark-1.0.0-SNAPSHOT.jar";
+    const entryPoint = directory + fileName;
     const sparkSubmitParameters = '--conf "spark.example=two words --literal" --py-files=s3://bucket/a.py,s3://bucket/b.py --verbose --executor-memory 4g';
     jobs = jobs.map(job => job.id === "job-failed" ? { ...job, sourceRequest: undefined } : job);
     describedJob = {
@@ -458,7 +461,7 @@ describe("JobHistoryPage", () => {
       executionRoleArn: "arn:aws:iam::123456789012:role/EMR",
       releaseLabel: "emr-7.2.0-latest",
       jobDriver: { sparkSubmitJobDriver: {
-        entryPoint: "s3://bucket/script.py",
+        entryPoint,
         entryPointArguments: ["previous date"],
         sparkSubmitParameters
       }}
@@ -468,9 +471,15 @@ describe("JobHistoryPage", () => {
     await user.click(within(screen.getByRole("row", { name: /failed-etl FAILED/i })).getByRole("button", { name: /Detail/i }));
     const drawer = screen.getByRole("dialog", { name: "Job run details" });
     expect(within(drawer).getByText("USER_ERROR")).toBeInTheDocument();
+    const copyPath = within(drawer).getByRole("button", { name: "Copy path" });
+    expect(copyPath).toHaveAttribute("title", entryPoint);
+    expect(within(copyPath).getByText(directory)).toBeInTheDocument();
+    await user.click(within(copyPath).getByText(fileName));
+    expect(await navigator.clipboard.readText()).toBe(entryPoint);
     await user.click(within(drawer).getByRole("button", { name: "Open in S3 Browser" }));
-    expect(onOpenS3).toHaveBeenCalledWith("s3://bucket/script.py");
+    expect(onOpenS3).toHaveBeenCalledWith(entryPoint);
     await user.keyboard("2");
+    expect(within(drawer).getByRole("button", { name: "Copy path" })).toHaveTextContent(fileName);
     expect(within(drawer).getByText("s3://bucket/b.py")).toBeInTheDocument();
     const summary = within(drawer).getByText("Spark submit parameters");
     const disclosure = summary.closest("details")!;
@@ -492,7 +501,7 @@ describe("JobHistoryPage", () => {
     expect(describeJobRun).not.toHaveBeenCalled();
     expect(startMutate).not.toHaveBeenCalled();
     expect(useSessionStore.getState().pendingSourceSubmit?.payload.jobDriver.sparkSubmitJobDriver).toEqual({
-      entryPoint: "s3://bucket/script.py",
+      entryPoint,
       entryPointArguments: ["previous date"],
       sparkSubmitParameters
     });
