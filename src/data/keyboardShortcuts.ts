@@ -1,4 +1,4 @@
-import { formatModShortcut, formatShortcutsHelpLabel } from "@/lib/keyboardShortcut";
+import { formatModShortcut, formatShortcutsHelpLabel, navigationDigits } from "@/lib/keyboardShortcut";
 import { navigationItems, type PageId } from "@/pages/pageMeta";
 
 export const SHORTCUT_IDS = {
@@ -80,13 +80,17 @@ export const shortcutCategories: ShortcutCategory[] = [
   { id: "ai", label: "AI Assistant", description: "Chat and model settings" }
 ];
 
-const navigationShortcuts: KeyboardShortcutEntry[] = navigationItems.map((item, index) => ({
+const navigationShortcuts: KeyboardShortcutEntry[] = navigationItems.slice(0, navigationDigits.length).map((item, index) => ({
   id: `nav-${item.id}`,
   category: "navigation",
   label: `Go to ${item.label}`,
   description: item.description,
-  keys: [formatModShortcut(String(index + 1))]
+  keys: [formatModShortcut(navigationDigits[index]!)]
 }));
+
+export function getNavigationShortcut(pageId: PageId) {
+  return navigationShortcuts.find((entry) => entry.id === `nav-${pageId}`)?.keys[0];
+}
 
 export const keyboardShortcuts: KeyboardShortcutEntry[] = [
   {

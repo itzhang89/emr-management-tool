@@ -529,7 +529,7 @@ function AccountSubmitJobPage({
 
       if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const target = event.target as HTMLElement | null;
-        if (target?.closest("input, textarea, select, [contenteditable='true'], .cm-editor")) {
+        if (target?.closest("aside, input, textarea, select, [contenteditable='true'], .cm-editor")) {
           return;
         }
         event.preventDefault();

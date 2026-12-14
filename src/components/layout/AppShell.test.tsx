@@ -33,7 +33,8 @@ function renderAppShell(queryClient: QueryClient) {
   );
 }
 
-vi.mock("@/hooks/useAwsSettings", () => ({
+vi.mock("@/hooks/useAwsSettings", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/useAwsSettings")>(),
   useAwsAccounts: () => ({
     data: [
       {
@@ -233,8 +234,6 @@ describe("AppShell", () => {
     expect(screen.getByRole("main")).toHaveClass("overflow-y-auto");
   });
 
-  // The order is a request, not an accident: DBHub leads the working set, the
-  // pages that answer "what is running" follow, then the things you configure.
   it("lists the sidebar pages in the requested order", () => {
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
@@ -246,13 +245,32 @@ describe("AppShell", () => {
     expect(labels).toEqual([
       "Job History",
       "Submit Job",
-      "S3 Browser",
-      "DBHub",
-      "Secrets",
       "Dashboard",
       "Templates",
-      "Virtual Clusters"
+      "S3 Browser",
+      "DBHub",
+      "Virtual Clusters",
+      "Secrets"
     ]);
+  });
+
+  it("shows shortcuts in visual order and on focus in the collapsed sidebar", async () => {
+    const user = userEvent.setup();
+    renderAppShell(new QueryClient());
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+    const groups = within(nav).getAllByRole("group");
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Jobs", "Data", "Resources"]);
+    const history = within(groups[0]).getByRole("button", { name: "Job History" });
+    expect(history).toHaveTextContent(/(Ctrl|⌘)\+1/);
+    expect(within(groups[1]).getByRole("button", { name: "DBHub" })).toHaveTextContent(/\+6/);
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveTextContent(/\+0/);
+    await user.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    await user.tab();
+    await user.tab();
+    expect(history).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/Job History.*\+1/);
+    await user.keyboard("{Control>}0{/Control}");
+    expect(await screen.findByRole("button", { name: "Settings", current: "page" })).toBeInTheDocument();
   });
 
   // Settings hangs below the list that scrolls, so it holds its place as the
@@ -293,7 +311,7 @@ describe("AppShell", () => {
 
     const navigation = screen.getByRole("navigation", { name: "Primary" });
     const jobHistory = within(navigation).getByRole("button", { name: "Job History" });
-    const label = within(jobHistory).getByText("Track and clone jobs").parentElement;
+    const label = within(jobHistory).getByText("Job History").parentElement;
     expect(label).toHaveAttribute("aria-hidden", "false");
 
     await user.click(screen.getByRole("button", { name: /Collapse navigation/i }));
@@ -599,7 +617,7 @@ describe("AppShell", () => {
     await user.keyboard("{Meta>}2{/Meta}");
     expect(await screen.findByRole("tab", { name: "Template" })).toBeInTheDocument();
 
-    await user.keyboard("{Meta>}4{/Meta}");
+    await user.keyboard("{Meta>}6{/Meta}");
 
     // The DBHub page has no PageHeader; its fixed tab bar is the identity marker.
     expect(await screen.findByRole("tab", { name: "Glue Catalog" })).toBeInTheDocument();

@@ -24,41 +24,49 @@ export type PageId =
   | "secrets"
   | "settings";
 
-/**
- * Every page, in the order the sidebar lists them — the source of truth for the
- * ⌘1…⌘n shortcuts and for ⌘[ / ⌘] cycling, so read it top to bottom. The order
- * is a product decision, not a dependency or alphabetical one: moving an entry
- * moves what its number key opens.
- *
- * There is no Logs page: the log viewer lives in a tab of Job History, which is
- * why Job History carries no "open logs" navigation of its own.
- *
- * AI Assistant and Settings are pinned below the scrolling list.
- */
-export const navigationItems = [
-  { id: "history", label: "Job History", description: "Track and clone jobs", icon: History },
-  { id: "submit", label: "Submit Job", description: "Template-driven submission", icon: Send },
-  { id: "s3", label: "S3 Browser", description: "Text file editing", icon: FileCode2 },
-  { id: "glue", label: "DBHub", description: "Databases, connections & queries", icon: Table2 },
-  { id: "secrets", label: "Secrets", description: "Account secrets and DB credentials", icon: KeyRound },
-  { id: "dashboard", label: "Dashboard", description: "Cluster job statistics", icon: LayoutDashboard },
-  { id: "templates", label: "Templates", description: "Application and resource templates", icon: Layers3 },
-  { id: "clusters", label: "Virtual Clusters", description: "EMR on EKS clusters", icon: Database },
-  { id: "ai", label: "AI Assistant", description: "Chat, models, and MCP tools", icon: Sparkles },
-  { id: "settings", label: "Settings", description: "AWS credentials", icon: Settings }
-] as const satisfies Array<{
+export interface NavItem {
   id: PageId;
   label: string;
   description: string;
   icon: typeof Cloud;
-}>;
-
-const BOTTOM_NAV_IDS: readonly PageId[] = ["ai", "settings"];
-
-/** Whether `id` belongs at the sidebar's foot rather than in its scrolling list. */
-export function isBottomNavItem(id: PageId) {
-  return BOTTOM_NAV_IDS.includes(id);
 }
+
+// The visual order also drives number shortcuts and previous/next navigation.
+export const navigationGroups: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Jobs",
+    items: [
+      { id: "history", label: "Job History", description: "Track and clone jobs", icon: History },
+      { id: "submit", label: "Submit Job", description: "Template-driven submission", icon: Send },
+      { id: "dashboard", label: "Dashboard", description: "Cluster job statistics", icon: LayoutDashboard },
+      { id: "templates", label: "Templates", description: "Application and resource templates", icon: Layers3 }
+    ]
+  },
+  {
+    label: "Data",
+    items: [
+      { id: "s3", label: "S3 Browser", description: "Text file editing", icon: FileCode2 },
+      { id: "glue", label: "DBHub", description: "Databases, connections & queries", icon: Table2 }
+    ]
+  },
+  {
+    label: "Resources",
+    items: [
+      { id: "clusters", label: "Virtual Clusters", description: "EMR on EKS clusters", icon: Database },
+      { id: "secrets", label: "Secrets", description: "Account secrets and DB credentials", icon: KeyRound }
+    ]
+  }
+];
+
+export const bottomNavItems = [
+  { id: "ai", label: "AI Assistant", description: "Chat, models, and MCP tools", icon: Sparkles },
+  { id: "settings", label: "Settings", description: "AWS credentials", icon: Settings }
+] satisfies NavItem[];
+
+export const navigationItems: NavItem[] = [
+  ...navigationGroups.flatMap((group) => group.items),
+  ...bottomNavItems
+];
 
 export function getPageMeta(id: PageId) {
   const item = navigationItems.find((entry) => entry.id === id);

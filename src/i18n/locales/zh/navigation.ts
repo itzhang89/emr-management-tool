@@ -6,6 +6,9 @@ import type { TranslationDictionary } from "@/i18n/types";
  * English data so its own test keeps asserting on the source strings.
  */
 const navigation: TranslationDictionary = {
+  Jobs: "作业",
+  Data: "数据",
+  Resources: "资源",
   "Submit Job": "提交作业",
   "Template-driven submission": "基于模板提交作业",
   "Job History": "作业历史",

@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AboutDialog } from "@/components/help/AboutDialog";
+import { KeyboardShortcutKey } from "@/components/help/KeyboardShortcutKey";
+import { getNavigationShortcut } from "@/data/keyboardShortcuts";
 import { ShortcutsDialog } from "@/components/help/ShortcutsDialog";
 import { UpdateAvailableIcon } from "@/components/icons/UpdateAvailableIcon";
 import { canActivateAwsAccount, useAwsAccountActivation } from "@/components/settings/AwsAccountActivation";
@@ -23,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { formatModShortcut, getPageNavigationIndex, isAccountSwitchKey, isImeComposing, isPageCycleNextKey, isPageCyclePreviousKey, isShortcutsHelpKey, isSidebarToggleKey } from "@/lib/keyboardShortcut";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { SubmitJobPage } from "@/pages/SubmitJobPage";
-import { isBottomNavItem, navigationItems, type PageId } from "@/pages/pageMeta";
+import { bottomNavItems, navigationGroups, type NavItem, type PageId } from "@/pages/pageMeta";
 import type { JobRunSummary } from "@/types/domain";
 import { OVERVIEW_TAB } from "@/pages/DbHubPage";
 import type { LogTabIntent } from "@/pages/JobHistoryPage";
@@ -33,7 +35,7 @@ import { PageLoader } from "@/components/layout/PageLoader";
 import { appUpdater, type UpdateCheckResult } from "@/services/appUpdater";
 import { getReleaseInfo } from "@/services/releaseInfo";
 import { bindHelpMenuEvents } from "@/services/helpMenuEvents";
-import { getAdjacentPageId, getNavigationIndex, getPageIdByNavigationIndex } from "@/services/pageNavigation";
+import { getAdjacentPageId, getPageIdByNavigationIndex } from "@/services/pageNavigation";
 import type { FailedJobHistoryIntent, FailedJobHistoryQuery } from "@/services/jobRunStats";
 import { parseS3ObjectUri } from "@/services/s3PathUtils";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -62,7 +64,7 @@ const AiAssistantPage = lazy(() =>
 
 type AvailableUpdate = Extract<UpdateCheckResult, { status: "available" }>;
 
-const sidebarTextClass = "min-w-0 overflow-hidden transition-opacity duration-200 aria-hidden:pointer-events-none aria-hidden:opacity-0 motion-reduce:transition-none";
+const sidebarTextClass = "min-w-0 overflow-hidden transition-opacity delay-[80ms] duration-100 aria-hidden:pointer-events-none aria-hidden:opacity-0 aria-hidden:delay-0 motion-reduce:transition-none";
 
 export function AppShell() {
   const t = useT();
@@ -367,9 +369,9 @@ export function AppShell() {
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
       <aside className={cn(
         "flex shrink-0 flex-col overflow-hidden border-r bg-card transition-[width] duration-200 ease-out motion-reduce:transition-none",
-        sidebarCollapsed ? "w-20" : "w-72"
+        sidebarCollapsed ? "w-20" : "w-60"
       )}>
-        <div className="flex h-20 shrink-0 items-center gap-4 overflow-hidden px-5">
+        <div className="flex h-16 shrink-0 items-center gap-3 overflow-hidden px-5">
           <Button
             type="button"
             variant="ghost"
@@ -392,7 +394,7 @@ export function AppShell() {
           </div>
         </div>
         <Separator />
-        <div className="shrink-0 px-3 py-4">
+        <div className="shrink-0 px-3 py-2">
           <button
             type="button"
             className="flex w-full items-center gap-2.5 overflow-hidden rounded-lg bg-secondary/60 py-3 pr-3 pl-4.5 text-left shadow-none transition-colors hover:bg-secondary"
@@ -419,34 +421,36 @@ export function AppShell() {
             </div>
           </button>
         </div>
-        {/* The nav is the sidebar's one growing region, so it scrolls inside the
-            sidebar instead of stretching the shell: with 11 pages plus a DBHub
-            second level the list is taller than a laptop window. */}
-        <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-3 pb-3 [scrollbar-width:thin]" aria-label={t("Primary")}>
-          {scrollingNavItems.map((item) => (
-            <div key={item.id}>
-              {renderNavButton({
-                item,
-                activePage,
-                setActivePage: navigateToPage,
-                sidebarCollapsed,
-                t
-              })}
-              {/* Second level: the DBHub data sources, directly under the
-                  sidebar entry (Glue Catalog + pinned connections). */}
-              {item.id === "glue" && activePage === "glue" ? (
-                <DbHubSubNav
-                  activeSubTab={dbHubTabIntent ?? OVERVIEW_TAB}
-                  onSelect={openDbHubTab}
-                  collapsed={sidebarCollapsed}
-                />
-              ) : null}
+        <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-3 pb-3 [scrollbar-width:thin]" aria-label={t("Primary")}>
+          {navigationGroups.map((group) => (
+            <div key={group.label} role="group" aria-label={t(group.label)} className="shrink-0">
+              <div className="relative flex h-6 items-center pl-5" aria-hidden="true">
+                <span className={cn(sidebarTextClass, "text-[11px] font-semibold text-muted-foreground")} aria-hidden={sidebarCollapsed}>
+                  {t(group.label)}
+                </span>
+                <Separator className={cn("absolute left-4 w-6 transition-opacity duration-100 motion-reduce:transition-none",
+                  sidebarCollapsed ? "delay-100" : "opacity-0")} />
+              </div>
+              <div className="space-y-0.5">
+                {group.items.map((item) => (
+                  <div key={item.id}>
+                    {renderNavButton({ item, activePage, setActivePage: navigateToPage, sidebarCollapsed, t })}
+                    {item.id === "glue" && activePage === "glue" ? (
+                      <DbHubSubNav
+                        activeSubTab={dbHubTabIntent ?? OVERVIEW_TAB}
+                        onSelect={openDbHubTab}
+                        collapsed={sidebarCollapsed}
+                      />
+                    ) : null}
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </nav>
         {/* Pinned below the scrolling list, so the entry stays put no matter how
             many pages (or DBHub connections) the nav above grows to hold. */}
-        <div className="shrink-0 border-t px-3 py-3">
+        <div className="shrink-0 space-y-0.5 border-t px-3 py-3">
           {bottomNavItems.map((item) =>
             renderNavButton({
               item,
@@ -604,14 +608,6 @@ function UpdateAvailableButton({
   );
 }
 
-type NavItem = (typeof navigationItems)[number];
-
-/** `navigationItems` split by where the sidebar puts them: the list that
- *  scrolls, and the foot that stays put. The order within each half is the
- *  order of the source list. */
-const scrollingNavItems = navigationItems.filter((item) => !isBottomNavItem(item.id));
-const bottomNavItems = navigationItems.filter((item) => isBottomNavItem(item.id));
-
 function renderNavButton({
   item,
   activePage,
@@ -628,31 +624,45 @@ function renderNavButton({
 }) {
   const Icon = item.icon;
   const active = item.id === activePage;
-  const navigationIndex = getNavigationIndex(item.id);
-  const navigationShortcut = navigationIndex ? formatModShortcut(String(navigationIndex)) : undefined;
+  const shortcut = getNavigationShortcut(item.id);
+  const label = t(item.label);
 
   return (
-    <button
-      key={item.id}
-      type="button"
-      onClick={() => setActivePage(item.id)}
-      onPointerEnter={item.id === "dashboard" ? preloadDashboard : undefined}
-      onFocus={item.id === "dashboard" ? preloadDashboard : undefined}
-      className={cn(
-        "flex h-14 [@media(max-height:860px)]:h-11 w-full items-center gap-3 overflow-hidden rounded-lg pr-3 pl-5 text-left text-sm transition-colors",
-        active ? "bg-primary/10 text-blue-700" : "text-slate-600 hover:bg-accent hover:text-accent-foreground"
-      )}
-      aria-label={t(item.label)}
-      aria-current={active ? "page" : undefined}
-      title={navigationShortcut ? `${t(item.label)} (${navigationShortcut})` : t(item.label)}
-    >
-      <Icon className="size-4 shrink-0" />
-      <span className={cn(sidebarTextClass, "flex flex-col")} aria-hidden={sidebarCollapsed}>
-        <span className={cn("truncate", active ? "font-semibold" : "font-medium")}>{t(item.label)}</span>
-        <span className={cn("truncate text-xs", active ? "text-blue-700" : "text-muted-foreground")}>
-          {t(item.description)}
-        </span>
-      </span>
-    </button>
+    <Tooltip key={item.id} delayDuration={350}>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          type="button"
+          onClick={() => setActivePage(item.id)}
+          onPointerEnter={item.id === "dashboard" ? preloadDashboard : undefined}
+          onFocus={item.id === "dashboard" ? preloadDashboard : undefined}
+          className={cn(
+            "h-9 w-full justify-start gap-3 overflow-hidden rounded-lg pr-2 pl-[19px] text-left text-slate-600",
+            active && "bg-primary/10 font-semibold text-blue-700 hover:bg-primary/10 hover:text-blue-700"
+          )}
+          aria-label={label}
+          aria-current={active ? "page" : undefined}
+          aria-keyshortcuts={shortcut?.replace("⌘", "Meta").replace("Ctrl", "Control")}
+        >
+          <Icon className="size-[18px] shrink-0" strokeWidth={1.75} aria-hidden />
+          <span className={cn(sidebarTextClass, "flex w-[158px] shrink-0 items-center justify-between gap-1")} aria-hidden={sidebarCollapsed}>
+            <span className="truncate">{label}</span>
+            {shortcut && (
+              <KeyboardShortcutKey className={cn(
+                "min-h-5 shrink-0 border-0 bg-transparent px-1 font-sans text-xs font-normal text-muted-foreground tabular-nums",
+                active && "text-blue-700"
+              )}>{shortcut}</KeyboardShortcutKey>
+            )}
+          </span>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={12}>
+        <div className="flex items-center justify-between gap-4 font-medium">
+          {label}
+          {shortcut && <kbd className="font-sans tabular-nums">{shortcut}</kbd>}
+        </div>
+        <p className="mt-0.5 text-background/85">{t(item.description)}</p>
+      </TooltipContent>
+    </Tooltip>
   );
 }
