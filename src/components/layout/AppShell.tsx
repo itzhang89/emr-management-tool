@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useTransition } from "react";
-import { CheckCircle2, Cloud, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
+import { Check, Cloud, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,13 +7,14 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AboutDialog } from "@/components/help/AboutDialog";
 import { KeyboardShortcutKey } from "@/components/help/KeyboardShortcutKey";
-import { getNavigationShortcut } from "@/data/keyboardShortcuts";
+import { getNavigationShortcut, getShortcutPrimaryKey, SHORTCUT_IDS } from "@/data/keyboardShortcuts";
 import { ShortcutsDialog } from "@/components/help/ShortcutsDialog";
 import { UpdateDownloadPercentage } from "@/components/help/UpdateDownloadPercentage";
 import { UpdateAvailableIcon } from "@/components/icons/UpdateAvailableIcon";
@@ -74,6 +75,9 @@ export function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const accountListRef = useRef<HTMLDivElement>(null);
+  const selectedAccountRef = useRef<HTMLDivElement>(null);
+  const accountOptionId = useId();
   const [shortcutsDialogOpen, setShortcutsDialogOpen] = useState(false);
   const [aboutDialogOpen, setAboutDialogOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
@@ -94,6 +98,7 @@ export function AppShell() {
   const accounts = useAwsAccounts();
   const accountList = accounts.data ?? [];
   const activeAccount = accountList.find((account) => account.isActive);
+  const selectedAccount = accountList.find((account) => account.id === selectedAccountId) ?? activeAccount ?? accountList[0];
   const { activateAccount: requestAccountActivation, authenticationDialog, isActivating } = useAwsAccountActivation();
   // Logs live inside Job History now: go there and ask for a tab.
   const openLogsPage = useCallback((job: JobRunSummary) => {
@@ -183,17 +188,19 @@ export function AppShell() {
     },
     [accounts.data, handleAccountDialogOpenChange, isActivating, requestAccountActivation]
   );
-  const cycleAccountSelection = useCallback(() => {
+  const cycleAccountSelection = useCallback((direction: 1 | -1 = 1) => {
     if (accountList.length === 0) return;
-
-    setSelectedAccountId((currentId) => {
-      const currentIndex = accountList.findIndex((account) => account.id === currentId);
-      const nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % accountList.length;
-      return accountList[nextIndex]?.id ?? null;
-    });
-  }, [accountList]);
+    const currentIndex = accountList.findIndex((account) => account.id === selectedAccount?.id);
+    const nextIndex = (currentIndex + direction + accountList.length) % accountList.length;
+    setSelectedAccountId(accountList[nextIndex]?.id ?? null);
+    accountListRef.current?.focus({ preventScroll: true });
+  }, [accountList, selectedAccount?.id]);
   const sidebarToggleShortcut = formatModShortcut("/");
-  const accountSwitchShortcut = formatModShortcut("E");
+  const accountSwitchShortcut = getShortcutPrimaryKey(SHORTCUT_IDS.ACCOUNT_SWITCH);
+
+  useEffect(() => {
+    if (accountDialogOpen) selectedAccountRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [accountDialogOpen, selectedAccount?.id]);
 
   useEffect(() => {
     let unbindMenuEvents = () => {};
@@ -251,27 +258,14 @@ export function AppShell() {
       }
 
       if (isAccountSwitchKey(event)) {
+        if (!accountDialogOpen && event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
         event.preventDefault();
+        event.stopPropagation();
         if (isActivating) return;
         if (accountDialogOpen) {
           cycleAccountSelection();
         } else {
           openAccountDialog();
-        }
-        return;
-      }
-
-      if (
-        accountDialogOpen &&
-        event.key === "Enter" &&
-        !isImeComposing(event) &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey
-      ) {
-        event.preventDefault();
-        if (selectedAccountId) {
-          activateAccount(selectedAccountId);
         }
         return;
       }
@@ -317,13 +311,11 @@ export function AppShell() {
     return () => document.removeEventListener("keydown", handleKeyDown, true);
   }, [
     accountDialogOpen,
-    activateAccount,
     activePage,
     cycleAccountSelection,
     isActivating,
     navigateToPage,
     openAccountDialog,
-    selectedAccountId,
     shortcutsDialogOpen,
     toggleSidebar
   ]);
@@ -408,13 +400,19 @@ export function AppShell() {
             type="button"
             className="flex w-full items-center gap-2.5 overflow-hidden rounded-lg bg-secondary/60 py-3 pr-3 pl-4.5 text-left shadow-none transition-colors hover:bg-secondary"
             aria-label={t("Switch AWS account")}
+            aria-keyshortcuts={accountSwitchShortcut.replace("⌘", "Meta").replace("Ctrl", "Control")}
             title={[`${t("Switch AWS account")} (${accountSwitchShortcut})`, activeAccount?.name, activeAccount?.region]
               .filter(Boolean).join(" · ")}
             onClick={openAccountDialog}
           >
             <Cloud className="size-5 shrink-0 text-muted-foreground" />
-            <div className={sidebarTextClass} aria-hidden={sidebarCollapsed}>
-              <div className="truncate text-xs font-medium text-muted-foreground">{t("Current Account")}</div>
+            <div className={cn(sidebarTextClass, "flex-1")} aria-hidden={sidebarCollapsed}>
+              <div className="flex items-center justify-between gap-1">
+                <span className="truncate text-xs font-medium text-muted-foreground">{t("Current Account")}</span>
+                <KeyboardShortcutKey className="min-h-4 shrink-0 border-0 bg-transparent px-0 font-sans font-normal text-muted-foreground">
+                  {accountSwitchShortcut}
+                </KeyboardShortcutKey>
+              </div>
               <div className="mt-1 truncate text-sm font-semibold">
                 {activeAccount?.name ?? t("No active account")}
               </div>
@@ -517,16 +515,43 @@ export function AppShell() {
         </main>
       </div>
       <Dialog open={accountDialogOpen} onOpenChange={handleAccountDialogOpenChange}>
-        {/* grid-cols-1 → minmax(0,1fr): stop the dialog's auto column from growing wider than max-w-lg when an
-            account's long name/ARN sets a large intrinsic (min-content) width, which pushed each option past the frame */}
-        <DialogContent className="grid-cols-1">
+        <DialogContent
+          className="max-h-[calc(100dvh-3rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 bg-card p-4"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            accountListRef.current?.focus({ preventScroll: true });
+            selectedAccountRef.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+          }}
+          onKeyDown={(event) => {
+            // Keep the underlying workspace's keyboard handlers out of the modal.
+            event.stopPropagation();
+            if (isImeComposing(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+            const isArrow = event.key === "ArrowUp" || event.key === "ArrowDown";
+            const isListEnter = event.key === "Enter" && event.target === accountListRef.current;
+            if (!isArrow && !isListEnter) return;
+            event.preventDefault();
+            if (isActivating || !selectedAccount) return;
+            if (isArrow) {
+              cycleAccountSelection(event.key === "ArrowDown" ? 1 : -1);
+            } else {
+              activateAccount(selectedAccount.id);
+            }
+          }}
+        >
           <DialogHeader>
-            <DialogTitle>{t("Switch AWS Account")}</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="px-1 pr-8">{t("Switch AWS Account")}</DialogTitle>
+            <DialogDescription className="sr-only">
               {t("Choose the active AWS account used by EMR, CloudWatch, and S3.")}
             </DialogDescription>
           </DialogHeader>
-          <div className="min-w-0 space-y-3" role="listbox" aria-label={t("AWS accounts")}>
+          <div
+            ref={accountListRef}
+            className="account-switch-list min-h-0 max-h-[476px] min-w-0 space-y-1 overflow-y-auto overscroll-contain pr-1 outline-none motion-safe:scroll-smooth"
+            role="listbox"
+            tabIndex={0}
+            aria-label={t("AWS accounts")}
+            aria-activedescendant={selectedAccount ? accountOptionId : undefined}
+          >
             {accounts.isLoading ? (
               <p className="text-sm text-muted-foreground">{t("Loading accounts...")}</p>
             ) : null}
@@ -538,49 +563,75 @@ export function AppShell() {
               </p>
             ) : null}
             {accounts.data?.map((account) => {
-              const selected = account.id === selectedAccountId;
+              const selected = account.id === selectedAccount?.id;
               const canActivate = canActivateAwsAccount(account);
               return (
                 <div
                   key={account.id}
+                  id={selected ? accountOptionId : undefined}
+                  ref={selected ? selectedAccountRef : undefined}
                   role="option"
                   aria-selected={selected}
                   aria-label={account.name}
                   tabIndex={-1}
                   className={cn(
-                    "flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-4 transition-colors",
-                    selected ? "border-primary bg-accent" : "hover:bg-secondary/40"
+                    "flex h-14 cursor-pointer items-center gap-3 rounded-md px-3 motion-safe:transition-[background-color,box-shadow] motion-safe:duration-[140ms]",
+                    selected ? "bg-primary/[0.07] inset-ring inset-ring-primary/40" : "hover:bg-muted/70"
                   )}
-                  onClick={() => setSelectedAccountId(account.id)}
+                  onClick={() => {
+                    setSelectedAccountId(account.id);
+                    accountListRef.current?.focus({ preventScroll: true });
+                  }}
                   onDoubleClick={() => activateAccount(account.id)}
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <p className="truncate font-medium">{account.name}</p>
-                      {account.isActive ? <Badge>{t("Active")}</Badge> : null}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-medium" title={account.name}>{account.name}</p>
+                      {account.isActive && canActivate ? (
+                        <Badge className="shrink-0 bg-emerald-50 px-2 text-job-success">{t("Active")}</Badge>
+                      ) : null}
                     </div>
-                    <p className="truncate text-sm text-muted-foreground">
-                      {account.region} · {account.accessKeyIdMasked}
-                      {account.identity ? ` · ${account.identity.account}` : ""}
-                    </p>
-                    {account.identity ? <p className="truncate text-xs text-muted-foreground">{account.identity.arn}</p> : null}
+                    <p className="truncate text-xs text-muted-foreground">{account.region}</p>
                   </div>
-                  <Button
-                    type="button"
-                    variant={account.isActive ? "secondary" : "outline"}
-                    disabled={!canActivate || isActivating}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      activateAccount(account.id);
-                    }}
-                  >
-                    <CheckCircle2 data-icon="inline-start" />
-                    {canActivate ? t("Use") : t("Active")}
-                  </Button>
+                  {canActivate ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className={cn("h-7 shrink-0 px-2 text-table", selected ? "text-blue-700" : "text-muted-foreground")}
+                      disabled={isActivating}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        activateAccount(account.id);
+                      }}
+                    >
+                      {t("Use")}
+                    </Button>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 px-2 text-table font-medium text-job-success">
+                      <Check className="size-4" aria-hidden />
+                      {t("Active")}
+                    </span>
+                  )}
                 </div>
               );
             })}
           </div>
+          <DialogFooter className="flex-wrap justify-start gap-x-4 gap-y-2 border-t px-1 pt-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1">
+              <KeyboardShortcutKey>↑</KeyboardShortcutKey>
+              <KeyboardShortcutKey>↓</KeyboardShortcutKey>
+              {t("Select account")}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <KeyboardShortcutKey>{accountSwitchShortcut}</KeyboardShortcutKey>
+              {t("Next account")}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <KeyboardShortcutKey>Enter</KeyboardShortcutKey>
+              {t("Activate account")}
+            </span>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       {authenticationDialog}

@@ -524,6 +524,7 @@ describe("AppShell", () => {
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
 
+    expect(screen.getByRole("button", { name: "Switch AWS account" })).toHaveTextContent(/(⌘|Ctrl)\+E/);
     await user.keyboard("{Meta>}e{/Meta}");
 
     expect(await screen.findByRole("dialog", { name: /Switch AWS Account/i })).toBeInTheDocument();
@@ -537,6 +538,7 @@ describe("AppShell", () => {
     await user.keyboard("{Meta>}e{/Meta}");
     const dialog = await screen.findByRole("dialog", { name: /Switch AWS Account/i });
 
+    expect(within(dialog).getByText("Next account").parentElement).toHaveTextContent(/(⌘|Ctrl)\+E/);
     expect(within(dialog).getByRole("option", { name: /Test/i })).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getByRole("option", { name: /Production/i })).toHaveAttribute("aria-selected", "false");
 
@@ -550,14 +552,26 @@ describe("AppShell", () => {
     expect(within(dialog).getByRole("option", { name: /Test/i })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("activates the selected account with Enter", async () => {
+  it("selects accounts with the arrow keys and activates the selection with Enter", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
 
     await user.keyboard("{Meta>}e{/Meta}");
-    await screen.findByRole("dialog", { name: /Switch AWS Account/i });
-    await user.keyboard("{Meta>}e{/Meta}");
+    const dialog = await screen.findByRole("dialog", { name: /Switch AWS Account/i });
+    const listbox = within(dialog).getByRole("listbox", { name: "AWS accounts" });
+    const active = within(listbox).getByRole("option", { name: "Test" });
+    const production = within(listbox).getByRole("option", { name: "Production" });
+    expect(listbox).toHaveFocus();
+    expect(active).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByText("Select account")).toBeVisible();
+    expect(within(dialog).getByText("Activate account")).toBeVisible();
+    await user.keyboard("{ArrowDown}");
+    expect(production).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowUp}");
+    expect(active).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(setActiveAccountMutate).not.toHaveBeenCalled();
     await user.keyboard("{Enter}");
 
     expect(setActiveAccountMutate).toHaveBeenCalledWith("acct-prod", expect.any(Object));

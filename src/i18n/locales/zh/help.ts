@@ -32,8 +32,8 @@ const help: TranslationDictionary = {
   "Collapse or expand the primary navigation sidebar": "折叠或展开主导航侧边栏",
 
   // Shortcuts — account
-  "Open the account switcher, then press again to cycle and Enter to confirm":
-    "打开账户切换器，再次按下可循环选择，按 Enter 确认",
+  "Open the account switcher. Use ↑ or ↓ to select, or press the shortcut again to cycle. Press Enter to activate.":
+    "打开账户切换器。按 ↑ 或 ↓ 选择，也可再次按快捷键循环选择。按 Enter 激活。",
 
   // Shortcuts — navigation, including the ten generated "Go to X" entries
   "Go to Submit Job": "前往「提交作业」",

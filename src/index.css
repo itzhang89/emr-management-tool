@@ -73,6 +73,32 @@ body {
   font-family: var(--font-sans);
 }
 
+.account-switch-list {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-muted-foreground) 35%, transparent) transparent;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .account-switch-list {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  .account-switch-list::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .account-switch-list::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-muted-foreground) 35%, transparent);
+  }
+
+  .account-switch-list::-webkit-scrollbar-thumb:hover {
+    background: var(--color-muted-foreground);
+  }
+}
+
 .athena-sql-editor {
   overflow: visible;
 }

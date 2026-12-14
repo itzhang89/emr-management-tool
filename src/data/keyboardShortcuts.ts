@@ -119,7 +119,7 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
     id: SHORTCUT_IDS.ACCOUNT_SWITCH,
     category: "account",
     label: "Switch AWS account",
-    description: "Open the account switcher, then press again to cycle and Enter to confirm",
+    description: "Open the account switcher. Use ↑ or ↓ to select, or press the shortcut again to cycle. Press Enter to activate.",
     keys: [formatModShortcut("E")]
   },
   ...navigationShortcuts,

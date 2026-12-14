@@ -45,6 +45,9 @@ const navigation: TranslationDictionary = {
   "Choose the active AWS account used by EMR, CloudWatch, and S3.":
     "选择 EMR、CloudWatch 与 S3 使用的活跃 AWS 账户。",
   "AWS accounts": "AWS 账户",
+  "Select account": "选择账户",
+  "Next account": "选择下一账户",
+  "Activate account": "激活账户",
   "Loading accounts...": "正在加载账户…",
   "No AWS accounts are configured yet. Open Settings to add one.":
     "尚未配置任何 AWS 账户。打开「设置」添加一个。",
