@@ -31,15 +31,21 @@ const tabs = [
   ["json", "Raw JSON"]
 ] as const;
 
-const states: Record<JobState, [string, string]> = {
-  PENDING: ["Pending", "bg-secondary text-muted-foreground"],
-  SUBMITTED: ["Submitted", "bg-secondary text-muted-foreground"],
-  RUNNING: ["Running", "bg-blue-50 text-blue-800"],
-  COMPLETED: ["Success", "bg-emerald-50 text-emerald-800"],
-  FAILED: ["Failed", "bg-red-50 text-red-800"],
-  CANCEL_PENDING: ["Cancelling", "bg-secondary text-muted-foreground"],
-  CANCELLED: ["Cancelled", "bg-secondary text-muted-foreground"]
+const neutralState = "bg-secondary text-slate-600";
+const states: Record<JobState, [string, string, string?]> = {
+  PENDING: ["Pending", neutralState],
+  SUBMITTED: ["Submitted", neutralState],
+  RUNNING: ["Running", "bg-blue-50 text-[#1D4ED8]", "bg-blue-600 motion-safe:animate-job-running"],
+  COMPLETED: ["Success", "bg-emerald-50 text-emerald-800", "bg-emerald-600"],
+  FAILED: ["Failed", "bg-red-50 text-red-800", "bg-red-600"],
+  CANCEL_PENDING: ["Cancelling", neutralState],
+  CANCELLED: ["Cancelled", neutralState]
 };
+
+const actionIcon = "size-4 shrink-0 stroke-[1.75]";
+const inlineIcon = "size-3.5 shrink-0 stroke-[1.75]";
+const iconButton = "shrink-0 text-muted-foreground hover:text-foreground";
+const detailCard = "rounded-[10px] border bg-muted/50 p-4";
 
 interface DrawerProps {
   job: JobRunSummary;
@@ -74,8 +80,9 @@ export function JobDetailsDrawer({
   const drag = useRef<{ start: number; width: number } | undefined>(undefined);
   const scroll = useRef<HTMLDivElement>(null);
   const spark = useMemo(() => liveSparkSubmitDriver(detail), [detail]);
+  const submitParameters = spark?.sparkSubmitParameters;
   const sqlParameters = sparkSqlParameters(detail?.jobDriver);
-  const options = useMemo(() => parseSparkSubmitOptions(spark?.sparkSubmitParameters), [spark?.sparkSubmitParameters]);
+  const options = useMemo(() => parseSparkSubmitOptions(submitParameters), [submitParameters]);
   const configuration = useMemo(() => configurationEntries(detail?.configurationOverrides, options.conf),
     [detail?.configurationOverrides, options]);
   const tags = useMemo(() => configurationEntries(detail?.tags), [detail?.tags]);
@@ -94,12 +101,25 @@ export function JobDetailsDrawer({
     scroll.current?.scrollTo?.({ top: 0 });
     onStep(direction);
   };
-  const formatDate = (value?: string, timeOnly?: boolean) => {
+  const formatDate = (value?: string, part?: "time" | "date") => {
     if (!value) return;
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return;
-    return timeOnly ? date.toLocaleTimeString(locale, { hour12: false }) : date.toLocaleString(locale);
+    if (part === "time") return date.toLocaleTimeString(locale, { hour12: false });
+    if (part === "date") return date.toLocaleDateString(locale);
+    return date.toLocaleString(locale);
   };
+  const finished = detail?.finishedAt;
+  const startDay = formatDate(start, "date");
+  const sameDay = startDay && startDay === formatDate(finished, "date");
+  const startLabel = formatDate(start, sameDay ? "time" : undefined);
+  const finishLabel = formatDate(finished, sameDay ? "time" : undefined);
+  const timeRange = startLabel && finishLabel ? `${startLabel} → ${finishLabel}` : undefined;
+  const metaDate = timeRange ? (sameDay ? startDay : undefined) : formatDate(created ?? start);
+  const parameterCounts = [
+    args.length > 0 ? t("{count} entry arguments", { count: args.length }) : undefined,
+    options.pyFiles.length > 0 ? t("{count} py-files", { count: options.pyFiles.length }) : undefined
+  ].filter(Boolean);
   const download = async () => {
     if (!account || downloading) return;
     setDownloading(true);
@@ -124,20 +144,20 @@ export function JobDetailsDrawer({
   };
 
   const copyIcon = (text: string, label: string) => (
-    <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" aria-label={label} title={label}
+    <Button type="button" variant="ghost" size="icon" className={cn("size-7", iconButton)} aria-label={label} title={label}
       onClick={() => void copy(text)}>
-      <Copy />
+      <Copy className={inlineIcon} />
     </Button>
   );
 
   const entryFile = spark && (
-    <div className="flex items-center gap-2">
-      <FileText className="size-4 shrink-0 text-muted-foreground" />
-      <code className="min-w-0 flex-1 break-all text-xs">{spark.entryPoint}</code>
+    <div className="flex min-w-0 items-center gap-2">
+      <FileText className={cn(inlineIcon, "text-muted-foreground")} />
+      <code className="min-w-0 flex-1 truncate font-mono text-[13px]" title={spark.entryPoint}>{spark.entryPoint}</code>
       {s3Path && onOpenS3 ? (
-        <Button variant="ghost" size="icon" className="size-7 shrink-0" title={t("Open in S3 Browser")}
+        <Button variant="ghost" size="icon" className={cn("size-7", iconButton)} title={t("Open in S3 Browser")}
           aria-label={t("Open in S3 Browser")} onClick={() => onOpenS3(spark.entryPoint)}>
-          <ExternalLink />
+          <ExternalLink className={inlineIcon} />
         </Button>
       ) : null}
       {copyIcon(spark.entryPoint, t("Copy path"))}
@@ -152,7 +172,7 @@ export function JobDetailsDrawer({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
-        className="left-auto right-0 top-0 flex h-dvh max-h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-y-0 border-r-0 bg-card p-0 shadow-sm sm:max-w-none [&_button>svg]:size-4"
+        className="left-auto right-0 top-0 flex h-dvh max-h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-y-0 border-r-0 bg-card p-0 font-sans text-sm shadow-sm sm:max-w-none"
         overlayClassName="bg-black/15"
         showCloseButton={false}
         style={{ width: full ? "100vw" : `min(${width}px, 100vw)` }}
@@ -192,63 +212,66 @@ export function JobDetailsDrawer({
         ) : null}
         <header className="flex h-[52px] shrink-0 items-center justify-between border-b px-4">
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" className="size-8" aria-label={t("Previous job")} disabled={index <= 0}
-              onClick={() => step(-1)}><ChevronLeft /></Button>
+            <Button variant="ghost" size="icon" className={cn("size-8", iconButton)} aria-label={t("Previous job")} disabled={index <= 0}
+              onClick={() => step(-1)}><ChevronLeft className={actionIcon} /></Button>
             <span className="min-w-12 text-center text-xs text-muted-foreground tabular-nums">
               {index >= 0 ? `${index + 1} / ${count}` : t("Outside this page")}
             </span>
-            <Button variant="ghost" size="icon" className="size-8" aria-label={t("Next job")} disabled={index < 0 || index + 1 >= count}
-              onClick={() => step(1)}><ChevronRight /></Button>
+            <Button variant="ghost" size="icon" className={cn("size-8", iconButton)} aria-label={t("Next job")} disabled={index < 0 || index + 1 >= count}
+              onClick={() => step(1)}><ChevronRight className={actionIcon} /></Button>
           </div>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" className="size-8" aria-label={t(full ? "Exit full screen" : "Full screen")}
-              onClick={() => setFull(!full)}>{full ? <Minimize /> : <Maximize />}</Button>
-            <Button variant="ghost" size="icon" className="size-8" aria-label={t("Close")} onClick={onClose}><X /></Button>
+            <Button variant="ghost" size="icon" className={cn("size-8", iconButton)} aria-label={t(full ? "Exit full screen" : "Full screen")}
+              onClick={() => setFull(!full)}>{full ? <Minimize className={actionIcon} /> : <Maximize className={actionIcon} />}</Button>
+            <Button variant="ghost" size="icon" className={cn("size-8", iconButton)} aria-label={t("Close")} onClick={onClose}><X className={actionIcon} /></Button>
           </div>
         </header>
 
         <div className="shrink-0 space-y-3 px-6 pt-4 pb-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="min-w-0 text-xl font-bold break-all">{detail?.name ?? job.name}</h2>
+              <h2 className="min-w-0 text-xl font-bold tracking-[-0.01em] text-secondary-foreground wrap-anywhere">{detail?.name ?? job.name}</h2>
               {stateStyle ? <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold", stateStyle[1])}>
-                <span aria-hidden className={cn("size-1.5 rounded-full bg-current", state === "RUNNING" && "motion-safe:animate-pulse")} />
+                <span aria-hidden className={cn("size-1.5 rounded-full", stateStyle[2] ?? "bg-current")} />
                 {t(stateStyle[0])}
               </span> : null}
             </div>
             {timing ? (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
-                <JobRunDuration job={timing} now={now} />
-                {start && detail?.finishedAt ? <span>{formatDate(start, true)} → {formatDate(detail.finishedAt, true)}</span> : null}
-                {detail?.createdAt ? <span>{formatDate(detail.createdAt)}</span> : null}
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 tabular-nums">
+                <span className="font-semibold text-secondary-foreground"><JobRunDuration job={timing} now={now} /></span>
+                {[timeRange, metaDate].filter(Boolean).map((value, index) => (
+                  <span key={index} className="inline-flex items-baseline gap-2">
+                    <span aria-hidden="true">·</span>{value}
+                  </span>
+                ))}
               </div>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {onOpenLogs ? <Button size="sm" className="h-8" onClick={() => onOpenLogs(job)}><FileText />{t("View logs")}</Button> : null}
+            {onOpenLogs ? <Button size="sm" className="h-8" onClick={() => onOpenLogs(job)}><FileText className={actionIcon} />{t("View logs")}</Button> : null}
             {onRerun && detail && (state === "FAILED" || state === "CANCELLED") ? (
               <Button size="sm" variant="outline" className="h-8" disabled={rerunPending || (!job.sourceRequest && !spark)}
-                onClick={() => onRerun(job, detail)}><Play />{t("Rerun")}</Button>
+                onClick={() => onRerun(job, detail)}><Play className={cn(actionIcon, "text-muted-foreground")} />{t("Rerun")}</Button>
             ) : null}
             <Button size="sm" variant="outline" className="h-8" aria-label={t("Copy Job ID")}
-              onClick={() => void copy(job.id, "Job ID copied.")}><Copy />{t("Copy ID")}</Button>
-            {state === "RUNNING" ? (
-              <Button size="sm" variant="outline" className="h-8 text-red-800" disabled={cancel.isPending}
-                onClick={() => setConfirm(true)}>{t("Kill")}</Button>
-            ) : null}
+              onClick={() => void copy(job.id, "Job ID copied.")}><Copy className={cn(actionIcon, "text-muted-foreground")} />{t("Copy ID")}</Button>
             <Popover>
               <PopoverTrigger asChild>
-                <Button size="icon" variant="outline" className="size-8" aria-label={t("More actions")}><Ellipsis /></Button>
+                <Button size="icon" variant="outline" className={cn("size-8", iconButton)} aria-label={t("More actions")}><Ellipsis className={actionIcon} /></Button>
               </PopoverTrigger>
               <PopoverContent align="end" className="w-auto p-1">
                 <Button variant="ghost" size="sm" className="min-h-7" disabled={!account || downloading}
-                  onClick={() => void download()}><Download />{t("Download JSON")}</Button>
+                  onClick={() => void download()}><Download className={cn(actionIcon, "text-muted-foreground")} />{t("Download JSON")}</Button>
               </PopoverContent>
             </Popover>
+            {state === "RUNNING" ? (
+              <Button size="sm" variant="outline" className="ml-auto h-8 border-red-200 text-red-800 hover:bg-red-50 hover:text-red-800"
+                disabled={cancel.isPending} onClick={() => setConfirm(true)}>{t("Kill")}</Button>
+            ) : null}
           </div>
           {state === "FAILED" ? (
             <section aria-label={t("Failure Reason")} className="flex gap-2.5 rounded-[10px] border border-red-200! bg-red-50 p-3">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-red-800" />
+              <TriangleAlert className={cn(actionIcon, "mt-0.5 text-red-800")} />
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-red-800">
                   {detail?.failureReason ? <code>{detail.failureReason}</code> : null}
@@ -257,7 +280,7 @@ export function JobDetailsDrawer({
                 <p className="text-sm break-words">{detail?.stateDetails ?? t("AWS did not return failure details.")}</p>
                 {onOpenLogs ? (
                   <Button variant="link" size="sm" className="h-7 p-0 text-red-800" onClick={() => onOpenLogs(job, "driver")}>
-                    {t("View driver logs")}<ArrowRight />
+                    {t("View driver logs")}<ArrowRight className={inlineIcon} />
                   </Button>
                 ) : null}
               </div>
@@ -266,10 +289,10 @@ export function JobDetailsDrawer({
         </div>
 
         <Tabs value={tab} onValueChange={changeTab} className="flex min-h-0 flex-1 flex-col">
-          <TabsList aria-label={t("Job details")} className="mx-6 h-11 shrink-0 justify-start gap-3 overflow-x-auto rounded-none border-b bg-transparent p-0">
+          <TabsList aria-label={t("Job details")} className="mx-6 h-11 shrink-0 justify-start gap-5 overflow-x-auto rounded-none border-b bg-transparent p-0">
             {tabs.map(([key, label]) => (
               <TabsTrigger key={key} value={key}
-                className="h-full shrink-0 rounded-none border-b-2 border-b-transparent! px-1 text-xs data-[state=active]:border-b-primary! data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none">
+                className="h-full shrink-0 rounded-none border-b-2 border-b-transparent! px-0 text-sm transition-none data-[state=active]:border-b-primary! data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none">
                 {t(label)}
               </TabsTrigger>
             ))}
@@ -283,8 +306,8 @@ export function JobDetailsDrawer({
               </div>
             ) : null}
             {detail ? <>
-              <TabsContent value="overview" className="mt-0 space-y-4">
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+              <TabsContent value="overview" className="mt-0 space-y-6">
+                <dl className="grid grid-cols-2 gap-x-5 gap-y-2 text-sm">
                   <Field label={t("Created Time")} value={formatDate(detail.createdAt)} />
                   <Field label={t("Started")} value={formatDate(start)} />
                   <Field label={t("Finished")} value={formatDate(detail.finishedAt)} />
@@ -297,37 +320,55 @@ export function JobDetailsDrawer({
                 </dl>
                 {state !== "FAILED" && detail.stateDetails ? <dl className="text-sm"><Field label={t("State Details")} value={detail.stateDetails} /></dl> : null}
                 {entryFile ? (
-                  <section className="space-y-2 rounded-lg border bg-muted/50 p-3">
-                    <h3 className="text-sm font-semibold">{t("Entry file")}</h3>
+                  <section className={cn(detailCard, "space-y-1")}>
+                    <h3 className="text-xs font-normal text-muted-foreground">{t("Entry file")}</h3>
                     {entryFile}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-1 text-xs text-muted-foreground">
-                  <span>{t("{args} entry arguments · {files} py-files", { args: args.length, files: options.pyFiles.length })}</span>
-                      <Button variant="link" size="sm" className="h-7 p-0" onClick={() => changeTab("parameters")}>
-                        {t("View parameters")}<ArrowRight />
+                    <div className="flex flex-wrap items-center gap-x-2 border-t pt-1 text-xs text-muted-foreground">
+                      {parameterCounts.length > 0 ? <span>{parameterCounts.join(" · ")}</span> : null}
+                      <Button variant="link" size="sm" className="ml-auto h-7 p-0" onClick={() => changeTab("parameters")}>
+                        {t("View parameters")}<ArrowRight className={inlineIcon} />
                       </Button>
                     </div>
                   </section>
                 ) : null}
               </TabsContent>
-              <TabsContent value="parameters" className="mt-0 space-y-4">
+              <TabsContent value="parameters" className="mt-0 space-y-6">
                 {sqlParameters ? (
                   <Section title={t("Spark SQL parameters")} count={1}>
-                    <div className="flex items-center gap-2 rounded-lg border bg-muted/50 p-3">
-                      <code className="min-w-0 flex-1 text-xs break-all whitespace-pre-wrap">{sqlParameters}</code>
+                    <div className={cn(detailCard, "flex items-center gap-2")}>
+                      <code className="min-w-0 flex-1 font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">{sqlParameters}</code>
                       {copyIcon(sqlParameters, t("Copy {field}", { field: t("Spark SQL parameters") }))}
                     </div>
                   </Section>
                 ) : entryFile ? (
                   <>
                     <Section title={t("Entry file")} count={1}>
-                      <div className="rounded-lg border bg-muted/50 p-3">{entryFile}</div>
+                      <div className={detailCard}>{entryFile}</div>
                     </Section>
                     <ValueList label={t("Entry arguments")} values={args} numbered copyIcon={copyIcon} />
                     <ValueList label="--py-files" values={options.pyFiles} copyIcon={copyIcon} />
-                    {spark.sparkSubmitParameters ? <details className="rounded-lg border p-3">
-                      <summary className="min-h-7 cursor-pointer text-sm font-medium">{t("Spark submit parameters")}</summary>
-                      <code className="text-xs break-all whitespace-pre-wrap">{spark.sparkSubmitParameters}</code>
-                    </details> : null}
+                    {submitParameters && options.lines.length > 0 ? (
+                      <details className={cn(detailCard, "py-2")}>
+                        <summary className="min-h-7 cursor-pointer text-sm leading-7 text-muted-foreground hover:text-foreground">
+                          {t("Spark submit parameters")}
+                        </summary>
+                        <div className="border-t pb-1">
+                          <ul className="divide-y">
+                            {options.lines.map((line, index) => (
+                              <li key={index} className="py-2">
+                                <code className="block font-mono text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap">{line}</code>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="flex justify-end border-t pt-1">
+                            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                              onClick={() => void copy(submitParameters)}>
+                              <Copy className={inlineIcon} />{t("Copy original parameters")}
+                            </Button>
+                          </div>
+                        </div>
+                      </details>
+                    ) : null}
                   </>
                 ) : <p className="text-sm text-muted-foreground">{t("AWS did not return a Spark submit entry file.")}</p>}
               </TabsContent>
@@ -389,16 +430,16 @@ export function JobDetailsDrawer({
 function Field({ label, value, code, action }: { label: string; value?: string | number; code?: boolean; action?: ReactNode }) {
   if (value == null || value === "") return null;
   return <div className="min-w-0">
-    <dt className="mb-1 text-xs text-muted-foreground">{label}</dt>
-    <dd className="flex min-h-6 items-center gap-1">
-      <span className={cn("min-w-0 break-all", code && "font-mono text-xs")}>{value}</span>{action}
+    <dt className="text-xs text-muted-foreground">{label}</dt>
+    <dd className="flex min-h-5 items-center gap-1">
+      <span className={cn("min-w-0 wrap-anywhere", code && "font-mono text-[13px]")}>{value}</span>{action}
     </dd>
   </div>;
 }
 
 function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   return <section className="space-y-2">
-    <h3 className="flex items-center gap-2 text-sm font-semibold">{title}
+    <h3 className="flex items-center gap-2 text-xs font-normal text-muted-foreground">{title}
       <span className="rounded-md bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{count}</span>
     </h3>
     {children}
@@ -412,11 +453,11 @@ function ValueList({ label, values, numbered, copyIcon }: {
   if (!values.length) return null;
   const List = numbered ? "ol" : "ul";
   return <Section title={label} count={values.length}>
-    <List className="divide-y overflow-hidden rounded-lg border">
+    <List className="divide-y overflow-hidden rounded-[10px] border">
       {values.map((value, index) => <li key={index} className="flex min-h-9 items-center gap-2 px-2">
         {numbered ? <span className="min-w-5 rounded bg-muted text-center text-xs">{index + 1}</span>
-          : <FileText className="size-4 shrink-0 text-muted-foreground" />}
-        <code className="min-w-0 flex-1 py-1 text-xs break-all whitespace-pre-wrap">{value}</code>
+          : <FileText className={cn(inlineIcon, "text-muted-foreground")} />}
+        <code className="min-w-0 flex-1 py-1 font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">{value}</code>
         {copyIcon(value, t("Copy item {number}", { number: index + 1 }))}
       </li>)}
     </List>
@@ -436,8 +477,8 @@ function ConfigurationTable({ entries }: { entries: [string, string][] }) {
       <TableHeader><TableRow><TableHead>{t("Key")}</TableHead><TableHead>{t("Value")}</TableHead></TableRow></TableHeader>
       <TableBody>
         {filtered.map(([key, value], index) => (
-          <TableRow key={index}><TableCell className="font-mono text-xs break-all whitespace-normal">{key}</TableCell>
-            <TableCell className="font-mono text-xs break-all whitespace-pre-wrap">{value}</TableCell></TableRow>
+          <TableRow key={index}><TableCell className="font-mono text-[13px] wrap-anywhere whitespace-normal">{key}</TableCell>
+            <TableCell className="font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">{value}</TableCell></TableRow>
         ))}
       </TableBody>
     </Table>
@@ -453,12 +494,12 @@ function RawJson({ raw, onCopy }: { raw: string; onCopy: (raw: string) => void }
   return <div className="space-y-2">
     <div className="flex items-center gap-2">
       <Input type="search" aria-label={t("Search JSON")} placeholder={t("Search JSON")} value={search} onChange={(event) => setSearch(event.target.value)} />
-      <Button variant="outline" size="sm" onClick={() => onCopy(raw)}><Copy />{t("Copy JSON")}</Button>
+      <Button variant="outline" size="sm" onClick={() => onCopy(raw)}><Copy className={cn(actionIcon, "text-muted-foreground")} />{t("Copy JSON")}</Button>
     </div>
     {search ? <p role="status" className="text-xs text-muted-foreground">{t("{count} matches", { count: (parts.length - 1) / 2 })}</p> : null}
-    <details open className="rounded-lg border bg-muted/50 p-3">
+    <details open className={detailCard}>
       <summary className="min-h-7 cursor-pointer text-sm font-medium">DescribeJobRun</summary>
-      <pre className="font-mono text-xs break-all whitespace-pre-wrap">
+      <pre className="font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">
         {parts.map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : <Fragment key={index}>{part}</Fragment>)}
       </pre>
     </details>

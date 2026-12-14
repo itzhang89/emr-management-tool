@@ -448,6 +448,7 @@ describe("JobHistoryPage", () => {
     const user = userEvent.setup();
     const onOpenSubmit = vi.fn();
     const onOpenS3 = vi.fn();
+    const sparkSubmitParameters = '--conf "spark.example=two words --literal" --py-files=s3://bucket/a.py,s3://bucket/b.py --verbose --executor-memory 4g';
     jobs = jobs.map(job => job.id === "job-failed" ? { ...job, sourceRequest: undefined } : job);
     describedJob = {
       name: "failed-etl",
@@ -459,7 +460,7 @@ describe("JobHistoryPage", () => {
       jobDriver: { sparkSubmitJobDriver: {
         entryPoint: "s3://bucket/script.py",
         entryPointArguments: ["previous date"],
-        sparkSubmitParameters: '--conf "spark.example=two words" --py-files=s3://bucket/a.py,s3://bucket/b.py'
+        sparkSubmitParameters
       }}
     };
     renderJobHistoryPage({ onOpenSubmit, onOpenS3 });
@@ -471,8 +472,21 @@ describe("JobHistoryPage", () => {
     expect(onOpenS3).toHaveBeenCalledWith("s3://bucket/script.py");
     await user.keyboard("2");
     expect(within(drawer).getByText("s3://bucket/b.py")).toBeInTheDocument();
+    const summary = within(drawer).getByText("Spark submit parameters");
+    const disclosure = summary.closest("details")!;
+    expect(disclosure).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(disclosure).toHaveAttribute("open");
+    expect(within(disclosure).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      '--conf "spark.example=two words --literal"',
+      "--py-files=s3://bucket/a.py,s3://bucket/b.py",
+      "--verbose",
+      "--executor-memory 4g"
+    ]);
+    await user.click(within(disclosure).getByRole("button", { name: "Copy original parameters" }));
+    expect(await navigator.clipboard.readText()).toBe(sparkSubmitParameters);
     await user.keyboard("3");
-    expect(within(drawer).getByText("two words")).toBeInTheDocument();
+    expect(within(drawer).getByText("two words --literal")).toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: "Rerun" }));
     expect(onOpenSubmit).toHaveBeenCalledOnce();
     expect(describeJobRun).not.toHaveBeenCalled();
@@ -480,7 +494,7 @@ describe("JobHistoryPage", () => {
     expect(useSessionStore.getState().pendingSourceSubmit?.payload.jobDriver.sparkSubmitJobDriver).toEqual({
       entryPoint: "s3://bucket/script.py",
       entryPointArguments: ["previous date"],
-      sparkSubmitParameters: '--conf "spark.example=two words" --py-files=s3://bucket/a.py,s3://bucket/b.py'
+      sparkSubmitParameters
     });
   });
 

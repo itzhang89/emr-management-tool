@@ -7,19 +7,35 @@ export function sparkSqlParameters(driver: unknown) {
 }
 
 export function parseSparkSubmitOptions(parameters = "") {
-  const words = Array.from(parameters.matchAll(/(?:[^\s"'\\]|\\.|"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*')+/g), ([word]) =>
-    word.replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/g, (_, double, single, escaped) =>
-      double?.replace(/\\(["\\])/g, "$1") ?? single ?? escaped));
+  // Keep the original shell spelling for display and decode only the values used by the other tabs.
+  const tokens = Array.from(parameters.matchAll(/(?:[^\s"'\\]|\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'|["'\\][\s\S]*)+/g));
+  const isOption = (token: string) => /^--?[a-z][\w-]*(?:=|$)/i.test(token);
+  const decode = (token: string) => token.replace(/"((?:[^"\\]|\\[\s\S])*)"|'([^']*)'|\\([\s\S])/g,
+    (_, double, single, escaped) => double?.replace(/\\(["\\])/g, "$1") ?? single ?? escaped);
+  const lines: string[] = [];
   const pyFiles: string[] = [];
   const conf: [string, string][] = [];
-  for (let i = 0; i < words.length; i += 1) {
-    const word = words[i]!;
-    const separator = word.indexOf("=");
-    const name = separator < 0 ? word : word.slice(0, separator);
+  let lineStart = tokens[0]?.index ?? 0;
+  let afterOptionTerminator = false;
+  for (const [index, token] of tokens.entries()) {
+    const raw = token[0];
+    if (afterOptionTerminator) continue;
+    if (raw === "--" || isOption(raw)) {
+      const previous = tokens[index - 1];
+      if (previous) lines.push(parameters.slice(lineStart, previous.index + previous[0].length));
+      lineStart = token.index;
+    }
+    if (raw === "--") {
+      afterOptionTerminator = true;
+      continue;
+    }
+    const separator = raw.indexOf("=");
+    const name = separator < 0 ? raw : raw.slice(0, separator);
     if (name !== "--conf" && name !== "--py-files") continue;
-    const argument = separator < 0 ? words[i + 1] : word.slice(separator + 1);
-    if (!argument || argument.startsWith("--")) continue;
-    if (separator < 0) i += 1;
+    const next = tokens[index + 1]?.[0];
+    const argument = separator >= 0 ? decode(raw.slice(separator + 1)) :
+      next && next !== "--" && !isOption(next) ? decode(next) : undefined;
+    if (!argument) continue;
     if (name === "--py-files") {
       pyFiles.push(...argument.split(",").map((path) => path.trim()).filter(Boolean));
     } else {
@@ -27,7 +43,9 @@ export function parseSparkSubmitOptions(parameters = "") {
       if (equals > 0) conf.push([argument.slice(0, equals), argument.slice(equals + 1)]);
     }
   }
-  return { pyFiles, conf };
+  const last = tokens.at(-1);
+  if (last) lines.push(parameters.slice(lineStart, last.index + last[0].length));
+  return { lines, pyFiles, conf };
 }
 
 export function configurationEntries(value: unknown, spark: [string, string][] = []): [string, string][] {

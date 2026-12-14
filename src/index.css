@@ -1,7 +1,19 @@
 @import "tailwindcss";
 @import "react-day-picker/style.css";
 
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./assets/fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+}
+
 @theme {
+  --animate-job-running: job-running 1.8s ease-in-out infinite;
+  @keyframes job-running {
+    50% { opacity: 0.55; }
+  }
+
   --color-background: hsl(210 40% 98%);
   --color-foreground: hsl(222.2 84% 4.9%);
   --color-card: hsl(0 0% 100%);
