@@ -282,7 +282,17 @@ pub async fn get_job_log_configuration(
     {
         return Ok(configuration);
     }
-    fetch_job_for_action(&app, &pool, Some(account.id), &id, &cluster_id, None).await
+    fetch_job_log_configuration(&app, &pool, &account.id, &id, &cluster_id).await
+}
+
+pub(crate) async fn fetch_job_log_configuration(
+    app: &AppHandle,
+    pool: &sqlx::SqlitePool,
+    account_id: &str,
+    id: &str,
+    cluster_id: &str,
+) -> AppResult<JobLogConfiguration> {
+    fetch_job_for_action(app, pool, Some(account_id.to_owned()), id, cluster_id, None).await
 }
 
 fn job_action_ids(request: &JobRunRequest) -> AppResult<(String, String)> {

@@ -10,10 +10,11 @@ use tauri::AppHandle;
 use crate::aws::runtime::runtime_for_context;
 use crate::db::repository;
 use crate::error::{AppError, AppResult};
+use crate::mcp::log_destinations;
 use crate::mcp::tools::analyze_job_failure::{
     FoundJob, JobDataSource, JobRef, LogEvent, LogObject,
 };
-use crate::models::{AwsCommandContext, JobRunSummary};
+use crate::models::{AwsAccount, AwsCommandContext, JobLogConfiguration, JobRunSummary};
 
 /// Bounded pagination, matching the limit the app uses elsewhere so a huge
 /// account cannot loop forever.
@@ -78,17 +79,64 @@ fn job_ref_from_summary(job: &JobRunSummary) -> JobRef {
         failure_reason: describe.and_then(|d| d.failure_reason.clone()),
         state_details: describe.and_then(|d| d.state_details.clone()),
         release_label: describe.and_then(|d| d.release_label.clone()),
-        configuration_overrides: describe.and_then(|d| d.configuration_overrides.clone()),
+        log_destinations: log_destinations::resolve(
+            &job.id,
+            &job.virtual_cluster_id,
+            describe.and_then(|details| details.configuration_overrides.as_ref()),
+        ),
     }
+}
+
+async fn resolve_cached_job(
+    pool: &sqlx::SqlitePool,
+    account: &AwsAccount,
+    summary: &JobRunSummary,
+    fetch_configuration: impl std::future::Future<Output = AppResult<JobLogConfiguration>>,
+) -> JobRef {
+    let mut job = job_ref_from_summary(summary);
+    if !job.log_destinations.is_empty() || job.virtual_cluster_id.is_empty() {
+        return job;
+    }
+
+    let resolve = |config: &JobLogConfiguration| {
+        log_destinations::resolve_monitoring(
+            &summary.id,
+            &summary.virtual_cluster_id,
+            config.s3_log_uri.as_deref(),
+            config.cloud_watch_log_group_name.as_deref(),
+            config.cloud_watch_log_stream_name_prefix.as_deref(),
+        )
+    };
+    if let Ok(Some(config)) =
+        repository::get_job_log_configuration(pool, account, &job.virtual_cluster_id, &job.id).await
+    {
+        job.log_destinations = resolve(&config);
+        if !job.log_destinations.is_empty() {
+            return job;
+        }
+    }
+
+    // Terminal history rows can lack monitoring settings too. The live lookup
+    // bypasses that history and refreshes the separate log configuration cache.
+    match fetch_configuration.await {
+        Ok(config) => job.log_destinations = resolve(&config),
+        Err(error) => crate::diagnostics::append_log_line(
+            "WARN",
+            &format!(
+                "mcp find_job: could not retrieve log configuration for job {} in account {}: {error}",
+                job.id, account.id
+            ),
+        ),
+    }
+    job
 }
 
 impl JobDataSource for AppJobDataSource {
     /// Locate a job by id across every configured account, active account first.
     ///
-    /// For each account: check the app's local job-history cache, then enumerate
-    /// that account's virtual clusters (all states, so TERMINATED clusters are
-    /// searched too) and `DescribeJobRun` each one. The first hit wins and is
-    /// cached in job_history.
+    /// For each account, use the job history first and fetch missing monitoring
+    /// settings directly from the known cluster. On a history miss, enumerate
+    /// all virtual clusters, including terminated ones, and describe the job.
     ///
     /// Account/credential errors are logged and skipped rather than aborting the
     /// search, so one misconfigured account can't block lookup in the others.
@@ -113,8 +161,19 @@ impl JobDataSource for AppJobDataSource {
             .await
             {
                 if let Some(job) = history.into_iter().find(|job| job.id == job_id) {
+                    let resolved = resolve_cached_job(&pool, &account, &job, async {
+                        crate::commands::emr::fetch_job_log_configuration(
+                            self.handle()?,
+                            &pool,
+                            &account.id,
+                            &job.id,
+                            &job.virtual_cluster_id,
+                        )
+                        .await
+                    })
+                    .await;
                     return Ok(FoundJob {
-                        job: job_ref_from_summary(&job),
+                        job: resolved,
                         account_id: Some(account.id.clone()),
                         account_name: Some(account.name.clone()),
                         region: Some(account.region.clone()),
@@ -172,21 +231,11 @@ impl JobDataSource for AppJobDataSource {
                 let Some(job_run) = response.job_run() else {
                     continue;
                 };
-                let mut job = crate::commands::emr::map_job_run(
+                let job = crate::commands::emr::map_job_run(
                     job_run,
                     Some(account.id.clone()),
                     Some(account.region.clone()),
                 );
-                // Enrich with the monitoring config, which is what resolves the
-                // job's S3/CloudWatch log destinations.
-                if let Some(overrides) = job_run
-                    .configuration_overrides()
-                    .and_then(crate::commands::emr::map_configuration_overrides)
-                {
-                    if let Some(details) = &mut job.describe_details {
-                        details.configuration_overrides = Some(overrides);
-                    }
-                }
                 repository::upsert_job_history(&pool, &job).await?;
                 return Ok(FoundJob {
                     job: job_ref_from_summary(&job),
@@ -447,17 +496,8 @@ mod tests {
         );
     }
 
-    /// A job-history row carries its monitoring config inside
-    /// `describeDetails.configurationOverrides`; the tools resolve log
-    /// destinations from exactly that field, so the projection must preserve it.
-    #[test]
-    fn projects_a_job_summary_into_a_job_ref() {
-        let overrides = serde_json::json!({
-            "monitoringConfiguration": {
-                "s3MonitoringConfiguration": {"logUri": "s3://bucket/logs/"}
-            }
-        });
-        let summary = JobRunSummary {
+    fn job_summary() -> JobRunSummary {
+        JobRunSummary {
             id: "job-1".to_string(),
             name: "nightly".to_string(),
             state: "FAILED".to_string(),
@@ -482,17 +522,111 @@ mod tests {
                 retry_max_attempts: None,
                 retry_current_attempt_count: None,
                 job_driver: None,
-                configuration_overrides: Some(overrides.clone()),
+                configuration_overrides: Some(serde_json::json!({
+                    "monitoringConfiguration": {
+                        "s3MonitoringConfiguration": {"logUri": "s3://bucket/logs/"}
+                    }
+                })),
             }),
-        };
+        }
+    }
 
-        let job = job_ref_from_summary(&summary);
+    #[test]
+    fn projects_a_job_summary_into_a_job_ref() {
+        let job = job_ref_from_summary(&job_summary());
         assert_eq!(job.id, "job-1");
         assert_eq!(job.state, "FAILED");
         assert_eq!(job.virtual_cluster_id, "vc-1");
         assert_eq!(job.failure_reason.as_deref(), Some("USER_ERROR"));
         assert_eq!(job.state_details.as_deref(), Some("pod failed"));
         assert_eq!(job.release_label.as_deref(), Some("emr-7.2.0-latest"));
-        assert_eq!(job.configuration_overrides, Some(overrides));
+        let s3 = job.log_destinations.s3.unwrap();
+        assert_eq!(s3.bucket, "bucket");
+        assert_eq!(s3.prefix, "logs/vc-1/jobs/job-1/");
+    }
+
+    #[tokio::test]
+    async fn fetches_missing_log_configuration_for_a_cached_terminal_job() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        repository::migrate(&pool).await.unwrap();
+        let account: AwsAccount = serde_json::from_value(serde_json::json!({
+            "id": "acct-1",
+            "name": "test",
+            "region": "us-east-1",
+            "accessKeyIdMasked": "",
+            "isActive": true,
+            "createdAt": "2026-08-01T00:00:00Z",
+            "updatedAt": "2026-08-01T00:00:00Z"
+        }))
+        .unwrap();
+        repository::upsert_aws_account(&pool, &account)
+            .await
+            .unwrap();
+
+        let summary = job_summary();
+        resolve_cached_job(&pool, &account, &summary, async {
+            panic!("a usable history entry should skip the live describe");
+        })
+        .await;
+
+        let summary = JobRunSummary {
+            describe_details: None,
+            ..summary
+        };
+        // An existing, empty log-cache row must also trigger the live describe.
+        let empty = JobLogConfiguration {
+            name: summary.name.clone(),
+            s3_log_uri: None,
+            cloud_watch_log_group_name: None,
+            cloud_watch_log_stream_name_prefix: None,
+        };
+        repository::upsert_job_log_configuration(
+            &pool,
+            &account,
+            &summary.virtual_cluster_id,
+            &summary.id,
+            &empty,
+        )
+        .await
+        .unwrap();
+        let configuration = JobLogConfiguration {
+            name: summary.name.clone(),
+            s3_log_uri: Some("s3://logs/jobs".to_owned()),
+            cloud_watch_log_group_name: Some("/custom/jobs".to_owned()),
+            cloud_watch_log_stream_name_prefix: Some("daily".to_owned()),
+        };
+        let job = resolve_cached_job(&pool, &account, &summary, async {
+            Ok(configuration.clone())
+        })
+        .await;
+        assert_eq!(job.state, "FAILED");
+        let s3 = job.log_destinations.s3.as_ref().unwrap();
+        assert_eq!(s3.bucket, "logs");
+        assert_eq!(s3.prefix, "jobs/vc-1/jobs/job-1/");
+        let cloud_watch = job.log_destinations.cloud_watch.as_ref().unwrap();
+        assert_eq!(cloud_watch.log_group_name, "/custom/jobs");
+        assert_eq!(
+            cloud_watch.stream_name_prefix.as_deref(),
+            Some("daily/vc-1/jobs/job-1/")
+        );
+
+        repository::upsert_job_log_configuration(
+            &pool,
+            &account,
+            &summary.virtual_cluster_id,
+            &summary.id,
+            &configuration,
+        )
+        .await
+        .unwrap();
+        let cached = resolve_cached_job(&pool, &account, &summary, async {
+            panic!("a usable log-cache entry should skip the live describe");
+        })
+        .await;
+        assert_eq!(cached.log_destinations, job.log_destinations);
     }
 }

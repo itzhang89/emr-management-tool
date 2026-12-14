@@ -143,11 +143,7 @@ pub async fn find_job<S: JobDataSource>(
     let found = source.find_job(&normalized).await?;
     let job = found.job;
 
-    let destinations = crate::mcp::log_destinations::resolve(
-        &job.id,
-        &job.virtual_cluster_id,
-        job.configuration_overrides.as_ref(),
-    );
+    let destinations = job.log_destinations;
 
     Ok(FindJobResult {
         id: job.id,

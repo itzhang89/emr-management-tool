@@ -50,8 +50,7 @@ pub struct JobRef {
     pub failure_reason: Option<String>,
     pub state_details: Option<String>,
     pub release_label: Option<String>,
-    /// Raw `configurationOverrides` JSON, used to resolve log destinations.
-    pub configuration_overrides: Option<serde_json::Value>,
+    pub log_destinations: log_destinations::JobLogDestinations,
 }
 
 /// A job located by id, plus which account it was found in.
@@ -632,46 +631,32 @@ async fn gather_log_evidence<S: JobDataSource>(
     log_type: &str,
     stream: &str,
 ) -> LogEvidence {
-    // Re-describe even when the account/cluster is known: local job-history rows
-    // written by a StartJobRun submission carry no describe details — their
-    // monitoring config only exists in AWS. Errors here are non-fatal; the
-    // conventional CloudWatch fallback still applies.
-    let described = if !virtual_cluster_id.is_empty() {
-        source
-            .describe_job(account_id, job_id_value, virtual_cluster_id)
-            .await
-            .ok()
-    } else {
-        source
-            .find_job(job_id_value)
-            .await
-            .ok()
-            .map(|found| found.job)
-    };
-
-    let configuration_overrides = described
-        .as_ref()
-        .and_then(|job| job.configuration_overrides.clone())
-        .or_else(|| job.configuration_overrides.clone());
+    let mut destinations = job.log_destinations.clone();
+    if destinations.is_empty() {
+        let described = if !virtual_cluster_id.is_empty() {
+            source
+                .describe_job(account_id, job_id_value, virtual_cluster_id)
+                .await
+                .ok()
+        } else {
+            source
+                .find_job(job_id_value)
+                .await
+                .ok()
+                .map(|found| found.job)
+        };
+        if let Some(job) = described {
+            destinations = job.log_destinations;
+        }
+    }
 
     // Mirror the Logs page: configured destinations win, otherwise fall back to
     // the conventional CloudWatch group naming.
-    let resolved = log_destinations::resolve(
-        job_id_value,
-        virtual_cluster_id,
-        configuration_overrides.as_ref(),
-    );
-    let has_configured_destination = resolved.cloud_watch.is_some() || resolved.s3.is_some();
-    let destinations = if has_configured_destination {
-        resolved
-    } else {
-        log_destinations::JobLogDestinations {
-            cloud_watch: Some(log_destinations::default_cloud_watch_destination(
-                job_id_value,
-            )),
-            s3: None,
-        }
-    };
+    if destinations.is_empty() {
+        destinations.cloud_watch = Some(log_destinations::default_cloud_watch_destination(
+            job_id_value,
+        ));
+    }
 
     // S3 is listed once and CloudWatch fetched once; the results are split into
     // controller (pod-level) and application (driver/executor) text rather than
@@ -971,12 +956,14 @@ mod tests {
         }
     }
 
-    fn s3_only_overrides() -> serde_json::Value {
-        serde_json::json!({
-            "monitoringConfiguration": {
-                "s3MonitoringConfiguration": {"logUri": "s3://my-log-bucket/path/"}
-            }
-        })
+    fn s3_only_destinations(job: &JobRef) -> log_destinations::JobLogDestinations {
+        log_destinations::resolve_monitoring(
+            &job.id,
+            &job.virtual_cluster_id,
+            Some("s3://my-log-bucket/path/"),
+            None,
+            None,
+        )
     }
 
     impl JobDataSource for Fake {
@@ -1124,7 +1111,7 @@ mod tests {
     #[tokio::test]
     async fn prefers_s3_logs_with_the_exact_ui_prefix() {
         let mut job = failed_job("job-s3");
-        job.configuration_overrides = Some(s3_only_overrides());
+        job.log_destinations = s3_only_destinations(&job);
         let mut fake = Fake::new(job);
         fake.s3_objects = vec![
             LogObject {
@@ -1180,7 +1167,7 @@ mod tests {
     #[tokio::test]
     async fn falls_back_to_cloud_watch_when_s3_yields_nothing() {
         let mut job = failed_job("job-cw");
-        job.configuration_overrides = Some(s3_only_overrides());
+        job.log_destinations = s3_only_destinations(&job);
         let mut fake = Fake::new(job);
         fake.s3_objects = Vec::new();
         fake.cloud_watch_events = vec![LogEvent {
@@ -1220,7 +1207,7 @@ mod tests {
     #[tokio::test]
     async fn probes_the_conventional_group_for_an_empty_s3_archive() {
         let mut job = failed_job("job-s3only");
-        job.configuration_overrides = Some(s3_only_overrides());
+        job.log_destinations = s3_only_destinations(&job);
         let mut fake = Fake::new(job);
         fake.cloud_watch_events = vec![LogEvent {
             message: "23/08/01 ERROR SparkContext: failed".to_string(),
@@ -1243,7 +1230,7 @@ mod tests {
     #[tokio::test]
     async fn returns_raw_logs_and_guidance_when_heuristics_find_nothing() {
         let mut job = failed_job("job-noev");
-        job.configuration_overrides = Some(s3_only_overrides());
+        job.log_destinations = s3_only_destinations(&job);
         let mut fake = Fake::new(job);
         fake.s3_objects = vec![LogObject {
             s3_key: "path/vc-1/jobs/job-noev/driver-stderr".to_string(),
@@ -1291,7 +1278,7 @@ mod tests {
     #[tokio::test]
     async fn collects_control_logs_as_controller_evidence() {
         let mut job = failed_job("job-ctl");
-        job.configuration_overrides = Some(s3_only_overrides());
+        job.log_destinations = s3_only_destinations(&job);
         let mut fake = Fake::new(job);
         fake.s3_objects = vec![
             LogObject {
@@ -1354,7 +1341,7 @@ mod tests {
     #[tokio::test]
     async fn reports_controller_causes_ahead_of_application_causes() {
         let mut job = failed_job("job-oomkill");
-        job.configuration_overrides = Some(s3_only_overrides());
+        job.log_destinations = s3_only_destinations(&job);
         let mut fake = Fake::new(job);
         fake.s3_objects = vec![LogObject {
             s3_key: "path/vc-1/jobs/job-oomkill/control-logs/job-oomkill-ab12c/stderr.gz"

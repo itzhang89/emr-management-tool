@@ -23,6 +23,12 @@ pub struct JobLogDestinations {
     pub s3: Option<S3Destination>,
 }
 
+impl JobLogDestinations {
+    pub fn is_empty(&self) -> bool {
+        self.cloud_watch.is_none() && self.s3.is_none()
+    }
+}
+
 /// Conventional EMR on EKS destination, used when a job has no monitoring
 /// configuration at all (logs then default to this CloudWatch group).
 pub fn default_cloud_watch_destination(job_id: &str) -> CloudWatchDestination {
@@ -94,53 +100,64 @@ pub fn resolve(
             .or_else(|| overrides.get("monitoring_configuration"))
     });
 
-    let mut destinations = JobLogDestinations::default();
     let Some(monitoring) = monitoring else {
-        return destinations;
+        return JobLogDestinations::default();
     };
 
     let cloud_watch_config = monitoring
         .get("cloudWatchMonitoringConfiguration")
         .or_else(|| monitoring.get("cloud_watch_monitoring_configuration"));
-    if let Some(config) = cloud_watch_config {
-        let log_group = config
-            .get("logGroupName")
-            .or_else(|| config.get("log_group_name"))
-            .and_then(|value| value.as_str())
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        if let Some(log_group) = log_group {
-            let stream_prefix = config
+    let log_group = cloud_watch_config
+        .and_then(|config| {
+            config
+                .get("logGroupName")
+                .or_else(|| config.get("log_group_name"))
+        })
+        .and_then(|value| value.as_str());
+    let stream_prefix = cloud_watch_config
+        .and_then(|config| {
+            config
                 .get("logStreamNamePrefix")
                 .or_else(|| config.get("log_stream_name_prefix"))
-                .and_then(|value| value.as_str());
-            destinations.cloud_watch = Some(CloudWatchDestination {
-                log_group_name: log_group.to_string(),
+        })
+        .and_then(|value| value.as_str());
+
+    let log_uri = monitoring
+        .get("s3MonitoringConfiguration")
+        .or_else(|| monitoring.get("s3_monitoring_configuration"))
+        .and_then(|config| config.get("logUri").or_else(|| config.get("log_uri")))
+        .and_then(|value| value.as_str());
+
+    resolve_monitoring(
+        job_id,
+        virtual_cluster_id,
+        log_uri,
+        log_group,
+        stream_prefix,
+    )
+}
+
+pub fn resolve_monitoring(
+    job_id: &str,
+    virtual_cluster_id: &str,
+    s3_log_uri: Option<&str>,
+    log_group: Option<&str>,
+    stream_prefix: Option<&str>,
+) -> JobLogDestinations {
+    JobLogDestinations {
+        s3: s3_log_uri.and_then(|uri| build_s3_log_prefix(uri, virtual_cluster_id, job_id)),
+        cloud_watch: log_group
+            .map(str::trim)
+            .filter(|group| !group.is_empty())
+            .map(|group| CloudWatchDestination {
+                log_group_name: group.to_owned(),
                 stream_name_prefix: Some(build_cloud_watch_stream_prefix(
                     stream_prefix,
                     virtual_cluster_id,
                     job_id,
                 )),
-            });
-        }
+            }),
     }
-
-    let s3_config = monitoring
-        .get("s3MonitoringConfiguration")
-        .or_else(|| monitoring.get("s3_monitoring_configuration"));
-    if let Some(config) = s3_config {
-        let log_uri = config
-            .get("logUri")
-            .or_else(|| config.get("log_uri"))
-            .and_then(|value| value.as_str())
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        if let Some(log_uri) = log_uri {
-            destinations.s3 = build_s3_log_prefix(log_uri, virtual_cluster_id, job_id);
-        }
-    }
-
-    destinations
 }
 
 #[cfg(test)]

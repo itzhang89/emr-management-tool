@@ -964,7 +964,7 @@ pub async fn active_aws_account(pool: &SqlitePool) -> AppResult<Option<AwsAccoun
         .find(|account| account.is_active))
 }
 
-async fn migrate(pool: &SqlitePool) -> AppResult<()> {
+pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
     for statement in [
         "create table if not exists application_templates (id text primary key, name text not null, payload text not null)",
         "create table if not exists resource_templates (id text primary key, name text not null, payload text not null)",
