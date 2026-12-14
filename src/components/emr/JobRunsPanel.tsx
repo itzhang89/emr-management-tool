@@ -1,7 +1,7 @@
 import { FileText, Play, Search, Skull, Sparkles, ZoomIn } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
+import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
@@ -356,9 +356,9 @@ export function JobRunsPanel({
       <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border"
         style={drawerJob ? { width: `max(0px, calc(100% - ${drawerWidth}px))` } : undefined}>
         <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto [container-type:size]">
-          <Table className="table-fixed" containerClassName="overflow-visible" style={tableStyle}
+          <Table className="table-fixed bg-card text-table tabular-nums" containerClassName="overflow-visible" style={tableStyle}
             aria-describedby={rowShortcuts ? shortcutHintId : undefined}>
-            <TableHeader className="sticky top-0 z-10 bg-card">
+            <TableHeader className="sticky top-0 z-10 bg-muted text-xs">
               <TableRow className="[&>th]:h-(--job-header-height) [&>th]:px-3">
                 <TableHead className={drawerJob ? drawerNameColumn : cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
                 <TableHead className={drawerJob ? drawerStateColumn : cn(stateColumn, "w-36")}>{t("State")}</TableHead>
@@ -398,14 +398,14 @@ export function JobRunsPanel({
                     <div className="truncate font-medium" title={job.name}>{job.name}</div>
                   </TableCell>
                   <TableCell className={drawerJob ? drawerStateColumn : stateColumn}>
-                    <JobStateBadge state={job.state} />
+                    <JobStateLabel state={job.state} />
                   </TableCell>
                   <TableCell className={drawerJob ? "hidden" : cn(createdColumn, "truncate")}>{new Date(job.createdAt).toLocaleString(localeTag(locale))}</TableCell>
                   <TableCell className={drawerJob ? drawerDurationColumn : durationColumn}>
                     <JobRunDuration job={job} now={now} average={averages.get(jobRunDurationGroup(job))} />
                   </TableCell>
                   <TableCell aria-label={job.name} className={drawerJob ? "hidden" : undefined}>
-                    <div className="flex flex-wrap items-center gap-1 [&>button]:h-7 [&>button]:gap-1 [&>button]:px-2 [&_svg]:size-4">
+                    <div className="flex flex-wrap items-center gap-1 [&>button]:text-table [&>button]:h-7 [&>button]:gap-1 [&>button]:px-2 [&_svg]:size-4">
                       {usesDrawer ? (
                         <Button variant="ghost" size="sm" aria-label={t("Job details")} aria-haspopup="dialog"
                           onClick={(event) => openDrawer(job, event.currentTarget)}>
@@ -582,18 +582,6 @@ export function JobRunsPanel({
         />
       ) : null}
     </div>
-  );
-}
-
-function JobStateBadge({ state }: { state: JobRunSummary["state"] }) {
-  return (
-    <Badge
-      variant={state === "FAILED" ? "destructive" : state === "RUNNING" ? "default" : "secondary"}
-      className="block w-fit max-w-full truncate"
-      title={state}
-    >
-      {state}
-    </Badge>
   );
 }
 

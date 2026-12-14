@@ -7,11 +7,11 @@ describe("pageNavigation", () => {
     expect(getPageIdByNavigationIndex(2)).toBe("submit");
     expect(getPageIdByNavigationIndex(3)).toBe("s3");
     expect(getPageIdByNavigationIndex(4)).toBe("glue");
-    expect(getPageIdByNavigationIndex(5)).toBe("ai");
-    expect(getPageIdByNavigationIndex(6)).toBe("secrets");
-    expect(getPageIdByNavigationIndex(7)).toBe("dashboard");
-    expect(getPageIdByNavigationIndex(8)).toBe("templates");
-    expect(getPageIdByNavigationIndex(9)).toBe("clusters");
+    expect(getPageIdByNavigationIndex(5)).toBe("secrets");
+    expect(getPageIdByNavigationIndex(6)).toBe("dashboard");
+    expect(getPageIdByNavigationIndex(7)).toBe("templates");
+    expect(getPageIdByNavigationIndex(8)).toBe("clusters");
+    expect(getPageIdByNavigationIndex(9)).toBe("ai");
     // Settings is last even though the sidebar pins it below the nav list: the
     // number shortcuts follow the source order, top to bottom.
     expect(getPageIdByNavigationIndex(10)).toBe("settings");
@@ -22,7 +22,7 @@ describe("pageNavigation", () => {
     expect(getNavigationIndex("history")).toBe(1);
     expect(getNavigationIndex("submit")).toBe(2);
     expect(getNavigationIndex("glue")).toBe(4);
-    expect(getNavigationIndex("ai")).toBe(5);
+    expect(getNavigationIndex("ai")).toBe(9);
     expect(getNavigationIndex("settings")).toBe(10);
   });
 

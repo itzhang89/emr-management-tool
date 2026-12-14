@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import type { JobState } from "@/types/domain";
 
 const quickStatuses = [
@@ -13,7 +14,7 @@ const quickStatuses = [
   { value: "failed", label: "Failed" },
   { value: "completed", label: "Succeeded" }
 ] as const;
-const activeStates: readonly JobState[] = ["PENDING", "SUBMITTED", "RUNNING"];
+export const activeStates: readonly JobState[] = ["PENDING", "SUBMITTED", "RUNNING"];
 
 export type HistoryStatus = typeof quickStatuses[number]["value"];
 
@@ -26,7 +27,11 @@ export function historyFilterStates(status: HistoryStatus): readonly JobState[] 
   }
 }
 
-export function JobHistoryStatusFilter({ status, onChange }: { status: HistoryStatus; onChange: (status: HistoryStatus) => void }) {
+export function JobHistoryStatusFilter({ status, counts, onChange }: {
+  status: HistoryStatus;
+  counts?: { active: number; failed: number };
+  onChange: (status: HistoryStatus) => void;
+}) {
   const t = useT();
   return (
     <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-md border p-0.5 text-xs" role="group" aria-label={t("Job state")}>
@@ -34,13 +39,26 @@ export function JobHistoryStatusFilter({ status, onChange }: { status: HistorySt
         <Button
           key={value}
           type="button"
-          variant={status === value ? "default" : "ghost"}
+          variant="ghost"
           size="sm"
-          className="h-7 px-1.5 text-xs"
+          className={cn(
+            "h-7 gap-1 px-1.5 text-table text-slate-600",
+            status === value && "bg-primary/10 font-semibold text-blue-700 hover:bg-primary/10 hover:text-blue-700"
+          )}
+          aria-label={t(label)}
+          aria-description={counts && (value === "active" || value === "failed") ? String(counts[value]) : undefined}
           aria-pressed={status === value}
           onClick={() => onChange(value)}
         >
           {t(label)}
+          {counts && (value === "active" || value === "failed") ? (
+            <span className={cn(
+              "min-w-4 rounded-md px-1 text-center text-[11px] font-semibold tabular-nums leading-4",
+              value === "active" ? "bg-blue-100 text-job-running" : "bg-red-100 text-job-failed"
+            )}>
+              {counts[value]}
+            </span>
+          ) : null}
         </Button>
       ))}
     </div>

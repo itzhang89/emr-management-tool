@@ -1,3 +1,4 @@
+import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import {
   ArrowRight, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, ExternalLink,
   FileText, Maximize, Minimize, Play, TriangleAlert, X
@@ -21,7 +22,7 @@ import { saveTextFile } from "@/services/fileDownload";
 import { configurationEntries, parseSparkSubmitOptions, sparkSqlParameters } from "@/services/jobDetailDisplay";
 import { parseS3ObjectUri } from "@/services/s3PathUtils";
 import { liveSparkSubmitDriver } from "@/services/startJobPayload";
-import type { AwsDescribedJobRun, JobRunSummary, JobState } from "@/types/domain";
+import type { AwsDescribedJobRun, JobRunSummary } from "@/types/domain";
 
 const tabs = [
   ["overview", "Overview"],
@@ -30,17 +31,6 @@ const tabs = [
   ["identity", "Permissions and identity"],
   ["json", "Raw JSON"]
 ] as const;
-
-const neutralState = "bg-secondary text-slate-600";
-const states: Record<JobState, [string, string, string?]> = {
-  PENDING: ["Pending", neutralState],
-  SUBMITTED: ["Submitted", neutralState],
-  RUNNING: ["Running", "bg-blue-50 text-[#1D4ED8]", "bg-blue-600 motion-safe:animate-job-running"],
-  COMPLETED: ["Success", "bg-emerald-50 text-emerald-800", "bg-emerald-600"],
-  FAILED: ["Failed", "bg-red-50 text-red-800", "bg-red-600"],
-  CANCEL_PENDING: ["Cancelling", neutralState],
-  CANCELLED: ["Cancelled", neutralState]
-};
 
 const actionIcon = "size-4 shrink-0 stroke-[1.75]";
 const inlineIcon = "size-3.5 shrink-0 stroke-[1.75]";
@@ -71,7 +61,6 @@ export function JobDetailsDrawer({
   const query = useDescribeJobRun(job.id, job.virtualClusterId);
   const detail = query.data;
   const state = detail?.state;
-  const stateStyle = state && states[state];
   const cancel = useCancelJobRun();
   const [tab, setTab] = useState<string>("overview");
   const [full, setFull] = useState(false);
@@ -241,10 +230,7 @@ export function JobDetailsDrawer({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="min-w-0 text-xl font-bold tracking-[-0.01em] text-secondary-foreground wrap-anywhere">{detail?.name ?? job.name}</h2>
-              {stateStyle ? <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold", stateStyle[1])}>
-                <span aria-hidden className={cn("size-1.5 rounded-full", stateStyle[2] ?? "bg-current")} />
-                {t(stateStyle[0])}
-              </span> : null}
+              {state ? <JobStateLabel state={state} pill /> : null}
             </div>
             {timing ? (
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 tabular-nums">

@@ -248,7 +248,6 @@ describe("AppShell", () => {
       "Submit Job",
       "S3 Browser",
       "DBHub",
-      "AI Assistant",
       "Secrets",
       "Dashboard",
       "Templates",
@@ -258,11 +257,14 @@ describe("AppShell", () => {
 
   // Settings hangs below the list that scrolls, so it holds its place as the
   // nav grows (a pinned DBHub connection is enough to scroll the list).
-  it("pins Settings at the sidebar's foot instead of inside the scrolling nav", () => {
+  it("pins AI Assistant and Settings at the sidebar's foot instead of inside the scrolling nav", () => {
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
 
     const navigation = screen.getByRole("navigation", { name: "Primary" });
+    expect(within(navigation).queryByRole("button", { name: "AI Assistant" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI Assistant" }).parentElement)
+      .toBe(screen.getByRole("button", { name: "Settings" }).parentElement);
     expect(within(navigation).queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
   });

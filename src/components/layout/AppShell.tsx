@@ -639,8 +639,8 @@ function renderNavButton({
       onPointerEnter={item.id === "dashboard" ? preloadDashboard : undefined}
       onFocus={item.id === "dashboard" ? preloadDashboard : undefined}
       className={cn(
-        "flex h-14 w-full items-center gap-3 overflow-hidden rounded-lg pr-3 pl-5 text-left text-sm transition-colors",
-        active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+        "flex h-14 [@media(max-height:860px)]:h-11 w-full items-center gap-3 overflow-hidden rounded-lg pr-3 pl-5 text-left text-sm transition-colors",
+        active ? "bg-primary/10 text-blue-700" : "text-slate-600 hover:bg-accent hover:text-accent-foreground"
       )}
       aria-label={t(item.label)}
       aria-current={active ? "page" : undefined}
@@ -648,8 +648,8 @@ function renderNavButton({
     >
       <Icon className="size-4 shrink-0" />
       <span className={cn(sidebarTextClass, "flex flex-col")} aria-hidden={sidebarCollapsed}>
-        <span className="truncate font-medium">{t(item.label)}</span>
-        <span className={cn("truncate text-xs", active ? "text-primary-foreground/80" : "text-muted-foreground")}>
+        <span className={cn("truncate", active ? "font-semibold" : "font-medium")}>{t(item.label)}</span>
+        <span className={cn("truncate text-xs", active ? "text-blue-700" : "text-muted-foreground")}>
           {t(item.description)}
         </span>
       </span>

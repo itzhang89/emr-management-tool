@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
 import {
-  historyFilterStates, JobHistoryStatusFilter, JobHistoryTimeFilter,
+  activeStates, historyFilterStates, JobHistoryStatusFilter, JobHistoryTimeFilter,
   type HistoryStatus, type HistoryTimeRange
 } from "@/components/emr/JobHistoryFilters";
 import { JobRunsPanel } from "@/components/emr/JobRunsPanel";
@@ -69,13 +69,12 @@ export function JobHistoryTab({
   const historyFilter = useMemo<JobHistoryFilter>(() => {
     return {
       exactId,
-      states: historyFilterStates(status),
       ...("hours" in timeRange ? { createdWithinHours: timeRange.hours } : {
         createdAfter: new Date(timeRange.from).toISOString(),
         createdBefore: new Date(timeRange.to).toISOString()
       })
     };
-  }, [exactId, status, timeRange]);
+  }, [exactId, timeRange]);
   const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh();
   const history = useJobRuns(effectiveVirtualClusterId, autoRefresh, undefined);
   const jobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, true, undefined, historyFilter);
@@ -86,6 +85,23 @@ export function JobHistoryTab({
     return jobs.data?.filter((job) => jobTitleKey(jobGroupName(job.name, job.id)) === groupKey);
   }, [activeGroup, jobs.data]);
   const exactSearch = Boolean(exactId && (!jobs.data?.length || jobs.data.some((job) => job.id === exactId)));
+
+  // Both counters and the selected state use the same local snapshot, before pagination.
+  const counts = useMemo(() => {
+    if (!matchingJobs || exactSearch) return undefined;
+    let active = 0;
+    let failed = 0;
+    for (const job of matchingJobs) {
+      if (activeStates.includes(job.state)) active++;
+      if (job.state === "FAILED") failed++;
+    }
+    return { active, failed };
+  }, [matchingJobs, exactSearch]);
+  const filteredJobs = useMemo(() => {
+    const states = historyFilterStates(status);
+    if (exactSearch || !states) return matchingJobs;
+    return matchingJobs?.filter((job) => states.includes(job.state));
+  }, [matchingJobs, exactSearch, status]);
 
   useEffect(() => {
     if (!accountId) {
@@ -148,12 +164,12 @@ export function JobHistoryTab({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <div className="flex min-w-0 shrink-0 items-center gap-2">
-        <JobHistoryStatusFilter status={status} onChange={setStatus} />
+        <JobHistoryStatusFilter status={status} counts={counts} onChange={setStatus} />
         <JobHistoryTimeFilter range={timeRange} onChange={setTimeRange} />
         <RecentSearchInput
           ref={searchInputRef}
-          className="min-w-0 flex-1 text-xs"
-          inputClassName="pl-8 pr-12"
+          className="@container min-w-0 flex-1 text-xs [&_kbd]:@max-[231px]:hidden"
+          inputClassName="pl-8 pr-2 text-table @[231px]:pr-12"
           shortcutHint={formatModShortcut("F")}
           value={searchInput}
           onChange={(value) => {
@@ -175,7 +191,7 @@ export function JobHistoryTab({
           isFetching={history.isFetching || jobs.isFetching}
           refreshCountdown={refreshCountdown}
         />
-        <VirtualClusterSelect className="h-9 w-28 shrink-0 [&>span]:truncate" />
+        <VirtualClusterSelect className="h-9 w-28 shrink-0 text-table [&>span]:truncate" />
       </div>
       {exactSearch ? (
         <p className="shrink-0 text-xs text-muted-foreground">{t("Exact ID search includes all states and creation times.")}</p>
@@ -194,13 +210,13 @@ export function JobHistoryTab({
         showFindInAws
         searchedJobId={exactId}
         findInAwsSignal={findInAwsSignal}
-        filterKey={JSON.stringify([historyFilter, activeGroup?.name])}
+        filterKey={JSON.stringify([historyFilter, status, activeGroup?.name])}
         historySyncing={history.isFetching && !exactSearch}
         emptyFilterMessage={emptyMessage}
         onExpandTimeRange={!exactSearch && "hours" in timeRange && timeRange.hours < 168
           ? () => setTimeRange({ hours: 168 })
           : undefined}
-        clusterJobsQuery={activeGroup && jobs.data && matchingJobs ? { ...jobs, data: matchingJobs } : jobs}
+        clusterJobsQuery={jobs.data && filteredJobs ? { ...jobs, data: filteredJobs } : jobs}
         historyJobs={history.data}
       />
     </div>

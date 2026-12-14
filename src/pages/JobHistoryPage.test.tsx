@@ -143,7 +143,6 @@ describe("JobHistoryPage", () => {
     expect(screen.queryByText("etl")).toBeNull();
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), undefined, true, undefined, {
       exactId: undefined,
-      states: ["FAILED"],
       createdAfter: new Date(from).toISOString(),
       createdBefore: new Date(to).toISOString()
     });
@@ -427,7 +426,7 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
 
-    const completedRow = screen.getByRole("row", { name: /completed-duration COMPLETED/i });
+    const completedRow = screen.getByRole("row", { name: /completed-duration Success/i });
     expect(completedRow).toHaveTextContent("1m 30s");
 
     await user.click(within(completedRow).getByRole("button", { name: /Detail/i }));
@@ -978,6 +977,24 @@ describe("JobHistoryPage", () => {
     expect(describeJobRun).not.toHaveBeenCalled();
   });
 
+  it("counts all matching pages before filtering by state and scopes counts to a search", async () => {
+    const user = userEvent.setup();
+    for (const state of ["PENDING", "SUBMITTED", "CANCEL_PENDING", "FAILED"] as const) {
+      jobs.push({ ...jobs[0], id: state, name: "extra-" + state, state });
+    }
+    renderJobHistoryPage();
+    const running = screen.getByRole("button", { name: "Running" });
+    const failed = screen.getByRole("button", { name: "Failed" });
+    expect(running).toHaveTextContent("Running3");
+    expect(failed).toHaveTextContent("Failed2");
+    await user.click(failed);
+    expect(running).toHaveTextContent("Running3");
+    expect(screen.getByText("extra-FAILED")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText(/search job names/i), "extra-{Enter}");
+    expect(running).toHaveTextContent("Running2");
+    expect(failed).toHaveTextContent("Failed1");
+  });
+
   it("combines state and time filters and restores them after a local exact-ID search", async () => {
     const user = userEvent.setup();
     renderJobHistoryPage();
@@ -986,7 +1003,7 @@ describe("JobHistoryPage", () => {
     await user.click(screen.getByRole("button", { name: "Creation time: Last 24 hours" }));
     await user.click(screen.getByRole("button", { name: "Last 6 hours" }));
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
-      states: ["PENDING", "SUBMITTED", "RUNNING"], createdWithinHours: 6
+      createdWithinHours: 6
     });
     expect(screen.queryByText("failed-etl")).not.toBeInTheDocument();
 
@@ -1010,7 +1027,7 @@ describe("JobHistoryPage", () => {
     expect(screen.getByText("No failed jobs in the last 24 hours.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Expand to 7 days" }));
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
-      states: ["FAILED"], createdWithinHours: 168
+      createdWithinHours: 168
     });
     await user.click(screen.getByRole("button", { name: "Creation time: Last 7 days" }));
     await user.click(screen.getByRole("button", { name: "Custom range" }));
@@ -1019,7 +1036,7 @@ describe("JobHistoryPage", () => {
     fireEvent.change(screen.getByLabelText("From"), { target: { value: from } });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: to } });
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
-      states: ["FAILED"], createdAfter: new Date(from).toISOString(), createdBefore: new Date(to).toISOString()
+      createdAfter: new Date(from).toISOString(), createdBefore: new Date(to).toISOString()
     });
   });
 
