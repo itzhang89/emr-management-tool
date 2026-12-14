@@ -83,6 +83,7 @@ const jobHistory: TranslationDictionary = {
   Finished: "结束时间",
   "Release Label": "发行版本",
   "Retry Attempts": "重试次数",
+  "Maximum Attempts": "最大尝试次数",
   "State Details": "状态详情",
   "Failure Reason": "失败原因",
   "Execution Role": "执行角色",

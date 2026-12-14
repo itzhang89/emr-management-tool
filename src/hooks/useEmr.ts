@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { JobHistoryFilter, JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
+import type { AwsDescribedJobRun, JobHistoryFilter, JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { formatAppError, isAwsThrottleError } from "@/services/appErrorMessage";
@@ -258,7 +258,11 @@ export function useDescribeJobRun(id?: string, virtualClusterId?: string) {
   return useQuery({
     queryKey: ["job-run-live", account?.id, account?.region, id, virtualClusterId],
     queryFn: account && id && virtualClusterId
-      ? () => emrService.describeJobRunLive(id, virtualClusterId, account.id)
+      ? async () => {
+          const response = await emrService.describeJobRunJson(id, virtualClusterId, account.id);
+          const { jobRun } = JSON.parse(response) as { jobRun: AwsDescribedJobRun };
+          return jobRun;
+        }
       : skipToken,
     staleTime: 0,
     gcTime: 0,

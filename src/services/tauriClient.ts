@@ -170,10 +170,8 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
       call<JobRunSummary[]>("list_submission_history", request),
     describeJobRun: (request: { accountId?: string; id: string; virtualClusterId: string }) =>
       call<JobRunSummary>("describe_job_run", request),
-    describeJobRunLive: (request: { accountId: string; id: string; virtualClusterId: string }) =>
-      call<JobRunSummary>("describe_job_run_live", request),
-    downloadJobRunJson: (request: { accountId: string; id: string; virtualClusterId: string }) =>
-      call<string>("download_job_run_json", request),
+    describeJobRunJson: (request: { accountId: string; id: string; virtualClusterId: string }) =>
+      call<string>("describe_job_run_json", request),
     getJobLogConfiguration: (request: { accountId: string; id: string; virtualClusterId: string }) =>
       call<JobLogConfiguration>("get_job_log_configuration", request),
     startJobRun: (request: StartJobRunRequest) => call<JobRunSummary>("start_job_run", request),

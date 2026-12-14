@@ -243,19 +243,7 @@ pub async fn describe_job_run(app: AppHandle, request: JobRunRequest) -> AppResu
 }
 
 #[tauri::command]
-pub async fn describe_job_run_live(
-    app: AppHandle,
-    request: JobRunRequest,
-) -> AppResult<JobRunSummary> {
-    let (id, cluster_id) = job_action_ids(&request)?;
-    let pool = repository::pool().await?;
-    let (account, job, _) =
-        fetch_job_for_action(&app, &pool, request.account_id, &id, &cluster_id, None).await?;
-    Ok(map_job_run(&job, Some(account.id), Some(account.region)))
-}
-
-#[tauri::command]
-pub async fn download_job_run_json(app: AppHandle, request: JobRunRequest) -> AppResult<String> {
+pub async fn describe_job_run_json(app: AppHandle, request: JobRunRequest) -> AppResult<String> {
     let (id, cluster_id) = job_action_ids(&request)?;
     let pool = repository::pool().await?;
     let capture = JobRunResponseBody::default();
@@ -294,9 +282,7 @@ pub async fn get_job_log_configuration(
     {
         return Ok(configuration);
     }
-    let (_, _, configuration) =
-        fetch_job_for_action(&app, &pool, Some(account.id), &id, &cluster_id, None).await?;
-    Ok(configuration)
+    fetch_job_for_action(&app, &pool, Some(account.id), &id, &cluster_id, None).await
 }
 
 fn job_action_ids(request: &JobRunRequest) -> AppResult<(String, String)> {
@@ -318,7 +304,7 @@ async fn fetch_job_for_action(
     id: &str,
     cluster_id: &str,
     capture: Option<JobRunResponseBody>,
-) -> AppResult<(AwsAccount, JobRun, JobLogConfiguration)> {
+) -> AppResult<JobLogConfiguration> {
     let runtime = runtime_for_context(app, AwsCommandContext { account_id }).await?;
     let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
     let job = fetch_described_job(&client, id, cluster_id, &runtime.account.id, capture)
@@ -334,7 +320,7 @@ async fn fetch_job_for_action(
         &configuration,
     )
     .await;
-    Ok((runtime.account, job, configuration))
+    Ok(configuration)
 }
 
 fn job_log_configuration(job: &JobRun) -> JobLogConfiguration {
@@ -811,16 +797,6 @@ fn map_monitoring_configuration(
                     "logUri": s3.log_uri(),
                 })
             }),
-        "managedLogs": monitoring.managed_logs().map(|logs| serde_json::json!({
-            "allowAWSToRetainLogs": logs.allow_aws_to_retain_logs().map(|value| value.as_str()),
-            "encryptionKeyArn": logs.encryption_key_arn(),
-        })),
-        "containerLogRotationConfiguration": monitoring
-            .container_log_rotation_configuration()
-            .map(|config| serde_json::json!({
-                "maxFilesToKeep": config.max_files_to_keep(),
-                "rotationSize": config.rotation_size(),
-            })),
     })
 }
 

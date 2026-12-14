@@ -2,7 +2,9 @@ import type { JobRunSummary } from "@/types/domain";
 
 const minimumDurationSamples = 3;
 
-export function getJobRunDurationSeconds(job: JobRunSummary, now?: number) {
+export type JobRunTiming = Pick<JobRunSummary, "state" | "createdAt" | "startedAt" | "finishedAt" | "durationSeconds">;
+
+export function getJobRunDurationSeconds(job: JobRunTiming, now?: number) {
   const isRunning = job.state === "RUNNING";
   if (!isRunning && typeof job.durationSeconds === "number" && Number.isFinite(job.durationSeconds) && job.durationSeconds >= 0) {
     return job.durationSeconds;

@@ -2,8 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { formatDurationSeconds, getJobRunDurationSeconds } from "@/services/jobRunDisplay";
-import type { JobRunSummary } from "@/types/domain";
+import { formatDurationSeconds, getJobRunDurationSeconds, type JobRunTiming } from "@/services/jobRunDisplay";
 
 const longRunRatio = 1.5;
 
@@ -18,7 +17,7 @@ export function useJobRunClock(running: boolean) {
   return now;
 }
 
-export function JobRunDuration({ job, now, average }: { job: JobRunSummary; now: number; average?: number }) {
+export function JobRunDuration({ job, now, average }: { job: JobRunTiming; now: number; average?: number }) {
   const t = useT();
   const seconds = getJobRunDurationSeconds(job, now);
   const duration = formatDurationSeconds(seconds);

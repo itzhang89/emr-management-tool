@@ -7,18 +7,18 @@ import { JobHistoryPage, type LogTabIntent } from "./JobHistoryPage";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useSessionStore } from "@/stores/sessionStore";
 import { MAX_LOG_TABS } from "@/services/logsTabStorage";
-import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
+import type { AwsDescribedJobRun, JobHistoryFilter, JobRunSummary } from "@/types/domain";
 
 const mutate = vi.fn();
 const startMutate = vi.fn();
 const describeJob = vi.fn();
 const describeJobRun = vi.fn();
-const downloadJobRunJson = vi.fn();
+const describeJobRunJson = vi.fn();
 const useJobRuns = vi.fn();
 const useVirtualClusters = vi.fn();
 const saveTextFile = vi.fn();
 const toastError = vi.fn();
-let describedJob: JobRunSummary | undefined;
+let describedJob: AwsDescribedJobRun | undefined;
 
 vi.mock("sonner", () => ({
   toast: {
@@ -34,7 +34,7 @@ vi.mock("@/services/fileDownload", () => ({
 vi.mock("@/services/emrService", () => ({
   emrService: {
     describeJobRun: (...args: unknown[]) => describeJobRun(...args),
-    downloadJobRunJson: (...args: unknown[]) => downloadJobRunJson(...args)
+    describeJobRunJson: (...args: unknown[]) => describeJobRunJson(...args)
   }
 }));
 
@@ -87,7 +87,7 @@ describe("JobHistoryPage", () => {
     startMutate.mockClear();
     describeJob.mockClear();
     describeJobRun.mockClear();
-    downloadJobRunJson.mockReset();
+    describeJobRunJson.mockReset();
     saveTextFile.mockClear();
     toastError.mockClear();
     describedJob = undefined;
@@ -344,36 +344,44 @@ describe("JobHistoryPage", () => {
     const user = userEvent.setup();
     const running = '{"jobRun":{"id":"job-running","state":"RUNNING","extra":{"flag":true}}}';
     const completed = '{"jobRun":{"id":"job-running","state":"COMPLETED","extra":{"flag":true}}}';
-    downloadJobRunJson.mockResolvedValueOnce(running).mockResolvedValueOnce(completed);
+    describeJobRunJson.mockResolvedValueOnce(running).mockResolvedValueOnce(completed);
 
     renderJobHistoryPage();
 
     await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i }));
     await user.click(screen.getByRole("button", { name: /Download JSON/i }));
 
-    expect(downloadJobRunJson).toHaveBeenCalledWith("job-running", "vc-1", "acct-test");
+    expect(describeJobRunJson).toHaveBeenCalledWith("job-running", "vc-1", "acct-test");
     expect(saveTextFile).toHaveBeenNthCalledWith(1, "job-running-description.json", running);
     await user.click(screen.getByRole("button", { name: /Download JSON/i }));
-    expect(downloadJobRunJson).toHaveBeenCalledTimes(2);
+    expect(describeJobRunJson).toHaveBeenCalledTimes(2);
     expect(saveTextFile).toHaveBeenNthCalledWith(2, "job-running-description.json", completed);
   });
 
-  it("shows describe_job_run details in the detail popover", async () => {
+  it("shows AWS detail fields and skips missing fields and empty configurations", async () => {
     const user = userEvent.setup();
     describedJob = {
-      ...jobs[0],
-      describeDetails: {
-        arn: "arn:aws:emr-containers:us-east-1:123456789012:/virtualclusters/vc-1/jobruns/job-running",
-        releaseLabel: "emr-7.2.0-latest",
-        executionRoleArn: "arn:aws:iam::123456789012:role/EMR",
-        stateDetails: "Job is running",
-        jobDriver: {
-          type: "sparkSubmit",
+      name: "running-etl",
+      state: "RUNNING",
+      arn: "arn:aws:emr-containers:us-east-1:123456789012:/virtualclusters/vc-1/jobruns/job-running",
+      releaseLabel: "emr-7.2.0-latest",
+      executionRoleArn: "arn:aws:iam::123456789012:role/EMR",
+      stateDetails: "Job is running",
+      jobDriver: {
+        sparkSubmitJobDriver: {
           entryPoint: "s3://bucket/app.jar",
-          entryPointArguments: ["--date", "2026-06-10"],
-          sparkSubmitParameters: "--class Main"
-        },
-        tags: { owner: "analytics" }
+          entryPointArguments: ["--date", "2026-06-10"]
+        }
+      },
+      tags: { owner: "analytics" },
+      retryPolicyExecution: { currentAttemptCount: 0 },
+      configurationOverrides: {
+        applicationConfiguration: [],
+        monitoringConfiguration: {
+          s3MonitoringConfiguration: { logUri: "s3://bucket/logs" },
+          managedLogs: null,
+          containerLogRotationConfiguration: {}
+        }
       }
     };
 
@@ -386,12 +394,23 @@ describe("JobHistoryPage", () => {
     expect(within(dialog).getByText("emr-7.2.0-latest")).toBeInTheDocument();
     expect(within(dialog).getByText("arn:aws:iam::123456789012:role/EMR")).toBeInTheDocument();
     expect(within(dialog).getByText("Job is running")).toBeInTheDocument();
-    expect(within(dialog).getByText(/s3:\/\/bucket\/app.jar/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/"sparkSubmitJobDriver"/)).toHaveTextContent("s3://bucket/app.jar");
     expect(within(dialog).getByText(/"owner": "analytics"/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/"s3MonitoringConfiguration"/)).toHaveTextContent("s3://bucket/logs");
+    expect(within(dialog).getByText("0")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Maximum Attempts")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Created Time|Duration|Started|Finished/i)).not.toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/managedLogs|containerLogRotationConfiguration|applicationConfiguration|null/);
   });
 
   it("derives duration from timestamps and closes detail on outside click", async () => {
     const user = userEvent.setup();
+    describedJob = {
+      name: "completed-duration",
+      state: "COMPLETED",
+      createdAt: "2026-06-10T00:00:00Z",
+      finishedAt: "2026-06-10T00:02:00Z"
+    };
 
     renderJobHistoryPage();
 
@@ -402,7 +421,7 @@ describe("JobHistoryPage", () => {
     const dialog = screen.getByRole("dialog", { name: /Job run details/i });
     expect(within(dialog).getByText("completed-duration")).toBeInTheDocument();
     expect(within(dialog).getByText("Created Time")).toBeInTheDocument();
-    expect(within(dialog).getByText("1m 30s")).toBeInTheDocument();
+    expect(within(dialog).getByText("2m")).toBeInTheDocument();
 
     await user.click(screen.getByPlaceholderText(/search job names/i));
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();

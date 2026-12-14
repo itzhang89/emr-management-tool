@@ -232,6 +232,27 @@ export interface JobRunDescribeDetails {
   configurationOverrides?: JobRunConfigurationOverrides;
 }
 
+export interface AwsDescribedJobRun {
+  id?: string;
+  name?: string;
+  state?: JobState;
+  virtualClusterId?: string;
+  createdAt?: string;
+  finishedAt?: string;
+  releaseLabel?: string;
+  stateDetails?: string;
+  failureReason?: string;
+  arn?: string;
+  executionRoleArn?: string;
+  createdBy?: string;
+  clientToken?: string;
+  jobDriver?: unknown;
+  tags?: unknown;
+  configurationOverrides?: unknown;
+  retryPolicyConfiguration?: { maxAttempts?: number };
+  retryPolicyExecution?: { currentAttemptCount?: number };
+}
+
 export interface JobRunSummary {
   id: string;
   name: string;

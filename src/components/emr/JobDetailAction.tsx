@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils";
 import { formatAppError } from "@/services/appErrorMessage";
 import { emrService } from "@/services/emrService";
 import { saveTextFile } from "@/services/fileDownload";
-import type { JobRunDescribeDetails, JobRunSummary } from "@/types/domain";
+import { getJobRunDurationSeconds } from "@/services/jobRunDisplay";
+import type { JobRunSummary } from "@/types/domain";
 
 const jobDetailPopoverDefaultWidth = 520;
 const jobDetailPopoverMinWidth = 400;
@@ -66,9 +67,13 @@ function JobDetailPopoverContent({
   const [downloading, setDownloading] = useState(false);
   const { data: account } = useActiveAwsAccount();
   const describedJob = useDescribeJobRun(job.id, job.virtualClusterId);
-  const detail = describedJob.data ?? job;
-  const now = useJobRunClock(detail.state === "RUNNING");
-  const describeDetails = detail.describeDetails;
+  const detail = describedJob.data;
+  const now = useJobRunClock(detail?.state === "RUNNING");
+  const timing = detail?.state && detail.createdAt
+    ? { state: detail.state, createdAt: detail.createdAt, finishedAt: detail.finishedAt }
+    : undefined;
+  const currentAttempts = detail?.retryPolicyExecution?.currentAttemptCount;
+  const maxAttempts = detail?.retryPolicyConfiguration?.maxAttempts;
 
   const copyJobId = async () => {
     await navigator.clipboard?.writeText(job.id);
@@ -80,7 +85,7 @@ function JobDetailPopoverContent({
     if (!account || downloading) return;
     setDownloading(true);
     try {
-      const response = await emrService.downloadJobRunJson(job.id, job.virtualClusterId, account.id);
+      const response = await emrService.describeJobRunJson(job.id, job.virtualClusterId, account.id);
       const savedPath = await saveTextFile(`${job.id}-description.json`, response);
       if (savedPath) {
         toast.success(t("Saved to {path}", { path: savedPath }));
@@ -159,38 +164,29 @@ function JobDetailPopoverContent({
             {errorMessage(describedJob.error)}
           </p>
         ) : null}
-        <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-          <Detail label={t("Job Name")} value={detail.name} span="full" />
-          <Detail label={t("State")} value={detail.state} span="full" />
-          <Detail label={t("Created Time")} value={formatTimestamp(detail.createdAt, locale)} />
-          <Detail label={t("Duration")} value={<JobRunDuration job={detail} now={now} average={averageDuration} />} />
-          <Detail label={t("Started")} value={formatTimestamp(detail.startedAt, locale)} />
-          <Detail label={t("Finished")} value={formatTimestamp(detail.finishedAt, locale)} />
-          <Detail label={t("Release Label")} value={describeDetails?.releaseLabel} />
-          <Detail
-            label={t("Retry Attempts")}
-            value={
-              describeDetails?.retryMaxAttempts !== undefined || describeDetails?.retryCurrentAttemptCount !== undefined
-                ? `${describeDetails?.retryCurrentAttemptCount ?? "-"} / ${describeDetails?.retryMaxAttempts ?? "-"}`
-                : undefined
-            }
-          />
-          <Detail label={t("State Details")} value={describeDetails?.stateDetails} span="full" />
-          <Detail label={t("Failure Reason")} value={describeDetails?.failureReason} span="full" />
-          {/* "ARN" is a protocol name and stays as-is in both locales. */}
-          <Detail label="ARN" value={describeDetails?.arn} span="full" />
-          <Detail label={t("Execution Role")} value={describeDetails?.executionRoleArn} span="full" />
-          <Detail label={t("Created By")} value={describeDetails?.createdBy} />
-          <Detail label={t("Client Token")} value={describeDetails?.clientToken} />
-          <Detail label={t("Job Driver")} value={formatJobDriver(describeDetails)} span="full" multiline />
-          <Detail label={t("Tags")} value={formatJson(describeDetails?.tags)} span="full" multiline />
-          <Detail
-            label={t("Configuration Overrides")}
-            value={formatJson(describeDetails?.configurationOverrides)}
-            span="full"
-            multiline
-          />
-        </div>
+        {detail ? (
+          <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+            <Detail label={t("Job Name")} value={detail.name} span="full" />
+            <Detail label={t("State")} value={detail.state} span="full" />
+            <Detail label={t("Created Time")} value={formatTimestamp(detail.createdAt, locale)} />
+            {timing && getJobRunDurationSeconds(timing, now) !== undefined ? (
+              <Detail label={t("Duration")} value={<JobRunDuration job={timing} now={now} average={averageDuration} />} />
+            ) : null}
+            <Detail label={t("Finished")} value={formatTimestamp(detail.finishedAt, locale)} />
+            <Detail label={t("Release Label")} value={detail.releaseLabel} />
+            <Detail label={t("Retry Attempts")} value={currentAttempts} />
+            <Detail label={t("Maximum Attempts")} value={maxAttempts} />
+            <Detail label={t("State Details")} value={detail.stateDetails} span="full" />
+            <Detail label={t("Failure Reason")} value={detail.failureReason} span="full" />
+            <Detail label="ARN" value={detail.arn} span="full" />
+            <Detail label={t("Execution Role")} value={detail.executionRoleArn} span="full" />
+            <Detail label={t("Created By")} value={detail.createdBy} />
+            <Detail label={t("Client Token")} value={detail.clientToken} />
+            <Detail label={t("Job Driver")} value={formatJson(detail.jobDriver)} span="full" multiline />
+            <Detail label={t("Tags")} value={formatJson(detail.tags)} span="full" multiline />
+            <Detail label={t("Configuration Overrides")} value={formatJson(detail.configurationOverrides)} span="full" multiline />
+          </div>
+        ) : null}
       </div>
     </PopoverContent>
   );
@@ -207,7 +203,7 @@ function Detail({
   multiline?: boolean;
   span?: "half" | "full";
 }) {
-  if (!value) return null;
+  if (value == null || value === "") return null;
 
   return (
     <div className={span === "full" ? "col-span-2" : undefined}>
@@ -223,29 +219,23 @@ function formatTimestamp(value: string | undefined, locale: EffectiveLocale) {
   return Number.isFinite(parsed) ? new Date(parsed).toLocaleString(localeTag(locale)) : value;
 }
 
-function formatJobDriver(details?: JobRunDescribeDetails) {
-  const driver = details?.jobDriver;
-  if (!driver) return undefined;
-
-  if (driver.type === "sparkSubmit") {
-    const lines = [
-      driver.entryPoint ? `Entry Point: ${driver.entryPoint}` : undefined,
-      driver.entryPointArguments?.length ? `Arguments: ${driver.entryPointArguments.join(" ")}` : undefined,
-      driver.sparkSubmitParameters ? `Spark Submit: ${driver.sparkSubmitParameters}` : undefined
-    ].filter(Boolean);
-    return lines.length > 0 ? lines.join("\n") : undefined;
-  }
-
-  const lines = [
-    driver.entryPoint ? `Entry Point: ${driver.entryPoint}` : undefined,
-    driver.sparkSqlParameters ? `Spark SQL: ${driver.sparkSqlParameters}` : undefined
-  ].filter(Boolean);
-  return lines.length > 0 ? lines.join("\n") : undefined;
+function formatJson(value: unknown) {
+  return JSON.stringify(omitMissingValues(value), null, 2);
 }
 
-function formatJson(value?: Record<string, unknown> | Record<string, string> | object) {
-  if (!value || Object.keys(value).length === 0) return undefined;
-  return JSON.stringify(value, null, 2);
+function omitMissingValues(value: unknown): unknown {
+  if (value == null) return undefined;
+  if (Array.isArray(value)) {
+    const entries = value.map(omitMissingValues).filter((entry) => entry !== undefined);
+    return entries.length ? entries : undefined;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value)
+      .map(([key, entry]) => [key, omitMissingValues(entry)] as const)
+      .filter(([, entry]) => entry !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  return value;
 }
 
 function errorMessage(error: unknown) {
