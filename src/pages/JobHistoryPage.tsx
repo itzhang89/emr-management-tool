@@ -10,7 +10,7 @@ import { HISTORY_TAB_ID, useJobLogTabs, type TabSnapshot } from "@/hooks/useJobL
 import { useT } from "@/i18n";
 import { stripJobNameTimestamp } from "@/services/jobRunDisplay";
 import type { FailedJobHistoryIntent } from "@/services/jobRunStats";
-import { isCloseTabKey, isNewTabKey, isTabCycleNextKey, isTabCyclePreviousKey } from "@/lib/keyboardShortcut";
+import { historyShortcutBlocked, isCloseTabKey, isNewTabKey, isTabCycleNextKey, isTabCyclePreviousKey } from "@/lib/keyboardShortcut";
 import type { JobRunSummary } from "@/types/domain";
 
 /**
@@ -67,6 +67,7 @@ export function JobHistoryPage({
   } = useJobLogTabs();
   const [handledNonce, setHandledNonce] = useState<LogTabIntent["nonce"]>();
   const handledFailureQuery = useRef<FailedJobHistoryIntent>(undefined);
+  const [controlNavigation, setControlNavigation] = useState(false);
   // Bumped when a shortcut moved the tab, so the strip can carry the focus ring
   // across with it (Radix only does that for its own arrow keys).
   const [stripFocusRequest, setStripFocusRequest] = useState(0);
@@ -109,6 +110,23 @@ export function JobHistoryPage({
   // the strip only exists while this page is up.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (historyShortcutBlocked(event)) return;
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.key === "F6" && !event.shiftKey) {
+          event.preventDefault();
+          if (!event.repeat) {
+            setControlNavigation(!controlNavigation);
+            setStripFocusRequest((request) => request + 1);
+            toast.info(t(controlNavigation ? "Tab switches tabs" : "Tab moves between controls · F6 to exit"));
+          }
+          return;
+        }
+        if (event.key === "Tab" && !controlNavigation) {
+          event.preventDefault();
+          cycleTab(event.shiftKey ? -1 : 1);
+          return;
+        }
+      }
       if (isTabCyclePreviousKey(event)) {
         event.preventDefault();
         cycleTab(-1);
@@ -133,7 +151,7 @@ export function JobHistoryPage({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTabId, closeTab, cycleTab, openDraft]);
+  }, [activeTabId, closeTab, controlNavigation, cycleTab, openDraft, t]);
 
   // A tab's snapshot handler has to keep its identity between renders: the tab
   // reports from an effect, and a fresh function each render would re-run it.
@@ -214,6 +232,7 @@ export function JobHistoryPage({
           <PersistMount visible={historyActive} className="flex min-h-0 min-w-0 flex-1 flex-col">
             <JobHistoryTab
               active={historyActive}
+              controlNavigation={controlNavigation}
               initialFailureQuery={initialFailureQuery}
               onOpenLogs={openLogsForJob}
               onOpenS3={onOpenS3}

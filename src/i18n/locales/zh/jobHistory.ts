@@ -67,6 +67,12 @@ const jobHistory: TranslationDictionary = {
   // Pagination.
   "Job history pagination": "作业历史分页",
   "Page {page} of {pageCount}": "第 {page} 页，共 {pageCount} 页",
+  "Switch tabs": "切换标签",
+  "Control navigation": "控件导航",
+  "Exit control navigation": "退出控件导航",
+  "Tab switches tabs": "Tab 切换标签页",
+  "Tab moves between controls · F6 to exit": "Tab 在控件间移动 · 按 F6 退出",
+  "Toggle Tab between switching tabs and moving between controls": "切换 Tab 键的用途，在标签页或控件间移动",
   "Select job": "选择",
   "View details": "查看详情",
   Previous: "上一页",

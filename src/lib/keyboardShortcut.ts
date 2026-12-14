@@ -170,3 +170,9 @@ export function isClearContextKey(
 
   return event.key === "k" || event.key === "K";
 }
+
+/** Portalled dialogs and menus own keyboard navigation while open. */
+export function historyShortcutBlocked(event: KeyboardEvent) {
+  return event.defaultPrevented || isImeComposing(event) ||
+    !!document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper] [role="listbox"]');
+}

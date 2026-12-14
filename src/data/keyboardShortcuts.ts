@@ -20,6 +20,7 @@ export const SHORTCUT_IDS = {
   LOGS_FIND: "logs-find",
   LOGS_FOCUS_JOB_ID: "logs-focus-job-id",
   CHAT_CLEAR_CONTEXT: "chat-clear-context",
+  HISTORY_CONTROLS: "history-controls",
   HISTORY_FOCUS_SEARCH: "history-focus-search",
   TAB_NEW: "tab-new",
   TAB_PREVIOUS: "tab-previous",
@@ -145,6 +146,13 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
     keys: [formatModShortcut("\\")]
   },
   {
+    id: SHORTCUT_IDS.HISTORY_CONTROLS,
+    category: "history",
+    label: "Control navigation",
+    description: "Toggle Tab between switching tabs and moving between controls",
+    keys: ["F6"]
+  },
+  {
     id: SHORTCUT_IDS.HISTORY_FOCUS_SEARCH,
     category: "history",
     label: "Focus job search",
@@ -163,14 +171,14 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
     category: "history",
     label: "Previous tab",
     description: "Move to the tab on the left in the Job History workspace",
-    keys: [formatModShortcut("[", { shift: true })]
+    keys: [formatModShortcut("[", { shift: true }), "Shift+Tab"]
   },
   {
     id: SHORTCUT_IDS.TAB_NEXT,
     category: "history",
     label: "Next tab",
     description: "Move to the tab on the right in the Job History workspace",
-    keys: [formatModShortcut("]", { shift: true })]
+    keys: [formatModShortcut("]", { shift: true }), "Tab"]
   },
   {
     id: SHORTCUT_IDS.TAB_CLOSE,

@@ -32,6 +32,7 @@ import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
  */
 export function JobHistoryTab({
   active,
+  controlNavigation,
   initialFailureQuery,
   onOpenLogs,
   onOpenS3,
@@ -39,6 +40,7 @@ export function JobHistoryTab({
   onOpenAiAssistant
 }: {
   active: boolean;
+  controlNavigation: boolean;
   initialFailureQuery?: FailedJobHistoryIntent;
   /** Opens (or focuses) a tab for the job whose Logs button was pressed. */
   onOpenLogs?: (job: JobRunSummary, preferredLog?: "driver") => void;
@@ -200,6 +202,7 @@ export function JobHistoryTab({
       <JobRunsPanel
         className="flex-1"
         historyActive={active}
+        controlNavigation={controlNavigation}
         onOpenS3={onOpenS3}
         virtualClusterId={effectiveVirtualClusterId}
         keyword={submittedKeyword}

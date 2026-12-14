@@ -22,6 +22,7 @@ let describedJob: AwsDescribedJobRun | undefined;
 
 vi.mock("sonner", () => ({
   toast: {
+    info: vi.fn(),
     success: vi.fn(),
     error: (...args: unknown[]) => toastError(...args)
   }
@@ -441,6 +442,64 @@ describe("JobHistoryPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
     expect(within(table).getByText("Actions")).not.toHaveClass("hidden");
+  });
+
+  it("starts either arrow on the first job of the current page and clears selection with Escape", async () => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+    await user.click(screen.getByRole("tab", { name: "Job History" }));
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getAllByRole("row")[1]).toHaveFocus();
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(screen.getAllByRole("row")[2]).not.toHaveAttribute("data-state", "selected");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getAllByRole("row")[1]).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Job run details" })).toBeInTheDocument();
+  });
+
+  it("routes arrows to suggestions before moving from search into results", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("emr-eks:job-history-search-recent:acct-test", JSON.stringify(["running", "failed"]));
+    renderJobHistoryPage();
+    const input = screen.getByPlaceholderText(/search job names/i);
+    await user.click(input);
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(input).toHaveFocus();
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("failed");
+    await user.keyboard("{Enter}{ArrowDown}");
+    expect(input).toHaveValue("failed");
+    expect(screen.getByRole("row", { name: /failed-etl FAILED/i })).toHaveFocus();
+  });
+
+  it("cycles tabs in both directions and preserves the job selection", async () => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+    const history = screen.getByRole("tab", { name: "Job History" });
+    await user.click(history);
+    await user.tab();
+    expect(history).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    const selected = document.activeElement;
+    for (const name of [/running-etl RUNNING/i, /failed-etl FAILED/i]) {
+      await user.click(within(screen.getByRole("row", { name })).getByRole("button", { name: /Logs/i }));
+      await user.click(history);
+    }
+    await user.tab({ shift: true });
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("failed-etl");
+    await user.tab();
+    expect(history).toHaveAttribute("aria-selected", "true");
+    expect(selected).toHaveAttribute("data-state", "selected");
+    await user.click(screen.getByPlaceholderText(/search job names/i));
+    await user.tab();
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("running-etl");
+    await user.keyboard("{F6}");
+    await user.tab();
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("running-etl");
+    await user.keyboard("{F6}");
+    await user.tab({ shift: true });
+    expect(history).toHaveAttribute("aria-selected", "true");
   });
 
   it("opens details on row double-click and returns focus for keyboard navigation", async () => {

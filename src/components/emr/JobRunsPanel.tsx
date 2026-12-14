@@ -1,5 +1,5 @@
 import { FileText, Play, Search, Skull, Sparkles, ZoomIn } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { Button } from "@/components/ui/button";
@@ -31,7 +31,7 @@ import { describeJobToStartJobPayload, isSparkSubmitDescribe, liveDescribeToStar
 import { useSessionStore } from "@/stores/sessionStore";
 import type { AwsDescribedJobRun, JobRunSummary } from "@/types/domain";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { isImeComposing } from "@/lib/keyboardShortcut";
+import { historyShortcutBlocked } from "@/lib/keyboardShortcut";
 import { cn } from "@/lib/utils";
 
 const nameColumn = "hidden @[28rem]/job-runs:table-cell";
@@ -45,6 +45,7 @@ export function JobRunsPanel({
   keyword,
   onOpenLogs,
   historyActive,
+  controlNavigation,
   onOpenS3,
   title,
   className,
@@ -73,6 +74,7 @@ export function JobRunsPanel({
    *  to re-read the session store to find out which one it was. */
   onOpenLogs?: (job: JobRunSummary, preferredLog?: "driver") => void;
   historyActive?: boolean;
+  controlNavigation?: boolean;
   onOpenS3?: (uri: string) => void;
   title?: string;
   className?: string;
@@ -248,23 +250,48 @@ export function JobRunsPanel({
     setDrawerSelection({ key: drawerKey, job });
   };
 
-  const handleRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, job: JobRunSummary) => {
-    const row = event.currentTarget;
-    if (event.target !== row || event.defaultPrevented || isImeComposing(event) ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key === "Enter") {
+  const handleHistoryKey = useEffectEvent((event: KeyboardEvent) => {
+    const { key } = event;
+    const arrow = key === "ArrowDown" || key === "ArrowUp";
+    if (!arrow && key !== "Enter" && key !== "Escape") return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || historyShortcutBlocked(event)) return;
+
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    const fromSearch = target?.matches('input[aria-autocomplete="list"][aria-expanded="false"]');
+    if (target?.closest('textarea, select, [contenteditable], input, [role="combobox"]') &&
+        !(fromSearch && key === "ArrowDown")) return;
+    const rows = viewportRef.current?.querySelectorAll<HTMLTableRowElement>("tbody tr[tabindex]");
+    if (!rows?.length) return;
+    const selected = rows[selectedRowIndex];
+    if (controlNavigation && target !== selected) return;
+
+    if (arrow) {
+      // Capture before the tab strip can move focus between its triggers.
       event.preventDefault();
-      if (!event.repeat) openDrawer(job, row);
+      event.stopPropagation();
+      const index = fromSearch || !selected ? 0 : selectedRowIndex + (key === "ArrowDown" ? 1 : -1);
+      const next = rows[index];
+      next?.focus({ preventScroll: true });
+      next?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       return;
     }
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    const next = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
-    if (next instanceof HTMLTableRowElement) {
-      next.focus({ preventScroll: true });
-      next.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (!selected) return;
+    if (key === "Escape") {
+      event.preventDefault();
+      setSelectedRowId(undefined);
+      selected.blur();
+      return;
     }
-  };
+    if (target !== selected && target !== document.body && !target?.matches('[role="tab"][aria-selected="true"]')) return;
+    event.preventDefault();
+    if (!event.repeat) openDrawer(visibleJobs[selectedRowIndex], selected);
+  });
+
+  useEffect(() => {
+    if (!rowShortcuts) return;
+    window.addEventListener("keydown", handleHistoryKey, true);
+    return () => window.removeEventListener("keydown", handleHistoryKey, true);
+  }, [rowShortcuts]);
 
   const openLogs = (job: JobRunSummary, preferredLog?: "driver") => {
     setSelectedJobForLogs(job.id, job.virtualClusterId);
@@ -388,7 +415,6 @@ export function JobRunsPanel({
                       openDrawer(job, event.currentTarget);
                     }
                   } : undefined}
-                  onKeyDown={rowShortcuts ? (event) => handleRowKeyDown(event, job) : undefined}
                   className={cn("h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
                     usesDrawer && "data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary",
                     rowShortcuts && "scroll-mt-(--job-header-height) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
@@ -523,9 +549,13 @@ export function JobRunsPanel({
               {t("Page {page} of {pageCount}", { page, pageCount })}
             </p>
             {rowShortcuts ? (
-              <p id={shortcutHintId} className="flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground [&_kbd]:rounded [&_kbd]:border [&_kbd]:bg-muted/50 [&_kbd]:px-1">
+              <p id={shortcutHintId} className="hidden @[46rem]/job-runs:flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground [&_kbd]:rounded [&_kbd]:border [&_kbd]:bg-muted/50 [&_kbd]:px-1">
                 <span><kbd>↑</kbd><kbd>↓</kbd> {t("Select job")}</span>
                 <span><kbd>Enter</kbd> {t("View details")}</span>
+                <span className="hidden @[58rem]/job-runs:inline">
+                  {controlNavigation ? <><kbd>F6</kbd> {t("Exit control navigation")}</> :
+                    <><kbd>Tab</kbd> / <kbd>⇧Tab</kbd> {t("Switch tabs")}</>}
+                </span>
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
