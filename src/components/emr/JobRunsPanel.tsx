@@ -1,5 +1,5 @@
 import { FileText, Play, Search, Skull, Sparkles, ZoomIn } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,12 +31,14 @@ import { describeJobToStartJobPayload, isSparkSubmitDescribe, liveDescribeToStar
 import { useSessionStore } from "@/stores/sessionStore";
 import type { AwsDescribedJobRun, JobRunSummary } from "@/types/domain";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { isImeComposing } from "@/lib/keyboardShortcut";
 import { cn } from "@/lib/utils";
 
 const nameColumn = "hidden @[28rem]/job-runs:table-cell";
 const stateColumn = "hidden @[48rem]/job-runs:table-cell";
 const createdColumn = "hidden @[56rem]/job-runs:table-cell";
 const durationColumn = "hidden @[62rem]/job-runs:table-cell";
+const rowControlSelector = "button, a, input, select, textarea, [contenteditable]";
 
 export function JobRunsPanel({
   virtualClusterId,
@@ -101,7 +103,9 @@ export function JobRunsPanel({
   const [detailJobId, setDetailJobId] = useState<string>();
   const [drawerSelection, setDrawerSelection] = useState<{ key: string; job: JobRunSummary }>();
   const [drawerWidth, setDrawerWidth] = useState(560);
-  const detailTrigger = useRef<HTMLButtonElement>(null);
+  const detailTrigger = useRef<HTMLElement>(null);
+  const [selectedRowId, setSelectedRowId] = useState<string>();
+  const shortcutHintId = useId();
   const [pageAnchor, setPageAnchor] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_JOB_HISTORY_PAGE_SIZE);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -163,6 +167,8 @@ export function JobRunsPanel({
     : allJobs.slice(pageStart, pageStart + pageSize);
   const drawerIndex = drawerJob ? visibleJobs.findIndex((job) => job.id === drawerJob.id &&
     job.virtualClusterId === drawerJob.virtualClusterId) : -1;
+  const rowShortcuts = historyActive && !drawerJob && visibleJobs.length > 0;
+  const selectedRowIndex = visibleJobs.findIndex((job) => job.id === selectedRowId);
   const drawerNameColumn = "table-cell truncate";
   const drawerStateColumn = "hidden w-28 @[18rem]/job-runs:table-cell";
   const drawerDurationColumn = "hidden w-24 @[30rem]/job-runs:table-cell";
@@ -174,6 +180,7 @@ export function JobRunsPanel({
 
   useLayoutEffect(() => {
     if (!submittedOnly && viewportRef.current) viewportRef.current.scrollTop = 0;
+    setSelectedRowId(undefined);
   }, [accountId, filterKey, keyword, pageSize, pageStart, submittedOnly, virtualClusterId]);
 
   const now = useJobRunClock(visibleJobs.some((job) => job.state === "RUNNING"));
@@ -234,6 +241,30 @@ export function JobRunsPanel({
   useEffect(() => {
     setDrawerSelection(undefined);
   }, [drawerKey, historyActive]);
+
+  const openDrawer = (job: JobRunSummary, trigger: HTMLElement) => {
+    detailTrigger.current = trigger;
+    setSelectedRowId(job.id);
+    setDrawerSelection({ key: drawerKey, job });
+  };
+
+  const handleRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, job: JobRunSummary) => {
+    const row = event.currentTarget;
+    if (event.target !== row || event.defaultPrevented || isImeComposing(event) ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) openDrawer(job, row);
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const next = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+    if (next instanceof HTMLTableRowElement) {
+      next.focus({ preventScroll: true });
+      next.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  };
 
   const openLogs = (job: JobRunSummary, preferredLog?: "driver") => {
     setSelectedJobForLogs(job.id, job.virtualClusterId);
@@ -325,7 +356,8 @@ export function JobRunsPanel({
       <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border"
         style={drawerJob ? { width: `max(0px, calc(100% - ${drawerWidth}px))` } : undefined}>
         <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto [container-type:size]">
-          <Table className="table-fixed" containerClassName="overflow-visible" style={tableStyle}>
+          <Table className="table-fixed" containerClassName="overflow-visible" style={tableStyle}
+            aria-describedby={rowShortcuts ? shortcutHintId : undefined}>
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow className="[&>th]:h-(--job-header-height) [&>th]:px-3">
                 <TableHead className={drawerJob ? drawerNameColumn : cn(nameColumn, "truncate")}>{t("Job Name")}</TableHead>
@@ -338,12 +370,29 @@ export function JobRunsPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleJobs.map((job) => (
+              {visibleJobs.map((job, index) => (
                 <TableRow
                   key={job.id}
-                  data-state={drawerJob && visibleJobs[drawerIndex] === job ? "selected" : undefined}
+                  data-state={(drawerJob ? drawerIndex === index : rowShortcuts && selectedRowIndex === index) ? "selected" : undefined}
+                  tabIndex={rowShortcuts ? (index === Math.max(0, selectedRowIndex) ? 0 : -1) : undefined}
+                  onFocus={rowShortcuts ? (event) => {
+                    if (event.target === event.currentTarget) setSelectedRowId(job.id);
+                  } : undefined}
+                  onClick={rowShortcuts ? (event) => {
+                    if (!(event.target as Element).closest(rowControlSelector)) {
+                      event.currentTarget.focus({ preventScroll: true });
+                    }
+                  } : undefined}
+                  onDoubleClick={rowShortcuts ? (event) => {
+                    if (!(event.target as Element).closest(rowControlSelector)) {
+                      openDrawer(job, event.currentTarget);
+                    }
+                  } : undefined}
+                  onKeyDown={rowShortcuts ? (event) => handleRowKeyDown(event, job) : undefined}
                   className={cn("h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
-                    drawerJob && "h-[max(2rem,var(--job-row-height))] data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary")}
+                    usesDrawer && "data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary",
+                    rowShortcuts && "scroll-mt-(--job-header-height) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                    drawerJob && "h-[max(2rem,var(--job-row-height))]")}
                 >
                   <TableCell className={drawerJob ? drawerNameColumn : nameColumn}>
                     <div className="truncate font-medium" title={job.name}>{job.name}</div>
@@ -359,10 +408,7 @@ export function JobRunsPanel({
                     <div className="flex flex-wrap items-center gap-1 [&>button]:h-7 [&>button]:gap-1 [&>button]:px-2 [&_svg]:size-4">
                       {usesDrawer ? (
                         <Button variant="ghost" size="sm" aria-label={t("Job details")} aria-haspopup="dialog"
-                          onClick={(event) => {
-                            detailTrigger.current = event.currentTarget;
-                            setDrawerSelection({ key: drawerKey, job });
-                          }}>
+                          onClick={(event) => openDrawer(job, event.currentTarget)}>
                           <ZoomIn data-icon="inline-start" />{t("Detail")}
                         </Button>
                       ) : <JobDetailAction
@@ -476,6 +522,12 @@ export function JobRunsPanel({
             <p className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
               {t("Page {page} of {pageCount}", { page, pageCount })}
             </p>
+            {rowShortcuts ? (
+              <p id={shortcutHintId} className="flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground [&_kbd]:rounded [&_kbd]:border [&_kbd]:bg-muted/50 [&_kbd]:px-1">
+                <span><kbd>↑</kbd><kbd>↓</kbd> {t("Select job")}</span>
+                <span><kbd>Enter</kbd> {t("View details")}</span>
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm text-muted-foreground">{t("Rows per page")}</span>
               <Select value={String(pageSize)} onValueChange={(value) => setPageSize(Number(value))}>

@@ -67,6 +67,8 @@ const jobHistory: TranslationDictionary = {
   // Pagination.
   "Job history pagination": "作业历史分页",
   "Page {page} of {pageCount}": "第 {page} 页，共 {pageCount} 页",
+  "Select job": "选择",
+  "View details": "查看详情",
   Previous: "上一页",
   Next: "下一页",
 

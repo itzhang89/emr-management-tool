@@ -444,6 +444,49 @@ describe("JobHistoryPage", () => {
     expect(within(table).getByText("Actions")).not.toHaveClass("hidden");
   });
 
+  it("opens details on row double-click and returns focus for keyboard navigation", async () => {
+    const user = userEvent.setup();
+    jobs = jobs.filter((job) => job.id === "job-running" || job.id === "job-failed");
+    renderJobHistoryPage();
+
+    const first = screen.getByRole("row", { name: /running-etl RUNNING/i });
+    const second = screen.getByRole("row", { name: /failed-etl FAILED/i });
+    const footer = screen.getByRole("navigation", { name: "Job history pagination" });
+    expect(footer).toHaveTextContent(/↑↓ Select job.*Enter View details/);
+    expect(first).toHaveAttribute("tabindex", "0");
+
+    await user.click(within(first).getByText("running-etl"));
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute("data-state", "selected");
+    expect(screen.queryByRole("dialog", { name: "Job run details" })).not.toBeInTheDocument();
+    await user.keyboard("{ArrowUp}");
+    expect(first).toHaveFocus();
+
+    await user.dblClick(within(first).getByText("running-etl"));
+    expect(screen.getByRole("dialog", { name: "Job run details" })).toBeInTheDocument();
+    expect(describeJob).toHaveBeenLastCalledWith("job-running", "vc-1");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(first).toHaveFocus());
+
+    await user.keyboard("{ArrowDown}");
+    expect(second).toHaveFocus();
+    expect(second).toHaveAttribute("data-state", "selected");
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Job run details" })).toBeInTheDocument();
+    expect(describeJob).toHaveBeenLastCalledWith("job-failed", "vc-1");
+  });
+
+  it("keeps row shortcuts from activating details on a row action", async () => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+
+    const row = screen.getByRole("row", { name: /running-etl RUNNING/i });
+    const logs = within(row).getByRole("button", { name: "Logs" });
+    await user.dblClick(logs);
+    expect(screen.queryByRole("dialog", { name: "Job run details" })).not.toBeInTheDocument();
+    expect(useSessionStore.getState().selectedJobId).toBe("job-running");
+  });
+
   it("uses live Spark parameters for the drawer's rerun and S3 actions", async () => {
     const user = userEvent.setup();
     const onOpenSubmit = vi.fn();
