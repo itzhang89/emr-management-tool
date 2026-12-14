@@ -9,6 +9,7 @@ use crate::portable_updater::{
 };
 use crate::update_channel::UpdateChannel;
 use serde::Deserialize;
+use tauri::ipc::Channel;
 use tauri::{command, AppHandle};
 
 /// The frontend reaches every command through a wrapper that nests the payload
@@ -32,8 +33,9 @@ pub async fn check_app_update(
 pub async fn install_app_update(
     app: AppHandle,
     request: UpdateChannelRequest,
+    on_progress: Channel<u8>,
 ) -> Result<(), AppError> {
-    install_app(&app, UpdateChannel::parse(&request.channel)?).await
+    install_app(&app, UpdateChannel::parse(&request.channel)?, on_progress).await
 }
 
 #[command]
@@ -47,8 +49,9 @@ pub async fn check_portable_update(
 pub async fn install_portable_update(
     app: AppHandle,
     request: PortableUpdateInfo,
+    on_progress: Channel<u8>,
 ) -> Result<(), AppError> {
-    install_portable(&app, &request).await
+    install_portable(&app, &request, on_progress).await
 }
 
 #[cfg(test)]

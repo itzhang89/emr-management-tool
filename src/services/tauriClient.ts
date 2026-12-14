@@ -1,4 +1,4 @@
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
   AccountTemplateVariables,
   ApplicationTemplate,
@@ -118,10 +118,24 @@ import type {
 } from "@/types/domain";
 
 export type InvokeFunction = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+export type UpdateProgressHandler = (percent: number) => void;
 
 export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
   const call = <T>(command: string, request?: unknown) =>
     invoke<T>(command, request === undefined ? undefined : { request: request as Record<string, unknown> });
+
+  const installUpdate = async (
+    command: "install_app_update" | "install_portable_update",
+    request: { channel: UpdateChannel } | PortableUpdateInfo,
+    onProgress?: UpdateProgressHandler
+  ) => {
+    const progress = new Channel<number>(onProgress);
+    try {
+      await invoke<void>(command, { request, onProgress: progress });
+    } finally {
+      progress.onmessage = () => {};
+    }
+  };
 
   return {
     testAwsCredentials: (request: AwsCredentialsInput) => call<AwsIdentity>("test_aws_credentials", request),
@@ -256,10 +270,12 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     exportAthenaQueryCsv: (request: ExportAthenaQueryCsvRequest) =>
       call<string | undefined>("export_athena_query_csv", request),
     checkAppUpdate: (channel: UpdateChannel) => call<AppUpdateInfo | null>("check_app_update", { channel }),
-    installAppUpdate: (channel: UpdateChannel) => call<void>("install_app_update", { channel }),
+    installAppUpdate: (channel: UpdateChannel, onProgress?: UpdateProgressHandler) =>
+      installUpdate("install_app_update", { channel }, onProgress),
     checkPortableUpdate: (channel: UpdateChannel) =>
       call<PortableUpdateInfo | null>("check_portable_update", { channel }),
-    installPortableUpdate: (request: PortableUpdateInfo) => call<void>("install_portable_update", request),
+    installPortableUpdate: (request: PortableUpdateInfo, onProgress?: UpdateProgressHandler) =>
+      installUpdate("install_portable_update", request, onProgress),
     mcpStart: (request?: { port?: number }) => call<McpStatus>("mcp_start", request),
     mcpStop: () => call<boolean>("mcp_stop"),
     mcpStatus: () => call<McpStatus>("mcp_status"),

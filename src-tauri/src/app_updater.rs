@@ -14,7 +14,9 @@
 
 use crate::error::{AppError, AppResult};
 use crate::update_channel::{build_can_update, UpdateChannel};
+use crate::update_progress::UpdateDownloadProgress;
 use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -75,9 +77,10 @@ pub async fn check_update<R: Runtime>(
     }))
 }
 
-pub async fn install_update<R: Runtime>(
+pub(crate) async fn install_update<R: Runtime>(
     app: &AppHandle<R>,
     channel: UpdateChannel,
+    on_progress: Channel<u8>,
 ) -> AppResult<()> {
     if !build_can_update() {
         return Err(AppError::validation(
@@ -100,8 +103,14 @@ pub async fn install_update<R: Runtime>(
         ));
     };
 
+    let mut progress = UpdateDownloadProgress::new(&on_progress);
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            |bytes, total| progress.record_chunk(bytes, total),
+            || {
+                let _ = on_progress.send(100);
+            },
+        )
         .await
         .map_err(|error| AppError::internal(format!("Failed to install the update: {error}")))
 }

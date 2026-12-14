@@ -3,6 +3,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { UpdateDownloadPercentage } from "@/components/help/UpdateDownloadPercentage";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +29,7 @@ export function AboutDialog({
   );
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
 
   const checkForUpdates = async () => {
     setCheckingUpdate(true);
@@ -54,13 +56,14 @@ export function AboutDialog({
     if (!availableUpdate) return;
     setInstallingUpdate(true);
     try {
-      await availableUpdate.install();
+      await availableUpdate.install(setDownloadPercent);
       toast.success(t("Update installed. Restart the app to use the new version."));
       setAvailableUpdate(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to install update.");
     } finally {
       setInstallingUpdate(false);
+      setDownloadPercent(null);
     }
   };
 
@@ -93,26 +96,29 @@ export function AboutDialog({
             </p>
           ) : null}
 
-          <Button
-            type="button"
-            variant="outline"
-            disabled={checkingUpdate || installingUpdate}
-            onClick={availableUpdate ? installUpdate : checkForUpdates}
-          >
-            {availableUpdate ? (
-              <>
-                <Download data-icon="inline-start" />
-                {installingUpdate
-                  ? t("Installing...")
-                  : t("Install {version}", { version: availableUpdate.version })}
-              </>
-            ) : (
-              <>
-                <RefreshCw data-icon="inline-start" />
-                {checkingUpdate ? t("Checking...") : t("Check for updates")}
-              </>
-            )}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={checkingUpdate || installingUpdate}
+              onClick={availableUpdate ? installUpdate : checkForUpdates}
+            >
+              {availableUpdate ? (
+                <>
+                  <Download data-icon="inline-start" />
+                  {installingUpdate
+                    ? t(downloadPercent === 100 ? "Installing..." : "Downloading update...")
+                    : t("Install {version}", { version: availableUpdate.version })}
+                </>
+              ) : (
+                <>
+                  <RefreshCw data-icon="inline-start" />
+                  {checkingUpdate ? t("Checking...") : t("Check for updates")}
+                </>
+              )}
+            </Button>
+            {installingUpdate ? <UpdateDownloadPercentage percent={downloadPercent} /> : null}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

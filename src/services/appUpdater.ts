@@ -1,7 +1,7 @@
 import { readAutoUpdatePreference } from "./autoUpdatePreferences";
 import { readBetaUpdatePreference } from "./updateChannelPreferences";
 import { getReleaseInfo } from "./releaseInfo";
-import { tauriClient } from "./tauriClient";
+import { tauriClient, type UpdateProgressHandler } from "./tauriClient";
 import type { UpdateChannel } from "@/types/domain";
 
 export const UPDATE_CHECK_TIMEOUT_MS = 60_000;
@@ -19,13 +19,13 @@ export interface UpdaterDependency {
 export interface UpdateHandle {
   version: string;
   body?: string;
-  downloadAndInstall: () => Promise<void>;
+  downloadAndInstall: (onProgress?: UpdateProgressHandler) => Promise<void>;
 }
 
 export type UpdateCheckResult =
   | { status: "unavailable"; reason: string }
   | { status: "no-update" }
-  | { status: "available"; version: string; notes?: string; install: () => Promise<void> };
+  | { status: "available"; version: string; notes?: string; install: UpdateHandle["downloadAndInstall"] };
 
 export type SilentUpdateResult = "skipped" | "no-update" | "installed" | "failed";
 
@@ -38,9 +38,7 @@ export async function checkPortableUpdate(
   return {
     version: update.version,
     body: update.notes,
-    downloadAndInstall: async () => {
-      await client.installPortableUpdate(update);
-    }
+    downloadAndInstall: (onProgress) => client.installPortableUpdate(update, onProgress)
   };
 }
 
@@ -58,9 +56,7 @@ export async function checkAppUpdate(
   return {
     version: update.version,
     body: update.notes,
-    downloadAndInstall: async () => {
-      await client.installAppUpdate(channel);
-    }
+    downloadAndInstall: (onProgress) => client.installAppUpdate(channel, onProgress)
   };
 }
 
@@ -105,7 +101,7 @@ export function createAppUpdater({
         status: "available",
         version: update.version,
         notes: update.body,
-        install: () => update.downloadAndInstall()
+        install: (onProgress) => update.downloadAndInstall(onProgress)
       };
     },
 

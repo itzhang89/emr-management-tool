@@ -15,6 +15,7 @@ import { AboutDialog } from "@/components/help/AboutDialog";
 import { KeyboardShortcutKey } from "@/components/help/KeyboardShortcutKey";
 import { getNavigationShortcut } from "@/data/keyboardShortcuts";
 import { ShortcutsDialog } from "@/components/help/ShortcutsDialog";
+import { UpdateDownloadPercentage } from "@/components/help/UpdateDownloadPercentage";
 import { UpdateAvailableIcon } from "@/components/icons/UpdateAvailableIcon";
 import { canActivateAwsAccount, useAwsAccountActivation } from "@/components/settings/AwsAccountActivation";
 import { SessionExpiryLabel } from "@/components/settings/SessionExpiryLabel";
@@ -77,6 +78,7 @@ export function AppShell() {
   const [aboutDialogOpen, setAboutDialogOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
   // Which DBHub tab the sidebar's second level points at. Undefined unless the
   // user navigated there through the sub-nav; the page keeps its own state
   // otherwise.
@@ -229,13 +231,14 @@ export function AppShell() {
     if (!availableUpdate || installingUpdate) return;
     setInstallingUpdate(true);
     try {
-      await availableUpdate.install();
+      await availableUpdate.install(setDownloadPercent);
       setAvailableUpdate(null);
       toast.success(t("Update installed. Restart the app to use the new version."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to install update.");
     } finally {
       setInstallingUpdate(false);
+      setDownloadPercent(null);
     }
   }, [availableUpdate, installingUpdate, t]);
 
@@ -463,17 +466,28 @@ export function AppShell() {
           {/* Which build is on screen matters most when it is not a stable one,
               so the channel is named whenever it differs. The title carries it
               either way. The update control stays visible until the user installs. */}
-          <div className="flex h-8 items-center gap-2 pt-2 pr-3 pl-4">
+          <div
+            className={cn(
+              "flex h-8 items-center pt-2",
+              sidebarCollapsed && installingUpdate ? "gap-1" : "gap-2 pr-3 pl-4"
+            )}
+          >
             {availableUpdate ? (
               <UpdateAvailableButton
                 version={availableUpdate.version}
                 installing={installingUpdate}
+                downloadPercent={downloadPercent}
                 onInstall={installAvailableUpdate}
                 t={t}
               />
             ) : null}
+            {installingUpdate ? <UpdateDownloadPercentage percent={downloadPercent} /> : null}
             <p
-              className={cn(sidebarTextClass, "truncate text-[11px] leading-4 text-muted-foreground")}
+              className={cn(
+                sidebarTextClass,
+                "truncate text-[11px] leading-4 text-muted-foreground",
+                sidebarCollapsed && installingUpdate && "hidden"
+              )}
               aria-hidden={sidebarCollapsed}
               title={`${t("Version:")} ${releaseInfo.version} · ${t(releaseInfo.channelLabel)}`}
               data-testid="sidebar-version"
@@ -573,14 +587,20 @@ export function AppShell() {
 function UpdateAvailableButton({
   version,
   installing,
+  downloadPercent,
   onInstall,
   t
 }: {
   version: string;
   installing: boolean;
+  downloadPercent: number | null;
   onInstall: () => void;
   t: Translator;
 }) {
+  const label = installing
+    ? t(downloadPercent === 100 ? "Installing..." : "Downloading update...")
+    : t("Version {version} is available.", { version });
+
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -590,20 +610,14 @@ function UpdateAvailableButton({
           size="icon"
           className="size-6 shrink-0"
           disabled={installing}
-          aria-label={
-            installing
-              ? t("Installing...")
-              : t("Version {version} is available.", { version })
-          }
+          aria-label={label}
           data-testid="sidebar-update-button"
           onClick={onInstall}
         >
           <UpdateAvailableIcon className="size-4" />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>
-        {installing ? t("Installing...") : t("Version {version} is available.", { version })}
-      </TooltipContent>
+      <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
 }

@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use crate::update_channel::{build_can_update, UpdateChannel};
+use crate::update_progress::UpdateDownloadProgress;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -259,9 +260,10 @@ pub async fn check_portable_update(
     }
 }
 
-pub async fn install_portable_update(
+pub(crate) async fn install_portable_update(
     app: &tauri::AppHandle,
     update: &PortableUpdateInfo,
+    on_progress: tauri::ipc::Channel<u8>,
 ) -> Result<(), AppError> {
     if !crate::distribution::is_portable() {
         return Err(AppError::validation(
@@ -281,7 +283,7 @@ pub async fn install_portable_update(
         .build()
         .map_err(|e| AppError::internal(format!("Failed to build HTTP client: {e}")))?;
 
-    let response = client
+    let mut response = client
         .get(&update.url)
         .header("User-Agent", "emr-management-tool-portable-updater")
         .send()
@@ -295,13 +297,21 @@ pub async fn install_portable_update(
         )));
     }
 
-    let zip_bytes = response
-        .bytes()
+    let total = response.content_length();
+    let mut zip_bytes = Vec::new();
+    let mut progress = UpdateDownloadProgress::new(&on_progress);
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| AppError::internal(format!("Failed to read update package payload: {e}")))?;
+        .map_err(|e| AppError::internal(format!("Failed to read update package payload: {e}")))?
+    {
+        zip_bytes.extend_from_slice(&chunk);
+        progress.record_chunk(chunk.len(), total);
+    }
 
     let pubkey = updater_public_key();
     verify_signature(&zip_bytes, &update.signature, pubkey)?;
+    let _ = on_progress.send(100);
 
     let current_exe = std::env::current_exe()
         .map_err(|e| AppError::storage(format!("Unable to locate running executable: {e}")))?;

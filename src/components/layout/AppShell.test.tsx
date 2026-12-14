@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -635,6 +635,12 @@ describe("AppShell", () => {
 
   it("checks for updates on launch and only shows the update button when one is available", async () => {
     const user = userEvent.setup();
+    let finishInstall = () => {};
+    updaterMocks.install.mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        finishInstall = resolve;
+      })
+    );
     updaterMocks.checkForUpdate.mockResolvedValue({
       status: "available",
       version: "0.2.0",
@@ -651,6 +657,22 @@ describe("AppShell", () => {
 
     await user.click(updateButton);
     expect(updaterMocks.install).toHaveBeenCalledOnce();
+    expect(updateButton).toBeDisabled();
+    expect(updateButton).toHaveAccessibleName("Downloading update...");
+
+    const reportProgress = updaterMocks.install.mock.calls[0][0];
+    act(() => reportProgress(24));
+    const progress = screen.getByRole("progressbar", { name: "Update download progress" });
+    expect(progress).toHaveTextContent("24%");
+    await user.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    act(() => reportProgress(100));
+    expect(progress).toBeVisible();
+    expect(progress).toHaveTextContent("100%");
+    expect(updateButton).toHaveAccessibleName("Installing...");
+
+    await act(async () => finishInstall());
+    expect(progress).not.toBeInTheDocument();
+    expect(updateButton).not.toBeInTheDocument();
   });
 
   it("hides the sidebar update button when no newer version exists", async () => {

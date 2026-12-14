@@ -14,6 +14,7 @@ pub mod portable_updater;
 pub mod secrets;
 pub mod state;
 pub mod update_channel;
+mod update_progress;
 
 use state::AppState;
 

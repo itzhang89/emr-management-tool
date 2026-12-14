@@ -95,9 +95,10 @@ describe("createAppUpdater", () => {
       throw new Error("Expected an available update");
     }
 
-    await update.install();
+    const onProgress = vi.fn();
+    await update.install(onProgress);
 
-    expect(downloadAndInstall).toHaveBeenCalledOnce();
+    expect(downloadAndInstall).toHaveBeenCalledWith(onProgress);
   });
 
   it("silently skips when auto updater is unavailable", async () => {
@@ -220,8 +221,9 @@ describe("createAppUpdater", () => {
       expect(handle?.body).toBe("Portable update notes");
       expect(client.checkPortableUpdate).toHaveBeenCalledWith("beta");
 
-      await handle?.downloadAndInstall();
-      expect(client.installPortableUpdate).toHaveBeenCalledWith(mockUpdate);
+      const onProgress = vi.fn();
+      await handle?.downloadAndInstall(onProgress);
+      expect(client.installPortableUpdate).toHaveBeenCalledWith(mockUpdate, onProgress);
     });
   });
 

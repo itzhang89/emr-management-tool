@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { Channel, type InvokeArgs } from "@tauri-apps/api/core";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createTauriClient } from "./tauriClient";
 
 describe("createTauriClient", () => {
@@ -12,9 +14,6 @@ describe("createTauriClient", () => {
     expect(invoke).toHaveBeenCalledWith("list_virtual_clusters", { request: { accountId: "acct-prod" } });
   });
 
-  // These four commands are the whole update surface. Their Rust counterparts
-  // take a `request` struct (`UpdateChannelRequest`), so a payload sent at the
-  // top level would deserialize as a missing field and fail the check outright.
   it("sends the update channel nested under request", async () => {
     const invoke = vi.fn().mockResolvedValue(null);
     const client = createTauriClient(invoke);
@@ -22,11 +21,35 @@ describe("createTauriClient", () => {
     await client.checkAppUpdate("beta");
     expect(invoke).toHaveBeenCalledWith("check_app_update", { request: { channel: "beta" } });
 
-    await client.installAppUpdate("stable");
-    expect(invoke).toHaveBeenCalledWith("install_app_update", { request: { channel: "stable" } });
-
     await client.checkPortableUpdate("beta");
     expect(invoke).toHaveBeenCalledWith("check_portable_update", { request: { channel: "beta" } });
+  });
+
+  it("forwards install progress from the Tauri channel while the command runs", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const onProgress = vi.fn();
+    const invoke = vi.fn((_command: string, args?: InvokeArgs) => {
+      const { onProgress: progress } = args as { onProgress: Channel<number> };
+      progress.onmessage(35);
+      progress.onmessage(100);
+    });
+    mockIPC(invoke);
+    const client = createTauriClient();
+
+    try {
+      await client.installAppUpdate("stable", onProgress);
+      expect(invoke).toHaveBeenCalledWith("install_app_update", {
+        request: { channel: "stable" },
+        onProgress: expect.any(Channel)
+      });
+      expect(onProgress.mock.calls).toEqual([[35], [100]]);
+      const { onProgress: progress } = invoke.mock.calls[0][1] as { onProgress: Channel<number> };
+      progress.onmessage(100);
+      expect(onProgress).toHaveBeenCalledTimes(2);
+    } finally {
+      clearMocks();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("lists importable AWS CLI profiles without exposing secrets", async () => {

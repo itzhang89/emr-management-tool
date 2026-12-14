@@ -146,6 +146,8 @@ const help: TranslationDictionary = {
   "Version:": "版本：",
   "Channel:": "渠道：",
   "Upgrade available:": "可升级至：",
+  "Downloading update...": "正在下载更新…",
+  "Update download progress": "更新下载进度",
   "Installing...": "正在安装…",
   "Install {version}": "安装 {version}",
   "Checking...": "正在检查…",
