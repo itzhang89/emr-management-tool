@@ -23,7 +23,7 @@ import { useAwsAccounts } from "@/hooks/useAwsSettings";
 import { useT, type Translator } from "@/i18n";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import { formatModShortcut, getPageNavigationIndex, isAccountSwitchKey, isImeComposing, isPageCycleNextKey, isPageCyclePreviousKey, isShortcutsHelpKey, isSidebarToggleKey } from "@/lib/keyboardShortcut";
+import { formatModShortcut, getPageNavigationIndex, isAccountSwitchKey, isImeComposing, isPageCycleNextKey, isPageCyclePreviousKey, isSettingsShortcut, isShortcutsHelpKey, isSidebarToggleKey } from "@/lib/keyboardShortcut";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { SubmitJobPage } from "@/pages/SubmitJobPage";
 import { bottomNavItems, navigationGroups, type NavItem, type PageId } from "@/pages/pageMeta";
@@ -277,6 +277,12 @@ export function AppShell() {
       }
 
       if (!accountDialogOpen && !shortcutsDialogOpen) {
+        if (isSettingsShortcut(event)) {
+          event.preventDefault();
+          navigateToPage("settings");
+          return;
+        }
+
         if (isPageCyclePreviousKey(event)) {
           event.preventDefault();
           navigateToPage(getAdjacentPageId(activePage, -1));

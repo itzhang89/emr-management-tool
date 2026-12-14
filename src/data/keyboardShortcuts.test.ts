@@ -34,6 +34,7 @@ describe("keyboardShortcuts registry", () => {
     expect(getShortcutPrimaryKey(SHORTCUT_IDS.ACCOUNT_SWITCH)).toMatch(/E/i);
     expect(getShortcutPrimaryKey("nav-history")).toMatch(/1/);
     expect(getShortcutPrimaryKey("nav-submit")).toMatch(/2/);
+    expect(getShortcutPrimaryKey("nav-settings")).toMatch(/\+,$/);
     expect(getShortcutPrimaryKey(SHORTCUT_IDS.NAV_PREV_PAGE)).toMatch(/\[/);
     expect(getShortcutPrimaryKey(SHORTCUT_IDS.NAV_NEXT_PAGE)).toMatch(/]/);
   });

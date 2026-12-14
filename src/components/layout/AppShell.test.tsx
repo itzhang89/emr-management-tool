@@ -263,13 +263,15 @@ describe("AppShell", () => {
     const history = within(groups[0]).getByRole("button", { name: "Job History" });
     expect(history).toHaveTextContent(/(Ctrl|⌘)\+1/);
     expect(within(groups[1]).getByRole("button", { name: "DBHub" })).toHaveTextContent(/\+6/);
-    expect(screen.getByRole("button", { name: "Settings" })).toHaveTextContent(/\+0/);
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveTextContent(/\+,/);
     await user.click(screen.getByRole("button", { name: "Collapse navigation" }));
     await user.tab();
     await user.tab();
     expect(history).toHaveFocus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/Job History.*\+1/);
-    await user.keyboard("{Control>}0{/Control}");
+    await user.keyboard("{Meta>}0{/Meta}");
+    expect(screen.getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current");
+    await user.keyboard("{Meta>},{/Meta}");
     expect(await screen.findByRole("button", { name: "Settings", current: "page" })).toBeInTheDocument();
   });
 

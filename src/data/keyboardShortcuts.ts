@@ -1,5 +1,5 @@
-import { formatModShortcut, formatShortcutsHelpLabel, navigationDigits } from "@/lib/keyboardShortcut";
-import { navigationItems, type PageId } from "@/pages/pageMeta";
+import { formatModShortcut, formatShortcutsHelpLabel, navigationDigits, settingsShortcutKey } from "@/lib/keyboardShortcut";
+import { getPageMeta, navigationItems, type PageId } from "@/pages/pageMeta";
 
 export const SHORTCUT_IDS = {
   OPEN_SHORTCUTS_HELP: "open-shortcuts-help",
@@ -87,6 +87,14 @@ const navigationShortcuts: KeyboardShortcutEntry[] = navigationItems.slice(0, na
   description: item.description,
   keys: [formatModShortcut(navigationDigits[index]!)]
 }));
+
+navigationShortcuts.push({
+  id: "nav-settings",
+  category: "navigation",
+  label: "Go to Settings",
+  description: getPageMeta("settings").description,
+  keys: [formatModShortcut(settingsShortcutKey)]
+});
 
 export function getNavigationShortcut(pageId: PageId) {
   return navigationShortcuts.find((entry) => entry.id === `nav-${pageId}`)?.keys[0];

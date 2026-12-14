@@ -83,8 +83,15 @@ export function isAccountSwitchKey(
   return event.key === "e" || event.key === "E";
 }
 
-// The tenth destination uses the last key on the number row.
-export const navigationDigits = [..."1234567890"];
+export const settingsShortcutKey = ",";
+
+export function isSettingsShortcut(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">
+) {
+  return hasPrimaryModShortcutModifiers(event) && event.key === settingsShortcutKey;
+}
+
+export const navigationDigits = [..."123456789"];
 
 export function getPageNavigationIndex(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">
