@@ -1,6 +1,6 @@
 //! AWS Secrets Manager commands (active-account scoped).
 //!
-//! List/describe never return SecretString. Create stamps the local user as
+//! List/describe never return SecretString. Create can stamp the local user as
 //! `createdBy`; Update refreshes `lastModifiedBy`. Secrets are shared: any
 //! secret in the account region can be updated or deleted, whoever created it.
 //! Reveal/copy return the value once for an explicit UI action; the WebView
@@ -10,8 +10,9 @@ use crate::aws::runtime::runtime_for_context;
 use crate::aws::secrets_manager::{self, list_all_secrets, merge_create_tags, modifier_tags};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AwsCommandContext, CreateSecretInput, DeleteSecretInput, DeleteSecretResult, SecretIdRequest,
-    SecretSummary, SecretTag, SecretValueResponse, UpdateSecretInput,
+    AwsCommandContext, CreateSecretInput, DeleteSecretInput, DeleteSecretResult,
+    MigrateSecretInput, SecretIdRequest, SecretSummary, SecretTag, SecretValueResponse,
+    UpdateSecretInput,
 };
 use tauri::AppHandle;
 
@@ -117,10 +118,7 @@ pub async fn list_secrets(app: AppHandle) -> AppResult<Vec<SecretSummary>> {
 }
 
 #[tauri::command]
-pub async fn describe_secret(
-    app: AppHandle,
-    request: SecretIdRequest,
-) -> AppResult<SecretSummary> {
+pub async fn describe_secret(app: AppHandle, request: SecretIdRequest) -> AppResult<SecretSummary> {
     let secret_id = request.secret_id.trim();
     if secret_id.is_empty() {
         return Err(AppError::validation("secretId is required."));
@@ -132,10 +130,7 @@ pub async fn describe_secret(
 }
 
 #[tauri::command]
-pub async fn create_secret(
-    app: AppHandle,
-    request: CreateSecretInput,
-) -> AppResult<SecretSummary> {
+pub async fn create_secret(app: AppHandle, request: CreateSecretInput) -> AppResult<SecretSummary> {
     let name = request.name.trim();
     if name.is_empty() {
         return Err(AppError::validation("Secret name is required."));
@@ -146,8 +141,12 @@ pub async fn create_secret(
     // Validate JSON early so we do not create an unusable DBHub secret.
     let _ = secrets_manager::parse_db_secret_json(&request.secret_string)?;
 
-    let created_by = crate::commands::system::get_submit_user()?;
-    let tags = merge_create_tags(&created_by, &request.tags)?;
+    let created_by = request
+        .auto_tag
+        .unwrap_or(true)
+        .then(crate::commands::system::get_submit_user)
+        .transpose()?;
+    let tags = merge_create_tags(created_by.as_deref(), &request.tags)?;
 
     let runtime = runtime_for_context(&app, AwsCommandContext { account_id: None }).await?;
     let client = sm_client(&runtime);
@@ -156,7 +155,7 @@ pub async fn create_secret(
         .create_secret()
         .name(name)
         .secret_string(&request.secret_string)
-        .set_tags(Some(tags));
+        .set_tags((!tags.is_empty()).then_some(tags));
     if let Some(description) = request
         .description
         .as_deref()
@@ -178,11 +177,73 @@ pub async fn create_secret(
     describe_secret(app, SecretIdRequest { secret_id: arn }).await
 }
 
+/// Copy the current value without returning secret material to the WebView.
 #[tauri::command]
-pub async fn update_secret(
+pub async fn migrate_secret(
     app: AppHandle,
-    request: UpdateSecretInput,
+    request: MigrateSecretInput,
 ) -> AppResult<SecretSummary> {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return Err(AppError::validation("Secret name is required."));
+    }
+    let runtime = runtime_for_context(
+        &app,
+        AwsCommandContext {
+            account_id: Some(request.account_id),
+        },
+    )
+    .await?;
+    if runtime.account.region != request.region {
+        return Err(AppError::validation("The AWS account region has changed."));
+    }
+    let client = sm_client(&runtime);
+    let account_id = &runtime.account.id;
+    let source = describe_output(&client, account_id, &request.secret_id).await?;
+    if source.arn() != Some(request.secret_id.as_str()) || source.name() == Some(name) {
+        return Err(AppError::validation(
+            "A source ARN and a different secret name are required.",
+        ));
+    }
+    let value = client
+        .get_secret_value()
+        .secret_id(&request.secret_id)
+        .version_stage("AWSCURRENT")
+        .send()
+        .await
+        .map_err(|error| map_sm_error(account_id, error))?;
+
+    if value.secret_string().is_none() && value.secret_binary().is_none() {
+        return Err(AppError::validation(
+            "The original secret has no current value.",
+        ));
+    }
+
+    let response = client
+        .create_secret()
+        .name(name)
+        .set_description(source.description().map(str::to_string))
+        .set_kms_key_id(source.kms_key_id().map(str::to_string))
+        .set_secret_string(value.secret_string)
+        .set_secret_binary(value.secret_binary)
+        .send()
+        .await
+        .map_err(|error| map_sm_error(account_id, error))?;
+
+    Ok(SecretSummary {
+        name: name.to_string(),
+        arn: response
+            .arn()
+            .ok_or_else(|| AppError::validation("Created secret response has no ARN."))?
+            .to_string(),
+        description: source.description().map(str::to_string),
+        tags: Vec::new(),
+        last_changed_date: None,
+    })
+}
+
+#[tauri::command]
+pub async fn update_secret(app: AppHandle, request: UpdateSecretInput) -> AppResult<SecretSummary> {
     let secret_id = request.secret_id.trim();
     if secret_id.is_empty() {
         return Err(AppError::validation("secretId is required."));
@@ -236,7 +297,20 @@ pub async fn delete_secret(
     }
     let recovery_window = request.recovery_window_in_days.unwrap_or(7).clamp(7, 30);
 
-    let runtime = runtime_for_context(&app, AwsCommandContext { account_id: None }).await?;
+    let runtime = runtime_for_context(
+        &app,
+        AwsCommandContext {
+            account_id: request.account_id,
+        },
+    )
+    .await?;
+    if request
+        .region
+        .as_deref()
+        .is_some_and(|region| region != runtime.account.region)
+    {
+        return Err(AppError::validation("The AWS account region has changed."));
+    }
     let client = sm_client(&runtime);
 
     let response = client
@@ -280,8 +354,11 @@ pub async fn get_secret_value(
         .send()
         .await
         .map_err(|error| map_sm_error(&runtime.account.id, error))?;
-    let value = response.secret_string().map(str::to_string).ok_or_else(|| {
-        AppError::validation("Secret has no SecretString (binary secrets are not supported).")
-    })?;
+    let value = response
+        .secret_string()
+        .map(str::to_string)
+        .ok_or_else(|| {
+            AppError::validation("Secret has no SecretString (binary secrets are not supported).")
+        })?;
     Ok(SecretValueResponse { value })
 }

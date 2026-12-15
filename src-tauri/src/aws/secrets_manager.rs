@@ -45,9 +45,8 @@ pub fn parse_db_secret_json(secret_string: &str) -> AppResult<DbSecretFields> {
             "Secret value must be a JSON object with username/password/host/port/database.",
         ));
     }
-    serde_json::from_value(value).map_err(|error| {
-        AppError::validation(format!("Secret JSON could not be parsed: {error}"))
-    })
+    serde_json::from_value(value)
+        .map_err(|error| AppError::validation(format!("Secret JSON could not be parsed: {error}")))
 }
 
 /// Overlay non-empty secret fields onto a connection. Returns the password to
@@ -83,23 +82,16 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 
 /// Tags stamped on Create: the local user is recorded as the creator.
 pub fn required_create_tags(created_by: &str) -> Vec<Tag> {
-    vec![
-        Tag::builder()
-            .key(TAG_CREATED_BY)
-            .value(created_by)
-            .build(),
-    ]
+    vec![Tag::builder().key(TAG_CREATED_BY).value(created_by).build()]
 }
 
 /// Tags stamped on every Update: whoever wrote last, including secrets another
 /// user created.
 pub fn modifier_tags(modified_by: &str) -> Vec<Tag> {
-    vec![
-        Tag::builder()
-            .key(TAG_LAST_MODIFIED_BY)
-            .value(modified_by)
-            .build(),
-    ]
+    vec![Tag::builder()
+        .key(TAG_LAST_MODIFIED_BY)
+        .value(modified_by)
+        .build()]
 }
 
 /// Identity tags are owned by the app, never by the caller: they always name the
@@ -108,11 +100,8 @@ fn is_identity_tag(key: &str) -> bool {
     key == TAG_CREATED_BY || key == TAG_LAST_MODIFIED_BY
 }
 
-pub fn merge_create_tags(
-    created_by: &str,
-    extra: &[SecretTag],
-) -> AppResult<Vec<Tag>> {
-    let mut tags = required_create_tags(created_by);
+pub fn merge_create_tags(created_by: Option<&str>, extra: &[SecretTag]) -> AppResult<Vec<Tag>> {
+    let mut tags = created_by.map(required_create_tags).unwrap_or_default();
     for tag in extra {
         let key = tag.key.trim();
         let value = tag.value.trim();
@@ -120,9 +109,9 @@ pub fn merge_create_tags(
             return Err(AppError::validation("Secret tag keys cannot be empty."));
         }
         if is_identity_tag(key) {
-            if value != created_by {
+            if Some(value) != created_by {
                 return Err(AppError::validation(format!(
-                    "{key} tag must be the local user ({created_by}); forging another user is not allowed."
+                    "{key} tag must be the local user when automatic tagging is enabled."
                 )));
             }
             continue;
@@ -151,15 +140,11 @@ pub fn map_secret_list_entry(
                 })
             })
             .collect(),
-        last_changed_date: entry
-            .last_changed_date()
-            .and_then(system_time_to_rfc3339),
+        last_changed_date: entry.last_changed_date().and_then(system_time_to_rfc3339),
     })
 }
 
-fn system_time_to_rfc3339(
-    value: &aws_smithy_types::DateTime,
-) -> Option<String> {
+fn system_time_to_rfc3339(value: &aws_smithy_types::DateTime) -> Option<String> {
     let secs = value.secs();
     let nanos = value.subsec_nanos();
     DateTime::<Utc>::from_timestamp(secs, nanos).map(|dt| dt.to_rfc3339())
@@ -175,9 +160,10 @@ pub async fn list_all_secrets(
         if let Some(token) = next_token.as_deref() {
             operation = operation.next_token(token);
         }
-        let response = operation.send().await.map_err(|error| {
-            AppError::aws_sdk("secretsmanager", error)
-        })?;
+        let response = operation
+            .send()
+            .await
+            .map_err(|error| AppError::aws_sdk("secretsmanager", error))?;
         for entry in response.secret_list() {
             if let Some(summary) = map_secret_list_entry(entry) {
                 out.push(summary);
@@ -270,7 +256,7 @@ mod tests {
     #[test]
     fn merge_tags_rejects_forged_created_by() {
         let err = merge_create_tags(
-            "alice",
+            Some("alice"),
             &[SecretTag {
                 key: "createdBy".into(),
                 value: "bob".into(),
@@ -283,7 +269,7 @@ mod tests {
     #[test]
     fn merge_tags_rejects_forged_last_modified_by() {
         let err = merge_create_tags(
-            "alice",
+            Some("alice"),
             &[SecretTag {
                 key: "lastModifiedBy".into(),
                 value: "bob".into(),
@@ -296,7 +282,7 @@ mod tests {
     #[test]
     fn merge_tags_keeps_required_and_extras() {
         let tags = merge_create_tags(
-            "alice",
+            Some("alice"),
             &[SecretTag {
                 key: "purpose".into(),
                 value: "dbhub".into(),
@@ -312,7 +298,7 @@ mod tests {
     #[test]
     fn merge_tags_accepts_caller_supplied_identity_tag_for_local_user() {
         let tags = merge_create_tags(
-            "alice",
+            Some("alice"),
             &[SecretTag {
                 key: "createdBy".into(),
                 value: "alice".into(),
@@ -320,6 +306,16 @@ mod tests {
         )
         .expect("merge");
         assert_eq!(tags.len(), 1);
+    }
+
+    #[test]
+    fn merge_tags_without_automatic_identity() {
+        assert!(merge_create_tags(None, &[]).unwrap().is_empty());
+        let identity = SecretTag {
+            key: TAG_CREATED_BY.into(),
+            value: "alice".into(),
+        };
+        assert!(merge_create_tags(None, &[identity]).is_err());
     }
 
     #[test]

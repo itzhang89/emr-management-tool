@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { tauriClient } from "@/services/tauriClient";
-import type { CreateSecretInput, DeleteSecretInput, UpdateSecretInput } from "@/types/domain";
+import type { CreateSecretInput, DeleteSecretInput, MigrateSecretInput, UpdateSecretInput } from "@/types/domain";
 
 export function useSecrets() {
   const account = useActiveAwsAccount();
@@ -20,6 +20,16 @@ export function useCreateSecret() {
     mutationFn: (request: CreateSecretInput) => tauriClient.createSecret(request),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["secrets"] });
+    }
+  });
+}
+
+export function useMigrateSecret() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (request: MigrateSecretInput) => tauriClient.migrateSecret(request),
+    onSuccess: (_, request) => {
+      void queryClient.invalidateQueries({ queryKey: ["secrets", request.accountId, request.region] });
     }
   });
 }

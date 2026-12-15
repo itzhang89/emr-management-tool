@@ -1,5 +1,16 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Copy, CopyPlus, Ellipsis, Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  CopyPlus,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  Pencil,
+  Replace,
+  Trash2
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -92,7 +103,7 @@ export function CopyButton({
   );
 }
 
-export type SecretAction = "view" | "edit" | "clone" | "delete";
+export type SecretAction = "view" | "edit" | "clone" | "migrate" | "delete";
 
 function ActionMenu({ trigger, children }: { trigger: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -235,7 +246,16 @@ export const SecretActions = memo(function SecretActions({
             <div className="my-1 border-t" />
           </>
         )}
-        <Button variant="ghost" size="sm" className="text-job-failed" onClick={() => onAction(secret, "delete")}>
+        <Button variant="ghost" size="sm" onClick={() => onAction(secret, "migrate")}>
+          <Replace />
+          {t("Migrate to a new name")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-job-failed"
+          onClick={() => onAction(secret, "delete")}
+        >
           <Trash2 />
           {t("Delete secret")}
         </Button>

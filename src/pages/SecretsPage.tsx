@@ -14,6 +14,7 @@ import { KeyboardShortcutKey as Key } from "@/components/help/KeyboardShortcutKe
 import { SecretActions, type SecretAction } from "@/components/secrets/SecretControls";
 import { SecretDrawer } from "@/components/secrets/SecretDrawer";
 import { SecretEditorDialog, type EditorTarget } from "@/components/secrets/SecretEditorDialog";
+import { MigrateSecretDialog } from "@/components/secrets/MigrateSecretDialog";
 import { DeleteSecretDialog } from "@/components/secrets/DeleteSecretDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -125,6 +126,9 @@ function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [deleting, setDeleting] = useState<SecretSummary | null>(null);
+  const [migration, setMigration] = useState<{ source: SecretSummary; destination?: SecretSummary } | null>(
+    null
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const [width, setWidth] = useState(0);
@@ -193,6 +197,7 @@ function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
   const action = useCallback((secret: SecretSummary, kind: SecretAction) => {
     setSelected(secret.arn);
     if (kind === "view") setDrawer(true);
+    else if (kind === "migrate") setMigration({ source: secret });
     else if (kind === "delete") setDeleting(secret);
     else setEditor({ mode: kind, secret });
   }, []);
@@ -202,7 +207,7 @@ function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
   }
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (historyShortcutBlocked(event) || drawer || editor || deleting) return;
+      if (historyShortcutBlocked(event) || drawer || editor || deleting || migration) return;
       if (isFocusSearchKey(event)) {
         event.preventDefault();
         searchInput.current?.select();
@@ -556,7 +561,7 @@ function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
             if (next) setSelected(next.arn);
           }}
           close={closeDrawer}
-          busy={!!editor || !!deleting}
+          busy={!!editor || !!deleting || !!migration}
           revision={revision}
           onAction={action}
         />
@@ -570,6 +575,27 @@ function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
           saved={() => {
             if (editor.mode === "edit") setRevision((value) => value + 1);
             setEditor(null);
+          }}
+        />
+      )}
+      {migration && !migration.destination && (
+        <MigrateSecretDialog
+          source={migration.source}
+          account={account}
+          close={() => setMigration(null)}
+          created={(destination) => setMigration({ source: migration.source, destination })}
+        />
+      )}
+      {migration?.destination && (
+        <DeleteSecretDialog
+          pendingDelete={migration.source}
+          context={context}
+          migration={{ destination: migration.destination, accountId: account.id, region: account.region }}
+          closeDelete={() => setMigration(null)}
+          onDeleted={() => {
+            setMigration(null);
+            closeDrawer();
+            setSelected("");
           }}
         />
       )}

@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -104,6 +105,7 @@ function Editor({
   });
   const [json, setJson] = useState(!pairs.length);
   const [visible, setVisible] = useState(false);
+  const [autoTag, setAutoTag] = useState(true);
   const [attempted, setAttempted] = useState(false);
   const info = json ? inspectSecretJson(raw) : null;
   const keys = pairs.map((pair) => pair.key.trim());
@@ -145,6 +147,7 @@ function Editor({
         await create.mutateAsync({
           name: name.trim(),
           secretString,
+          autoTag,
           description: description.trim() || undefined
         });
         toast.success(
@@ -291,9 +294,17 @@ function Editor({
             </div>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">
-          {t("Auto tags")} · {mode === "edit" ? "lastModifiedBy" : "createdBy"}={user ?? "…"}
-        </p>
+        {mode === "edit" ? (
+          <p className="text-xs text-muted-foreground">
+            {t("Auto tags")} · lastModifiedBy={user ?? "…"}
+          </p>
+        ) : (
+          <label className="flex min-h-7 cursor-pointer items-center gap-2 text-table">
+            <Checkbox checked={autoTag} onCheckedChange={(checked) => setAutoTag(checked === true)} />
+            {t("Auto tags")}
+            <span className="font-mono text-xs text-muted-foreground">createdBy={user ?? "…"}</span>
+          </label>
+        )}
       </fieldset>
       <DialogFooter className="shrink-0 border-t px-5 py-3">
         <Button variant="outline" size="sm" disabled={busy} onClick={close}>

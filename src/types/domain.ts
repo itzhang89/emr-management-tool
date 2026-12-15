@@ -1411,6 +1411,14 @@ export interface CreateSecretInput {
   description?: string;
   secretString: string;
   tags?: SecretTag[];
+  autoTag?: boolean;
+}
+
+export interface MigrateSecretInput {
+  secretId: string;
+  name: string;
+  accountId: string;
+  region: string;
 }
 
 export interface UpdateSecretInput {
@@ -1421,6 +1429,8 @@ export interface UpdateSecretInput {
 
 export interface DeleteSecretInput {
   secretId: string;
+  accountId?: string;
+  region?: string;
   /** Recovery window in days (7–30). Defaults to 7. */
   recoveryWindowInDays?: number;
 }

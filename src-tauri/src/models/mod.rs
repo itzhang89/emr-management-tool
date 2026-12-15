@@ -166,6 +166,16 @@ pub struct CreateSecretInput {
     pub secret_string: String,
     #[serde(default)]
     pub tags: Vec<SecretTag>,
+    pub auto_tag: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrateSecretInput {
+    pub secret_id: String,
+    pub name: String,
+    pub account_id: String,
+    pub region: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -181,6 +191,8 @@ pub struct UpdateSecretInput {
 #[serde(rename_all = "camelCase")]
 pub struct DeleteSecretInput {
     pub secret_id: String,
+    pub account_id: Option<String>,
+    pub region: Option<String>,
     /// Recovery window in days (7–30). Defaults to 7 when absent.
     #[serde(default)]
     pub recovery_window_in_days: Option<i64>,

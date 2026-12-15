@@ -13,6 +13,16 @@ const secrets: TranslationDictionary = {
   "No matching secrets": "没有符合当前筛选条件的密钥",
   "{count} secrets": "共 {count} 个密钥",
   "Select": "选择",
+  "Migrate to a new name": "迁移到新名称",
+  "New secret name": "新密钥名称",
+  "Copies the current value and description into a new secret. Tags, rotation, and resource policies must be configured separately.":
+    "将当前值和描述复制到新密钥。标签、轮换和资源策略需单独配置。",
+  "Keep the original secret?": "是否保留旧密钥？",
+  "Keep the original secret": "保留旧密钥",
+  'New secret "{name}" was created.': "新密钥「{name}」已创建。",
+  "Deleting the original blocks reads immediately. Update DBHub connections, jobs, and other consumers that reference its name or ARN before scheduling deletion.":
+    "安排删除后，旧密钥将立即无法读取。请先更新引用旧名称或 ARN 的 DBHub 连接、作业及其他服务。",
+  "Schedule deletion": "安排删除旧密钥",
   "Copy secret name": "复制密钥名称",
   "Copy options": "复制选项",
   "Copy full ARN": "复制完整 ARN",

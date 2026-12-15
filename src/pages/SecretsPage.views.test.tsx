@@ -146,3 +146,69 @@ it("loads only on open and discards a previous secret's late response", async ()
   expect(screen.queryByText("hidden")).not.toBeInTheDocument();
   expect(read.mock.calls.map(([arn]) => arn)).toEqual(secrets.slice(0, 3).map((secret) => secret.arn));
 });
+
+it.each([false, true])("offers to keep the original after migration (keep=%s)", async (keepOriginal) => {
+  const { tauriClient } = await import("@/services/tauriClient");
+  const source = secrets[0];
+  const destination = { ...source, name: "new-secret", arn: "secret:new-secret" };
+  const migrate = vi.spyOn(tauriClient, "migrateSecret").mockResolvedValue(destination);
+  const remove = vi.spyOn(tauriClient, "deleteSecret").mockResolvedValue(source);
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: `More actions for ${source.name}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Migrate to a new name" }));
+  const name = screen.getByLabelText("New secret name");
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Create Secret" })).toBeDisabled();
+  fireEvent.change(name, { target: { value: destination.name } });
+  await act(async () => fireEvent.submit(name.closest("form")!));
+  await screen.findByText('New secret "new-secret" was created.');
+  expect(migrate).toHaveBeenCalledWith({
+    secretId: source.arn,
+    name: destination.name,
+    accountId: account.id,
+    region: account.region
+  });
+  expect(remove).not.toHaveBeenCalled();
+  const keep = screen.getByRole("checkbox", { name: "Keep the original secret" });
+  expect(keep).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Schedule deletion" })).toBeDisabled();
+  if (keepOriginal) {
+    fireEvent.click(keep);
+    fireEvent.click(screen.getByRole("button", { name: "Keep the original secret" }));
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    return;
+  }
+  fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
+    target: { value: source.name }
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Schedule deletion" }));
+  await act(async () => {});
+  expect(remove).toHaveBeenCalledWith({
+    secretId: source.arn,
+    recoveryWindowInDays: 7,
+    accountId: account.id,
+    region: account.region
+  });
+});
+
+it.each(["Create Secret", "Clone"])(
+  "defaults automatic tagging on and submits an opt-out for %s",
+  async (mode) => {
+    const { tauriClient } = await import("@/services/tauriClient");
+    const create = vi.spyOn(tauriClient, "createSecret").mockResolvedValue(secrets[0]);
+    vi.spyOn(tauriClient, "getSecretValue").mockResolvedValue({ value: '{"username":"example"}' });
+    renderPage();
+    if (mode === "Clone") {
+      fireEvent.click(screen.getByRole("button", { name: `More actions for ${secrets[0].name}` }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: mode }));
+    const dialog = within(screen.getByRole("dialog"));
+    const autoTag = await dialog.findByRole("checkbox", { name: /Auto tags/ });
+    expect(autoTag).toBeChecked();
+    fireEvent.click(autoTag);
+    fireEvent.change(dialog.getByLabelText(/Secret name/), { target: { value: "new-secret" } });
+    fireEvent.click(dialog.getByRole("button", { name: mode === "Clone" ? "Clone Secret" : mode }));
+    await act(async () => {});
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: "new-secret", autoTag: false }));
+  }
+);
