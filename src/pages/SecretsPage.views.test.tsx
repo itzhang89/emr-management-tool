@@ -46,65 +46,103 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("compresses the example tree and remembers the checkbox separately for each account", async () => {
+it("compresses the example tree and remembers the view separately for each account", async () => {
   const { client } = renderPage();
-  const checkbox = () => screen.getByRole("checkbox", { name: "Tree view" });
-  expect(checkbox()).not.toBeChecked();
+  const treeTab = () => screen.getByRole("tab", { name: "Tree view" });
+  expect(treeTab()).toHaveAttribute("aria-selected", "false");
   expect(screen.getByText(names[0])).toBeInTheDocument();
 
-  fireEvent.click(checkbox());
+  fireEvent.mouseDown(treeTab(), { button: 0 });
   const root = screen.getByRole("button", { name: "aaaa-bbbb-ccccc" });
   expect(root).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("button", { name: "dddd1" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "dddd2" })).toBeInTheDocument();
-  expect(screen.getByText("dddd3-eeee2")).toHaveAttribute("title", names[4]);
+  expect(screen.getByText("dddd3-eeee2").parentElement).toHaveAttribute("title", names[4]);
 
   fireEvent.click(root);
   expect(screen.queryByText("dddd3-eeee2")).not.toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or ARN"), {
+  fireEvent.change(screen.getByPlaceholderText("Search name, description or ARN"), {
     target: { value: "dddd3" }
   });
-  expect(screen.getByText(names[4])).toBeInTheDocument();
+  expect(screen.getByTitle(names[4])).toHaveTextContent(names[4]);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+  expect(screen.queryByText("dddd3-eeee2")).not.toBeInTheDocument();
 
   act(() => client.setQueryData(["aws-accounts"], [otherAccount]));
   await screen.findByText("Account B · us-east-1");
-  expect(checkbox()).not.toBeChecked();
+  expect(treeTab()).toHaveAttribute("aria-selected", "false");
 
   act(() => client.setQueryData(["aws-accounts"], [account]));
   await screen.findByText("Account A · us-east-1");
-  expect(checkbox()).toBeChecked();
+  expect(treeTab()).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("button", { name: "aaaa-bbbb-ccccc" })).toBeInTheDocument();
 });
 
-it("reduces optional columns in order and keeps all five actions in each secret row", () => {
+it("reduces optional columns in order and keeps copy and menu controls in each secret row", () => {
   let width = 1000;
   let resize = () => {};
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) {
-      resize = callback;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
     }
-    observe() {}
-    disconnect() {}
-  });
+  );
 
   renderPage();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Tree view" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Tree view" }), { button: 0 });
   const headings = () => screen.getAllByRole("columnheader").map((header) => header.textContent);
-  expect(headings()).toEqual(["Name", "Description", "Tags", "Last changed", "Actions"]);
+  expect(headings()).toEqual(["Name", "Description", "Creator", "Last changed", "Actions"]);
 
   for (const [nextWidth, columns] of [
-    [850, ["Name", "Tags", "Last changed", "Actions"]],
+    [850, ["Name", "Creator", "Last changed", "Actions"]],
     [700, ["Name", "Last changed", "Actions"]],
     [400, ["Name", "Actions"]]
   ] as const) {
     width = nextWidth;
     act(resize);
     expect(headings()).toEqual(columns);
-    expect(screen.getByRole("button", { name: "aaaa-bbbb-ccccc" }).closest("td"))
-      .toHaveAttribute("colspan", String(columns.length));
+    expect(screen.getByRole("button", { name: "aaaa-bbbb-ccccc" }).closest("td")).toHaveAttribute(
+      "colspan",
+      String(columns.length)
+    );
     const row = screen.getByText("dddd3-eeee2").closest("tr")!;
-    expect(within(row).getAllByRole("button")).toHaveLength(5);
-    expect(within(row).getByRole("button", { name: "Delete secret" })).toBeEnabled();
+    expect(within(row).getAllByRole("button")).toHaveLength(3);
+    expect(within(row).getByRole("button", { name: "Copy last ARN segment" })).toBeEnabled();
   }
+});
+
+it("loads only on open and discards a previous secret's late response", async () => {
+  const { tauriClient } = await import("@/services/tauriClient");
+  let resolveFirst!: (value: { value: string }) => void;
+  const first = new Promise<{ value: string }>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const read = vi
+    .spyOn(tauriClient, "getSecretValue")
+    .mockReturnValueOnce(first)
+    .mockResolvedValueOnce({ value: '{"second":"hidden"}' })
+    .mockResolvedValueOnce({ value: '{"second":"new"}' });
+  renderPage();
+  fireEvent.keyDown(window, { key: "ArrowUp" });
+  expect(screen.getByText(names[0]).closest("tr")).toHaveAttribute("aria-selected", "true");
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "Enter" });
+  const drawer = await screen.findByRole("dialog");
+  fireEvent.keyDown(drawer, { key: "j" });
+  await screen.findByText("second");
+  await act(async () => resolveFirst({ value: '{"stale":"other"}' }));
+  expect(screen.queryByText("stale")).not.toBeInTheDocument();
+  expect(screen.queryByText("hidden")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reveal value" }));
+  expect(screen.getByText("hidden")).toBeInTheDocument();
+  fireEvent.keyDown(drawer, { key: "j" });
+  await screen.findByText("second");
+  expect(screen.queryByText("new")).not.toBeInTheDocument();
+  expect(screen.queryByText("hidden")).not.toBeInTheDocument();
+  expect(read.mock.calls.map(([arn]) => arn)).toEqual(secrets.slice(0, 3).map((secret) => secret.arn));
 });

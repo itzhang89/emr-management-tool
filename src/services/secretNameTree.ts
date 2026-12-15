@@ -1,6 +1,7 @@
 import type { SecretSummary } from "@/types/domain";
 
 type SecretNameNode = {
+  count: number;
   children: Map<string, SecretNameNode>;
   secret?: SecretSummary;
 };
@@ -8,10 +9,10 @@ type SecretNameNode = {
 export type SecretTreeRow = {
   label: string;
   depth: number;
-} & ({ secret: SecretSummary } | { prefix: string });
+} & ({ secret: SecretSummary } | { prefix: string; count: number });
 
 export function buildSecretTreeRows(secrets: SecretSummary[]): SecretTreeRow[] {
-  const root: SecretNameNode = { children: new Map() };
+  const root: SecretNameNode = { count: 0, children: new Map() };
 
   for (const secret of secrets) {
     let node = root;
@@ -19,10 +20,11 @@ export function buildSecretTreeRows(secrets: SecretSummary[]): SecretTreeRow[] {
     for (const part of secret.name.match(/^[^/-]+|[/-][^/-]*/g) ?? []) {
       let child = node.children.get(part);
       if (!child) {
-        child = { children: new Map() };
+        child = { count: 0, children: new Map() };
         node.children.set(part, child);
       }
       node = child;
+      node.count++;
     }
     node.secret = secret;
   }
@@ -51,7 +53,7 @@ export function buildSecretTreeRows(secrets: SecretSummary[]): SecretTreeRow[] {
         continue;
       }
 
-      rows.push({ label, depth, prefix: path });
+      rows.push({ label, depth, prefix: path, count: node.count });
       if (node.secret) {
         rows.push({ label: node.secret.name, depth: depth + 1, secret: node.secret });
       }

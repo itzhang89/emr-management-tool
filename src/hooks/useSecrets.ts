@@ -16,6 +16,7 @@ export function useSecrets() {
 export function useCreateSecret() {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (request: CreateSecretInput) => tauriClient.createSecret(request),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["secrets"] });
@@ -26,6 +27,7 @@ export function useCreateSecret() {
 export function useUpdateSecret() {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (request: UpdateSecretInput) => tauriClient.updateSecret(request),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["secrets"] });

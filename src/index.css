@@ -16,6 +16,12 @@
 }
 
 @theme {
+  --animate-secret-drawer: secret-drawer 180ms ease-out;
+  @keyframes secret-drawer {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+  }
+
   --animate-job-running: job-running 1.8s ease-in-out infinite;
   @keyframes job-running {
     50% { opacity: 0.55; }

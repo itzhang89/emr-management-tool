@@ -8,6 +8,7 @@ import {
   secretArnSegment
 } from "./SecretsPage";
 import type { SecretSummary } from "@/types/domain";
+import { inspectSecretJson,formatSecretJson } from "@/services/secretEditor";
 import { buildSecretTreeRows } from "@/services/secretNameTree";
 
 function summary(tags: Array<{ key: string; value: string }>): SecretSummary {
@@ -34,6 +35,7 @@ it("preserves original separators and actionable secrets that share a group name
   const secrets = ["prod/db", "prod/db/read-only", "prod/db/writer", "prod-db", "other/one-key"]
     .map((name) => ({ name, arn: `secret:${name}`, tags: [] }));
   const rows = buildSecretTreeRows(secrets);
+  expect(rows.flatMap(row => "prefix" in row ? [row.count] : [])).toEqual([4,3]);
   expect(rows.map(({ label, depth }) => [label, depth])).toEqual([
     ["prod", 0],
     ["/db", 1],
@@ -138,4 +140,17 @@ describe("secretArnSegment", () => {
     expect(secretArnSegment("mysql.sales")).toBe("mysql.sales");
     expect(secretArnSegment("")).toBe("");
   });
+});
+
+it("keeps nested values and precise numeric literals in JSON mode", () => {
+  const raw = '{"db":{"enabled":true,"id":9007199254740993},"tags":["a,b","a:b",null]}';
+  expect(inspectSecretJson(raw)).toEqual({editable:false,error:undefined});
+  const formatted = formatSecretJson(raw);
+  expect(formatted).toContain("9007199254740993");
+  expect(JSON.parse(formatted)).toEqual(JSON.parse(raw));
+  expect(inspectSecretJson('{"port":"3306"}').editable).toBe(false);
+  expect(inspectSecretJson('{"port":3306,"username":"db"}').editable).toBe(true);
+  expect(inspectSecretJson('{"db":{"name":"one","\\u006eame":"two"}}').error).toBeTruthy();
+  expect(inspectSecretJson('{"":"missing"}').error).toBeTruthy();
+  expect(inspectSecretJson("null").error).toBeTruthy();
 });

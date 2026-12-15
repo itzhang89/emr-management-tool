@@ -1,1044 +1,590 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
-  ClipboardCopy,
-  Copy,
-  CopyPlus,
-  Eye,
-  EyeOff,
   Folder,
+  FolderTree,
   KeyRound,
-  Pencil,
+  List,
   Plus,
   RefreshCw,
-  Search,
-  Trash2,
-  TriangleAlert
+  Search
 } from "lucide-react";
-import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
+import { KeyboardShortcutKey as Key } from "@/components/help/KeyboardShortcutKey";
+import { SecretActions, type SecretAction } from "@/components/secrets/SecretControls";
+import { SecretDrawer } from "@/components/secrets/SecretDrawer";
+import { SecretEditorDialog, type EditorTarget } from "@/components/secrets/SecretEditorDialog";
+import { DeleteSecretDialog } from "@/components/secrets/DeleteSecretDialog";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useSubmitUser } from "@/hooks/useJobConfigTemplates";
-import {
-  useCreateSecret,
-  useDeleteSecret,
-  useGetSecretValue,
-  useSecrets,
-  useUpdateSecret
-} from "@/hooks/useSecrets";
+import { useSecrets } from "@/hooks/useSecrets";
 import { useT } from "@/i18n";
+import { formatModShortcut, historyShortcutBlocked, isFocusSearchKey } from "@/lib/keyboardShortcut";
+import { cn } from "@/lib/utils";
 import { formatAppError } from "@/services/appErrorMessage";
-import { firstLevelSecretFields } from "@/services/secretJson";
 import { buildSecretTreeRows, type SecretTreeRow } from "@/services/secretNameTree";
 import type { AwsAccountSummary, SecretSummary } from "@/types/domain";
-import { cn } from "@/lib/utils";
 
-const MASK = "••••••••";
-const DEFAULT_RECOVERY_DAYS = 7;
-const ACTIONS_COLUMN = "sticky right-0 w-44 bg-background px-2";
-const OPTIONAL_COLUMN_WIDTHS = [640, 768, 896];
+export {
+  defaultSecretKvPairs,
+  pairsFromSecretJson,
+  pairsToSecretJson,
+  secretArnSegment,
+  type SecretKvPair
+} from "@/services/secretEditor";
+export { deleteConfirmationMatches } from "@/components/secrets/DeleteSecretDialog";
 
-export type SecretKvPair = { id: string; key: string; value: string };
-
-function newPairId(): string {
-  return crypto.randomUUID();
+function creator(secret: SecretSummary) {
+  return secret.tags.find((tag) => tag.key === "createdBy")?.value;
 }
 
-/** Default DB credential fields for a new secret. */
-export function defaultSecretKvPairs(): SecretKvPair[] {
-  return [
-    { id: newPairId(), key: "username", value: "" },
-    { id: newPairId(), key: "password", value: "" },
-    { id: newPairId(), key: "host", value: "" },
-    { id: newPairId(), key: "port", value: "3306" },
-    { id: newPairId(), key: "database", value: "" }
-  ];
+export function isCreatedBy(secret: SecretSummary, localUser: string | undefined) {
+  return !!localUser && creator(secret) === localUser;
 }
 
-/**
- * The resource segment of a Secrets Manager ARN: everything after the last
- * colon, e.g. `arn:…:secret:mysql.sales-AbCdEf` → `mysql.sales-AbCdEf`.
- * AWS appends a 6-character suffix to that segment, so it is not always the
- * plain secret name — but it is what the API accepts as a SecretId.
- */
-export function secretArnSegment(arn: string): string {
-  return arn.slice(arn.lastIndexOf(":") + 1);
+function rowId(row: SecretTreeRow) {
+  return "prefix" in row ? "folder:" + row.prefix : row.secret.arn;
 }
 
-/** Aggregate first-level key/value rows into a JSON object string for the API. */
-export function pairsToSecretJson(pairs: SecretKvPair[]): string {
-  const object: Record<string, unknown> = {};
-  for (const pair of pairs) {
-    const key = pair.key.trim();
-    if (!key) continue;
-    const trimmed = pair.value.trim();
-    if (key === "port" && /^-?\d+$/.test(trimmed)) {
-      object[key] = Number(trimmed);
-    } else {
-      object[key] = pair.value;
-    }
-  }
-  return JSON.stringify(object);
+function Highlight({ text, query }: { text: string; query: string }) {
+  const index = text.toLowerCase().indexOf(query);
+  if (!query || index < 0) return text;
+  return (
+    <>
+      {text.slice(0, index)}
+      <mark className="rounded-sm bg-primary/15 text-job-running">
+        {text.slice(index, index + query.length)}
+      </mark>
+      {text.slice(index + query.length)}
+    </>
+  );
 }
 
-/** Load first-level fields from a SecretString into editable pairs. */
-export function pairsFromSecretJson(raw: string): SecretKvPair[] {
-  const parsed = firstLevelSecretFields(raw);
-  if (parsed.kind === "object") {
-    if (parsed.fields.length === 0) return defaultSecretKvPairs();
-    return parsed.fields.map((field) => ({
-      id: newPairId(),
-      key: field.key,
-      value: field.value
-    }));
-  }
-  return [{ id: newPairId(), key: "value", value: parsed.value }];
+function Changed({ value }: { value?: string }) {
+  const t = useT();
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const time = two(date.getHours()) + ":" + two(date.getMinutes());
+  const day = two(date.getMonth() + 1) + "/" + two(date.getDate());
+  let label = date.getFullYear() + "/" + day;
+  if (date.toDateString() === today.toDateString()) label = time + ":" + two(date.getSeconds());
+  else if (date.toDateString() === yesterday.toDateString()) label = t("Yesterday") + " " + time;
+  else if (date.getFullYear() === today.getFullYear()) label = day + " " + time;
+  return (
+    <time dateTime={value} title={date.toLocaleString()}>
+      {label}
+    </time>
+  );
 }
-
-function suggestCloneName(name: string): string {
-  const base = name.trim() || "secret";
-  return `${base}-copy`;
-}
-
-function tagValue(secret: SecretSummary, key: string): string | undefined {
-  return secret.tags.find((tag) => tag.key === key)?.value;
-}
-
-/** Secrets are shared: anyone can edit or delete, `createdBy` only drives "Mine only". */
-export function isCreatedBy(secret: SecretSummary, localUser: string | undefined): boolean {
-  if (!localUser) return false;
-  return tagValue(secret, "createdBy") === localUser;
-}
-
-/**
- * Deleting is open to everyone, so the dialog asks for the exact secret name back
- * before it arms the destructive button.
- */
-export function deleteConfirmationMatches(typed: string, secretName: string | undefined): boolean {
-  if (!secretName) return false;
-  return typed.trim() === secretName;
-}
-
-type FormMode = "create" | "edit" | "clone";
 
 export function SecretsPage() {
   const t = useT();
   const { data: account } = useActiveAwsAccount();
-
-  if (!account) {
+  if (!account)
     return (
-      <div className="space-y-6 p-6">
-        <PageHeader pageId="secrets" />
-        <p className="text-sm text-muted-foreground">
+      <div>
+        <h1 className="text-xl font-bold">{t("Secrets")}</h1>
+        <p className="mt-4 text-sm text-muted-foreground">
           {t("No active account. Configure Settings first.")}
         </p>
       </div>
     );
-  }
-
   return <AccountSecretsPage key={JSON.stringify([account.id, account.region])} account={account} />;
 }
 
 function AccountSecretsPage({ account }: { account: AwsAccountSummary }) {
   const t = useT();
-  const submitUser = useSubmitUser();
-  const secretsQuery = useSecrets();
-  const createSecret = useCreateSecret();
-  const updateSecret = useUpdateSecret();
-  const deleteSecret = useDeleteSecret();
-  const getSecretValue = useGetSecretValue();
-
+  const query = useSecrets();
+  const { data: user } = useSubmitUser();
+  const context = account.name + " · " + account.region;
   const [search, setSearch] = useState("");
-  const [mineOnly, setMineOnly] = useState(false);
-  const treeViewId = useId();
-  const treeViewKey = `emr-eks:secrets-tree-view:${account.id}`;
-  const [treeView, setTreeView] = useState(() => {
+  const needle = search.trim().toLowerCase();
+  const [mine, setMine] = useState(false);
+  const treeKey = "emr-eks:secrets-tree-view:" + account.id;
+  const [tree, setTree] = useState(() => {
     try {
-      return window.localStorage.getItem(treeViewKey) === "true";
+      return localStorage.getItem(treeKey) === "true";
     } catch {
       return false;
     }
   });
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const tableViewport = useRef<HTMLDivElement>(null);
-  const [optionalColumnCount, setOptionalColumnCount] = useState(0);
-  const showChanged = optionalColumnCount >= 1;
-  const showTags = optionalColumnCount >= 2;
-  const showDescription = optionalColumnCount >= 3;
-  const columnCount = 2 + optionalColumnCount;
-  const [formMode, setFormMode] = useState<FormMode | null>(null);
-  const [formSecret, setFormSecret] = useState<SecretSummary | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<SecretSummary | null>(null);
-  const [confirmName, setConfirmName] = useState("");
-  const [expandedArn, setExpandedArn] = useState<string | null>(null);
-  const [expandedRaw, setExpandedRaw] = useState<string | null>(null);
-  const [expandLoading, setExpandLoading] = useState(false);
-  const [revealedKeys, setRevealedKeys] = useState<Set<string>>(new Set());
-
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [pairs, setPairs] = useState<SecretKvPair[]>(() => defaultSecretKvPairs());
-
+  const [folders, setFolders] = useState(new Set<string>());
+  const [searchFolders, setSearchFolders] = useState(new Set<string>());
+  const collapsed = needle ? searchFolders : folders;
+  const setCollapsed = needle ? setSearchFolders : setFolders;
+  const [selected, setSelected] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const [deleting, setDeleting] = useState<SecretSummary | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
-    const viewport = tableViewport.current;
-    if (!viewport) return;
-    const syncColumns = () => {
-      const count = OPTIONAL_COLUMN_WIDTHS.filter((width) => viewport.clientWidth >= width).length;
-      setOptionalColumnCount(count);
-    };
-    syncColumns();
-    const observer = new ResizeObserver(syncColumns);
-    observer.observe(viewport);
+    const element = viewport.current!;
+    const measure = () => setWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
-
-  const secrets = secretsQuery.data ?? [];
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return secrets.filter((secret) => {
-      if (mineOnly && !isCreatedBy(secret, submitUser.data)) {
-        return false;
-      }
-      if (!needle) return true;
-      return (
-        secret.name.toLowerCase().includes(needle) ||
-        secret.arn.toLowerCase().includes(needle) ||
-        (secret.description ?? "").toLowerCase().includes(needle)
-      );
-    });
-  }, [secrets, search, mineOnly, submitUser.data]);
-
-  const treeRows = useMemo(
-    () => (treeView ? buildSecretTreeRows(filtered) : []),
-    [filtered, treeView]
+  const matches = useMemo(
+    () =>
+      (query.data ?? []).filter(
+        (secret) =>
+          !needle ||
+          [secret.name, secret.arn, secret.description].some((text) => text?.toLowerCase().includes(needle))
+      ),
+    [query.data, needle]
   );
-  const rows = useMemo<SecretTreeRow[]>(() => {
-    if (!treeView) {
-      return filtered.map((secret) => ({ secret, label: secret.name, depth: 0 }));
-    }
-    let collapsedDepth = Infinity;
-    return treeRows.filter((row) => {
-      if (row.depth > collapsedDepth) return false;
-      collapsedDepth =
-        "prefix" in row && collapsedGroups.has(row.prefix) ? row.depth : Infinity;
+  const own = useMemo(() => matches.filter((secret) => isCreatedBy(secret, user)), [matches, user]);
+  const filtered = mine ? own : matches;
+  const allRows = useMemo<SecretTreeRow[]>(
+    () =>
+      tree
+        ? buildSecretTreeRows(filtered)
+        : filtered.map((secret) => ({ secret, label: secret.name, depth: 0 })),
+    [tree, filtered]
+  );
+  const rows = useMemo(() => {
+    let hiddenAfter = Infinity;
+    return allRows.filter((row) => {
+      if (row.depth > hiddenAfter) return false;
+      hiddenAfter = "prefix" in row && collapsed.has(row.prefix) ? row.depth : Infinity;
       return true;
     });
-  }, [filtered, treeView, treeRows, collapsedGroups]);
-
-  const expandedFields = useMemo(
-    () => (expandedRaw === null ? null : firstLevelSecretFields(expandedRaw)),
-    [expandedRaw]
-  );
-
-  const resetForm = () => {
-    setFormMode(null);
-    setFormSecret(null);
-    setName("");
-    setDescription("");
-    setPairs(defaultSecretKvPairs());
-  };
-
-  const openCreate = () => {
-    setFormMode("create");
-    setFormSecret(null);
-    setName("");
-    setDescription("");
-    setPairs(defaultSecretKvPairs());
-  };
-
-  const openEdit = async (secret: SecretSummary, event: MouseEvent) => {
-    event.stopPropagation();
-    try {
-      const { value } = await getSecretValue.mutateAsync(secret.arn);
-      setFormMode("edit");
-      setFormSecret(secret);
-      setName(secret.name);
-      setDescription(secret.description ?? "");
-      setPairs(pairsFromSecretJson(value));
-    } catch (error) {
-      toast.error(formatAppError(error, "Failed to load secret value."));
-    }
-  };
-
-  const openClone = async (secret: SecretSummary, event: MouseEvent) => {
-    event.stopPropagation();
-    try {
-      const { value } = await getSecretValue.mutateAsync(secret.arn);
-      setFormMode("clone");
-      setFormSecret(secret);
-      setName(suggestCloneName(secret.name));
-      setDescription(secret.description ?? "");
-      setPairs(pairsFromSecretJson(value));
-    } catch (error) {
-      toast.error(formatAppError(error, "Failed to load secret value."));
-    }
-  };
-
-  const validatePairs = (): string | null => {
-    const keys = pairs.map((pair) => pair.key.trim()).filter(Boolean);
-    if (keys.length === 0) {
-      return t("Add at least one key.");
-    }
-    const seen = new Set<string>();
-    for (const key of keys) {
-      if (seen.has(key)) {
-        return t('Duplicate key "{key}".', { key });
+  }, [allRows, collapsed]);
+  const leaves = useMemo(() => rows.flatMap((row) => ("secret" in row ? [row.secret] : [])), [rows]);
+  const index = leaves.findIndex((secret) => secret.arn === selected);
+  const current = drawer ? leaves[index] : undefined;
+  const showTime = width >= (current ? 460 : 650);
+  const showCreator = width >= 850 && !current;
+  const showDescription = width >= 1000 && !current;
+  const columns = 1 + Number(!current) + Number(showTime) + Number(showCreator) + Number(showDescription);
+  useLayoutEffect(() => {
+    if (drawer && !current) setDrawer(false);
+    viewport.current
+      ?.querySelector<HTMLElement>('tr[aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [selected, drawer, current]);
+  function resetPosition() {
+    setSelected("");
+    if (viewport.current) viewport.current.scrollTop = 0;
+  }
+  function changeSearch(value: string) {
+    setSearch(value);
+    setSearchFolders(new Set());
+    resetPosition();
+  }
+  function toggleFolder(prefix: string) {
+    const next = new Set(collapsed);
+    if (next.has(prefix)) next.delete(prefix);
+    else next.add(prefix);
+    setCollapsed(next);
+  }
+  const action = useCallback((secret: SecretSummary, kind: SecretAction) => {
+    setSelected(secret.arn);
+    if (kind === "view") setDrawer(true);
+    else if (kind === "delete") setDeleting(secret);
+    else setEditor({ mode: kind, secret });
+  }, []);
+  function closeDrawer() {
+    setDrawer(false);
+    viewport.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if (historyShortcutBlocked(event) || drawer || editor || deleting) return;
+      if (isFocusSearchKey(event)) {
+        event.preventDefault();
+        searchInput.current?.select();
+        return;
       }
-      seen.add(key);
-    }
-    return null;
-  };
-
-  const handleSubmitForm = async () => {
-    if (!formMode) return;
-    if (formMode !== "edit" && !name.trim()) {
-      toast.error(t("Secret name is required."));
-      return;
-    }
-    const pairError = validatePairs();
-    if (pairError) {
-      toast.error(pairError);
-      return;
-    }
-    const secretString = pairsToSecretJson(pairs);
-
-    try {
-      if (formMode === "edit" && formSecret) {
-        await updateSecret.mutateAsync({
-          secretId: formSecret.arn,
-          secretString,
-          description: description.trim()
-        });
-        toast.success(t('Secret "{name}" updated.', { name: formSecret.name }));
-        if (expandedArn === formSecret.arn) {
-          setExpandedRaw(secretString);
-          setRevealedKeys(new Set());
-        }
-      } else {
-        const createdName = name.trim();
-        await createSecret.mutateAsync({
-          name: createdName,
-          description: description.trim() || undefined,
-          secretString
-        });
-        toast.success(
-          formMode === "clone"
-            ? t('Secret "{name}" cloned.', { name: createdName })
-            : t('Secret "{name}" created.', { name: createdName })
-        );
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target as HTMLElement;
+      if (target === searchInput.current && event.key === "Escape") {
+        event.preventDefault();
+        changeSearch("");
+        viewport.current?.focus();
+        return;
       }
-      resetForm();
-    } catch (error) {
-      toast.error(
-        formatAppError(
-          error,
-          formMode === "edit"
-            ? "Failed to update secret."
-            : formMode === "clone"
-              ? "Failed to clone secret."
-              : "Failed to create secret."
-        )
-      );
-    }
-  };
-
-  const requestDelete = (secret: SecretSummary) => {
-    setConfirmName("");
-    setPendingDelete(secret);
-  };
-
-  const closeDelete = () => {
-    setConfirmName("");
-    setPendingDelete(null);
-  };
-
-  const handleDelete = async () => {
-    if (!pendingDelete) return;
-    if (!deleteConfirmationMatches(confirmName, pendingDelete.name)) return;
-    try {
-      const result = await deleteSecret.mutateAsync({
-        secretId: pendingDelete.arn,
-        recoveryWindowInDays: DEFAULT_RECOVERY_DAYS
-      });
-      toast.success(
-        t('Secret "{name}" scheduled for deletion (recovery window {days} days).', {
-          name: result.name,
-          days: DEFAULT_RECOVERY_DAYS
-        })
-      );
-      if (expandedArn === pendingDelete.arn) {
-        setExpandedArn(null);
-        setExpandedRaw(null);
+      if (target.closest?.("input,textarea,select,[contenteditable],[role=tablist]")) return;
+      const position = rows.findIndex((row) => rowId(row) === selected);
+      const row = rows[position];
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!rows.length) return;
+        event.preventDefault();
+        const next =
+          position < 0
+            ? 0
+            : Math.max(0, Math.min(rows.length - 1, position + (event.key === "ArrowDown" ? 1 : -1)));
+        viewport.current?.focus({ preventScroll: true });
+        setSelected(rowId(rows[next]));
+      } else if (row && event.key === "Enter" && !target.closest?.("button,a")) {
+        event.preventDefault();
+        if ("secret" in row) action(row.secret, "view");
+        else toggleFolder(row.prefix);
+      } else if (row && "prefix" in row && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        event.preventDefault();
+        if (collapsed.has(row.prefix) === (event.key === "ArrowRight")) toggleFolder(row.prefix);
       }
-      closeDelete();
-    } catch (error) {
-      toast.error(formatAppError(error, "Failed to delete secret."));
     }
-  };
-
-  const copyText = async (text: string, successLabel?: string) => {
-    await navigator.clipboard.writeText(text);
-    toast.success(successLabel ?? t("Copied to clipboard"));
-  };
-
-  const copyWholeSecret = async (secret: SecretSummary, event: MouseEvent) => {
-    event.stopPropagation();
-    try {
-      const { value } = await getSecretValue.mutateAsync(secret.arn);
-      await copyText(value, t("Copied entire secret"));
-    } catch (error) {
-      toast.error(formatAppError(error, "Failed to copy secret value."));
-    }
-  };
-
-  const copyArnSegment = async (secret: SecretSummary, event: MouseEvent) => {
-    event.stopPropagation();
-    const segment = secretArnSegment(secret.arn);
-    try {
-      await copyText(segment, t('Copied "{key}"', { key: segment }));
-    } catch (error) {
-      toast.error(formatAppError(error, "Failed to copy to clipboard"));
-    }
-  };
-
-  const copyFieldValue = async (value: string, key: string, event: MouseEvent) => {
-    event.stopPropagation();
-    try {
-      await copyText(value, t('Copied "{key}"', { key }));
-    } catch (error) {
-      toast.error(formatAppError(error, "Failed to copy secret value."));
-    }
-  };
-
-  const toggleRevealKey = (key: string, event: MouseEvent) => {
-    event.stopPropagation();
-    setRevealedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const toggleExpand = async (secret: SecretSummary) => {
-    if (expandedArn === secret.arn) {
-      setExpandedArn(null);
-      setExpandedRaw(null);
-      setRevealedKeys(new Set());
-      return;
-    }
-    setExpandedArn(secret.arn);
-    setExpandedRaw(null);
-    setRevealedKeys(new Set());
-    setExpandLoading(true);
-    try {
-      const { value } = await getSecretValue.mutateAsync(secret.arn);
-      setExpandedRaw(value);
-    } catch (error) {
-      setExpandedArn(null);
-      toast.error(formatAppError(error, "Failed to load secret value."));
-    } finally {
-      setExpandLoading(false);
-    }
-  };
-
-  const updatePair = (id: string, patch: Partial<Pick<SecretKvPair, "key" | "value">>) => {
-    setPairs((prev) => prev.map((pair) => (pair.id === id ? { ...pair, ...patch } : pair)));
-  };
-
-  const removePair = (id: string) => {
-    setPairs((prev) => (prev.length <= 1 ? prev : prev.filter((pair) => pair.id !== id)));
-  };
-
-  const addPair = () => {
-    setPairs((prev) => [...prev, { id: newPairId(), key: "", value: "" }]);
-  };
-
-  const formBusy = createSecret.isPending || updateSecret.isPending || getSecretValue.isPending;
-  const formTitle =
-    formMode === "edit"
-      ? t("Edit Secret")
-      : formMode === "clone"
-        ? t("Clone Secret")
-        : t("Create Secret");
-
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  });
+  const groups = allRows.flatMap((row) => ("prefix" in row ? [row.prefix] : []));
   return (
-    <div className="space-y-6 p-6">
-      <PageHeader
-        pageId="secrets"
-        actions={
-          <div className="flex items-center gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+      <header className="flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight">{t("Secrets")}</h1>
+          <p className="mt-1 truncate text-xs text-muted-foreground" title={context}>
+            {context}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-9 bg-card"
+            disabled={query.isFetching}
+            title={t("Refresh")}
+            aria-label={t("Refresh")}
+            onClick={() => query.refetch()}
+          >
+            <RefreshCw className={cn("size-4", query.isFetching && "animate-spin")} />
+          </Button>
+          <Button size="sm" onClick={() => setEditor({ mode: "create" })}>
+            <Plus className="size-4" />
+            {t("Create Secret")}
+          </Button>
+        </div>
+      </header>
+      <div className="flex items-center gap-3 [&_[role=tablist]]:h-9 [&_[role=tab]]:h-7 [&_[role=tab]]:gap-1.5 [&_[role=tab]]:px-2.5 [&_[role=tab]]:text-table">
+        <Tabs
+          value={mine ? "mine" : "all"}
+          onValueChange={(value) => {
+            setMine(value === "mine");
+            resetPosition();
+          }}
+        >
+          <TabsList aria-label={t("Creator")}>
+            <TabsTrigger value="all">
+              {t("All")}
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {query.data ? matches.length : "—"}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger value="mine" disabled={!user}>
+              {t("Mine only")}
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {user && query.data ? own.length : "—"}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Tabs
+          value={tree ? "tree" : "list"}
+          onValueChange={(value) => {
+            setTree(value === "tree");
+            resetPosition();
+            try {
+              localStorage.setItem(treeKey, String(value === "tree"));
+            } catch {
+              /* Storage is optional. */
+            }
+          }}
+        >
+          <TabsList aria-label={t("View")}>
+            <TabsTrigger value="list">
+              <List className="size-3.5" />
+              {t("List")}
+            </TabsTrigger>
+            <TabsTrigger value="tree">
+              <FolderTree className="size-3.5" />
+              {t("Tree view")}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {tree && !current && (
+          <div className="flex text-muted-foreground [&_button]:h-8 [&_button]:px-2 [&_button]:text-xs">
             <Button
-              type="button"
-              variant="outline"
+              variant="ghost"
               size="sm"
-              onClick={() => secretsQuery.refetch()}
-              disabled={secretsQuery.isFetching}
+              disabled={!collapsed.size}
+              onClick={() => setCollapsed(new Set())}
             >
-              <RefreshCw className={`mr-1.5 size-3.5 ${secretsQuery.isFetching ? "animate-spin" : ""}`} />
-              {t("Refresh")}
+              {t("Expand all")}
             </Button>
-            <Button type="button" size="sm" onClick={openCreate}>
-              <Plus className="mr-1.5 size-3.5" />
-              {t("Create Secret")}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!groups.length}
+              onClick={() => {
+                setCollapsed(new Set(groups));
+                resetPosition();
+              }}
+            >
+              {t("Collapse all")}
             </Button>
           </div>
-        }
-      />
-
-      <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-        <span>
-          {account.name} · {account.region}
-        </span>
-        <div className="relative min-w-[14rem] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+        )}
+        <div className="relative ml-auto w-80 min-w-0">
+          <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
           <Input
+            ref={searchInput}
+            type="search"
+            placeholder={t("Search name, description or ARN")}
+            aria-label={t("Search name, description or ARN")}
             value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setCollapsedGroups(new Set());
-            }}
-            placeholder={t("Search by name or ARN")}
-            className="h-9 pl-8"
+            onChange={(event) => changeSearch(event.target.value)}
+            className="h-9 bg-card pr-14 pl-9 text-table"
           />
+          <Key className="pointer-events-none absolute right-2 top-1.5">{formatModShortcut("F")}</Key>
         </div>
-        <label className="flex items-center gap-2">
-          <Checkbox
-            checked={mineOnly}
-            onCheckedChange={(value) => {
-              setMineOnly(value === true);
-              setCollapsedGroups(new Set());
-            }}
-          />
-          <span>{t("Mine only")}</span>
-        </label>
-        <label htmlFor={treeViewId} className="flex cursor-pointer items-center gap-2">
-          <Checkbox
-            id={treeViewId}
-            checked={treeView}
-            onCheckedChange={(value) => {
-              const checked = value === true;
-              setTreeView(checked);
-              try {
-                window.localStorage.setItem(treeViewKey, String(checked));
-              } catch {
-                // The view stays usable if storage is unavailable.
-              }
-            }}
-          />
-          <span>{t("Tree view")}</span>
-        </label>
       </div>
-
-      {secretsQuery.isError ? (
-        <p className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
-          {formatAppError(secretsQuery.error, "Failed to list secrets.")}
-        </p>
-      ) : null}
-
-      <div ref={tableViewport} className="@container overflow-x-auto rounded-lg border">
-        <table className="w-full min-w-56 table-fixed text-left text-sm">
-          <thead className="border-b bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
-            <tr>
-              <th className="px-3 py-2 font-medium">{t("Name")}</th>
-              {showDescription ? (
-                <th className="w-[18%] px-3 py-2 font-medium">{t("Description")}</th>
-              ) : null}
-              {showTags ? <th className="w-[22%] px-3 py-2 font-medium">{t("Tags")}</th> : null}
-              {showChanged ? (
-                <th className="w-44 px-3 py-2 font-medium">{t("Last changed")}</th>
-              ) : null}
-              <th className={cn(ACTIONS_COLUMN, "py-2 font-medium")}>
-                {t("Actions")}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {secretsQuery.isLoading ? (
+      {query.isError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between rounded-md border p-2 text-table text-job-failed"
+        >
+          {formatAppError(query.error, "Failed to list secrets.")}
+          <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
+      <section
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card shadow-xs",
+          current && "mr-[520px]"
+        )}
+      >
+        <div
+          ref={viewport}
+          tabIndex={0}
+          role="region"
+          aria-label={t("Secrets")}
+          className="min-h-0 flex-1 scroll-pt-9 overflow-auto outline-none [scrollbar-width:thin] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/30"
+        >
+          <table className="w-full table-fixed text-left text-table">
+            <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground [&_th]:h-9 [&_th]:px-3 [&_th]:font-medium">
               <tr>
-                <td colSpan={columnCount} className="px-3 py-8 text-center text-muted-foreground">
-                  {t("Loading secrets…")}
-                </td>
+                <th>{t("Name")}</th>
+                {showDescription && <th className="w-[20%]">{t("Description")}</th>}
+                {showCreator && <th className="w-[15%]">{t("Creator")}</th>}
+                {showTime && <th className="w-36">{t("Last changed")}</th>}
+                {!current && <th className="w-40">{t("Actions")}</th>}
               </tr>
-            ) : filtered.length === 0 ? (
-              <tr>
-                <td colSpan={columnCount} className="px-3 py-8 text-center text-muted-foreground">
-                  {t("No secrets in this account region yet.")}
-                </td>
-              </tr>
-            ) : (
-              rows.map((row) => {
-                const indent = {
-                  paddingInlineStart: `min(4rem, clamp(0px, calc((100cqw - 14rem) / 3), ${row.depth}rem))`
-                };
-                if ("prefix" in row) {
-                  const { prefix } = row;
-                  const isOpen = !collapsedGroups.has(prefix);
-                  const Chevron = isOpen ? ChevronDown : ChevronRight;
-                  return (
-                    <tr key={prefix} className="border-b bg-muted/20 last:border-0">
-                      <td colSpan={columnCount} className="px-3 py-1">
-                        <button
-                          type="button"
-                          aria-expanded={isOpen}
-                          title={prefix}
-                          style={indent}
-                          className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm py-1 text-left font-medium hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+            </thead>
+            <tbody>
+              {!rows.length && !query.isError && (
+                <tr>
+                  <td colSpan={columns} className="py-14 text-center text-muted-foreground">
+                    {query.isLoading ? (
+                      t("Loading secrets…")
+                    ) : needle || mine ? (
+                      <>
+                        {t("No matching secrets")}{" "}
+                        <Button
+                          variant="link"
+                          size="sm"
                           onClick={() => {
-                            setCollapsedGroups((previous) => {
-                              const next = new Set(previous);
-                              if (next.has(prefix)) next.delete(prefix);
-                              else next.add(prefix);
-                              return next;
-                            });
+                            setMine(false);
+                            changeSearch("");
                           }}
                         >
-                          <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
-                          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 wrap-anywhere">{row.label}</span>
+                          {t("Clear filters")}
+                        </Button>
+                      </>
+                    ) : (
+                      t("No secrets in this account region yet.")
+                    )}
+                  </td>
+                </tr>
+              )}
+              {rows.map((row) => {
+                const id = rowId(row);
+                const selectedRow = selected === id;
+                const indent = { paddingLeft: Math.min(row.depth * 16, width * 0.2) };
+                const guide = row.depth > 0 && (
+                  <span
+                    aria-hidden
+                    className="absolute inset-y-0 border-l"
+                    style={{ left: indent.paddingLeft - 9 }}
+                  />
+                );
+                const style = cn(
+                  "border-b last:border-0 hover:bg-primary/5",
+                  selectedRow && "bg-primary/10 hover:bg-primary/10"
+                );
+                if ("prefix" in row) {
+                  const open = !collapsed.has(row.prefix);
+                  const Chevron = open ? ChevronDown : ChevronRight;
+                  return (
+                    <tr key={id} aria-selected={selectedRow} className={cn("bg-muted/30", style)}>
+                      <td colSpan={columns} className="px-3 py-0">
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          aria-label={row.label}
+                          title={row.prefix}
+                          style={indent}
+                          className="relative flex h-[33px] w-full cursor-pointer items-center gap-2 font-medium [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                          onClick={() => {
+                            setSelected(id);
+                            toggleFolder(row.prefix);
+                          }}
+                        >
+                          {guide}
+                          <Chevron />
+                          <Folder />
+                          <span className="truncate">
+                            <Highlight text={row.label} query={needle} />
+                          </span>
+                          <span className="text-xs text-muted-foreground">{row.count}</span>
                         </button>
                       </td>
                     </tr>
                   );
                 }
-                const { secret } = row;
-                const creator = tagValue(secret, "createdBy");
-                const modifier = tagValue(secret, "lastModifiedBy");
-                const isExpanded = expandedArn === secret.arn;
+                const { secret, label } = row;
+                const split = label.endsWith("/") ? 0 : label.lastIndexOf("/") + 1;
+                const author = creator(secret);
                 return (
-                  <Fragment key={secret.arn}>
-                    <tr
-                      className={cn(
-                        "cursor-pointer border-b last:border-0 hover:bg-muted/30",
-                        isExpanded && "bg-muted/20"
-                      )}
-                      onClick={() => void toggleExpand(secret)}
-                    >
-                      <td className="px-3 py-2">
-                        <span className="flex items-center gap-1.5 font-medium" style={indent}>
-                          <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 wrap-anywhere" title={secret.name}>
-                            {row.label}
+                  <tr
+                    key={id}
+                    aria-selected={selectedRow}
+                    className={cn(style, "h-10 cursor-pointer [&_td]:px-3 [&_td]:py-0")}
+                    onClick={() => {
+                      setSelected(id);
+                      viewport.current?.focus({ preventScroll: true });
+                    }}
+                    onDoubleClick={() => action(secret, "view")}
+                  >
+                    <td>
+                      <div className="relative flex h-[39px] min-w-0 items-center gap-2" style={indent}>
+                        {guide}
+                        <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span
+                          className={cn(
+                            "flex min-w-0 font-medium",
+                            selectedRow && "font-semibold text-job-running"
+                          )}
+                          title={secret.name}
+                        >
+                          {split > 0 && (
+                            <span className="min-w-0 truncate font-normal text-muted-foreground">
+                              <Highlight text={label.slice(0, split)} query={needle} />
+                            </span>
+                          )}
+                          <span className="max-w-full shrink-0 truncate">
+                            <Highlight text={label.slice(split)} query={needle} />
                           </span>
                         </span>
+                      </div>
+                    </td>
+                    {showDescription && (
+                      <td className="truncate text-muted-foreground" title={secret.description}>
+                        <Highlight text={secret.description || "—"} query={needle} />
                       </td>
-                      {showDescription ? (
-                        <td
-                          className="truncate px-3 py-2 text-muted-foreground"
-                          title={secret.description ?? undefined}
-                        >
-                          {secret.description || "—"}
-                        </td>
-                      ) : null}
-                      {showTags ? (
-                        <td className="px-3 py-2">
-                          <div className="flex flex-wrap gap-1">
-                            {creator ? (
-                              <Badge variant="outline" className="max-w-full text-xs">
-                                <span className="truncate" title={`createdBy=${creator}`}>
-                                  createdBy={creator}
-                                </span>
-                              </Badge>
-                            ) : null}
-                            {modifier ? (
-                              <Badge variant="outline" className="max-w-full text-xs">
-                                <span className="truncate" title={`lastModifiedBy=${modifier}`}>
-                                  lastModifiedBy={modifier}
-                                </span>
-                              </Badge>
-                            ) : null}
-                            {!creator && !modifier ? (
-                              <Badge variant="secondary" className="text-xs">
-                                {t("untagged")}
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </td>
-                      ) : null}
-                      {showChanged ? (
-                        <td className="px-3 py-2 text-muted-foreground">
-                          {secret.lastChangedDate
-                            ? new Date(secret.lastChangedDate).toLocaleString()
-                            : "—"}
-                        </td>
-                      ) : null}
-                      <td
-                        className={cn(ACTIONS_COLUMN, "py-2")}
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <div className="flex items-center gap-0.5">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-7"
-                                aria-label={t("Copy entire secret")}
-                                disabled={getSecretValue.isPending}
-                                onClick={(event) => void copyWholeSecret(secret, event)}
-                              >
-                                <Copy className="size-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t("Copy entire secret")}</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-7"
-                                aria-label={t("Copy last ARN segment")}
-                                onClick={(event) => void copyArnSegment(secret, event)}
-                              >
-                                <ClipboardCopy className="size-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t("Copy last ARN segment")}</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-7"
-                                aria-label={t("Clone secret")}
-                                disabled={getSecretValue.isPending}
-                                onClick={(event) => void openClone(secret, event)}
-                              >
-                                <CopyPlus className="size-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t("Clone secret")}</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-7"
-                                aria-label={t("Edit secret")}
-                                disabled={getSecretValue.isPending}
-                                onClick={(event) => void openEdit(secret, event)}
-                              >
-                                <Pencil className="size-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t("Edit secret")}</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="size-7 text-destructive hover:text-destructive"
-                                aria-label={t("Delete secret")}
-                                disabled={deleteSecret.isPending}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  requestDelete(secret);
-                                }}
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t("Delete secret")}</TooltipContent>
-                          </Tooltip>
+                    )}
+                    {showCreator && (
+                      <td>
+                        <div className="flex items-center gap-1">
+                          <span className="truncate" title={author}>
+                            {author || "—"}
+                          </span>
+                          {isCreatedBy(secret, user) && (
+                            <span className="rounded bg-primary/10 px-1 text-xs text-job-running">
+                              {t("Me")}
+                            </span>
+                          )}
                         </div>
                       </td>
-                    </tr>
-                    {isExpanded ? (
-                      <tr className="border-b bg-muted/10 last:border-0">
-                        <td colSpan={columnCount} className="px-3 py-3">
-                          {expandLoading || expandedRaw === null || expandedFields === null ? (
-                            <p className="text-sm text-muted-foreground">{t("Loading secret fields…")}</p>
-                          ) : expandedFields.kind === "raw" ? (
-                            <SecretFieldRow
-                              fieldKey="value"
-                              displayValue={expandedFields.value}
-                              revealed={revealedKeys.has("value")}
-                              onToggleReveal={(event) => toggleRevealKey("value", event)}
-                              onCopy={(event) =>
-                                void copyFieldValue(expandedFields.value, "value", event)
-                              }
-                              t={t}
-                            />
-                          ) : expandedFields.fields.length === 0 ? (
-                            <p className="text-sm text-muted-foreground">{t("Empty JSON object.")}</p>
-                          ) : (
-                            <ul className="divide-y rounded-md border bg-background">
-                              {expandedFields.fields.map((field) => (
-                                <li key={field.key}>
-                                  <SecretFieldRow
-                                    fieldKey={field.key}
-                                    displayValue={field.value}
-                                    revealed={revealedKeys.has(field.key)}
-                                    onToggleReveal={(event) => toggleRevealKey(field.key, event)}
-                                    onCopy={(event) =>
-                                      void copyFieldValue(field.value, field.key, event)
-                                    }
-                                    t={t}
-                                  />
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          <p className="mt-2 text-xs text-muted-foreground">
-                            {t("Showing first-level JSON keys only. Nested values are stringified.")}
-                          </p>
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
+                    )}
+                    {showTime && (
+                      <td className="text-muted-foreground tabular-nums">
+                        <Changed value={secret.lastChangedDate} />
+                      </td>
+                    )}
+                    {!current && (
+                      <td
+                        onClick={(event) => event.stopPropagation()}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                      >
+                        <SecretActions secret={secret} onAction={action} />
+                      </td>
+                    )}
+                  </tr>
                 );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <Dialog
-        open={formMode !== null}
-        onOpenChange={(open) => {
-          if (!open) resetForm();
-        }}
-      >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{formTitle}</DialogTitle>
-            <DialogDescription>
-              {formMode === "edit" ? (
-                <span className="break-all font-mono text-xs">{formSecret?.arn}</span>
-              ) : formMode === "clone" ? (
-                t("Creates a new secret from a copy. The createdBy tag is added automatically.")
-              ) : (
-                t(
-                  "Creates a secret in the active account region. The createdBy tag is added automatically."
-                )
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="secret-name">{t("Name")}</Label>
-              <Input
-                id="secret-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="mysql.sales_ro"
-                className="font-mono text-sm"
-                disabled={formMode === "edit"}
-              />
+              })}
+            </tbody>
+          </table>
+        </div>
+        <footer className="flex h-10 shrink-0 items-center justify-between border-t bg-muted/40 px-3 text-xs text-muted-foreground">
+          <span>{query.data ? t("{count} secrets", { count: filtered.length }) : "—"}</span>
+          {!current && (
+            <div className="flex items-center gap-2">
+              <Key>↑</Key>
+              <Key>↓</Key>
+              {t("Select")}
+              <Key>Enter</Key>
+              {t("View details")}
+              <Key>{formatModShortcut("F")}</Key>
+              {t("Search")}
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="secret-description">{t("Description")}</Label>
-              <Input
-                id="secret-description"
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label>{t("Fields")}</Label>
-                <Button type="button" variant="ghost" size="sm" onClick={addPair}>
-                  <Plus className="mr-1 size-3.5" />
-                  {t("Add field")}
-                </Button>
-              </div>
-              <div className="space-y-2 rounded-md border p-2">
-                {pairs.map((pair) => (
-                  <div key={pair.id} className="flex items-center gap-2">
-                    <Input
-                      value={pair.key}
-                      onChange={(event) => updatePair(pair.id, { key: event.target.value })}
-                      placeholder={t("Key")}
-                      className="h-8 w-[9rem] shrink-0 font-mono text-xs"
-                      aria-label={t("Key")}
-                    />
-                    <Input
-                      value={pair.value}
-                      onChange={(event) => updatePair(pair.id, { value: event.target.value })}
-                      placeholder={t("Value")}
-                      className="h-8 min-w-0 flex-1 font-mono text-xs"
-                      type={pair.key.trim().toLowerCase() === "password" ? "password" : "text"}
-                      aria-label={t("Value")}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 shrink-0"
-                      aria-label={t("Remove field")}
-                      disabled={pairs.length <= 1}
-                      onClick={() => removePair(pair.id)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t("Fields are saved as a JSON object. Empty keys are skipped.")}
-              </p>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t("Auto tags")}: {formMode === "edit" ? "lastModifiedBy" : "createdBy"}=
-              {submitUser.data ?? "…"}
-            </p>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={resetForm}>
-              {t("Cancel")}
-            </Button>
-            <Button type="button" onClick={() => void handleSubmitForm()} disabled={formBusy}>
-              {formMode === "edit"
-                ? t("Save")
-                : formMode === "clone"
-                  ? t("Clone")
-                  : t("Create")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(pendingDelete)}
-        onOpenChange={(open) => {
-          if (!open) closeDelete();
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("Delete secret?")}</DialogTitle>
-            <DialogDescription>
-              {t("This schedules the secret for deletion in AWS Secrets Manager.")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-            <p className="min-w-0 break-words">
-              {t(
-                '"{name}" will be scheduled for deletion with a {days}-day recovery window. It can be restored from the AWS console until then.',
-                { name: pendingDelete?.name ?? "", days: DEFAULT_RECOVERY_DAYS }
-              )}
-            </p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="confirm-secret-name">{t("Type the secret name to confirm:")}</Label>
-            <Input
-              id="confirm-secret-name"
-              value={confirmName}
-              onChange={(event) => setConfirmName(event.target.value)}
-              placeholder={pendingDelete?.name}
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono text-sm"
-            />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={closeDelete}>
-              {t("Cancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={
-                deleteSecret.isPending ||
-                !deleteConfirmationMatches(confirmName, pendingDelete?.name)
-              }
-            >
-              {t("Delete")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-}
-
-function SecretFieldRow({
-  fieldKey,
-  displayValue,
-  revealed,
-  onToggleReveal,
-  onCopy,
-  t
-}: {
-  fieldKey: string;
-  displayValue: string;
-  revealed: boolean;
-  onToggleReveal: (event: MouseEvent) => void;
-  onCopy: (event: MouseEvent) => void;
-  t: (key: string, vars?: Record<string, string | number>) => string;
-}) {
-  return (
-    <div className="flex items-center gap-3 px-3 py-2">
-      <span className="w-36 shrink-0 truncate font-mono text-xs font-medium" title={fieldKey}>
-        {fieldKey}
-      </span>
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate font-mono text-xs",
-          revealed ? "text-foreground" : "text-muted-foreground"
-        )}
-        title={revealed ? displayValue : undefined}
-      >
-        {revealed ? displayValue : MASK}
-      </span>
-      <div className="flex shrink-0 gap-0.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label={revealed ? t("Hide value") : t("Reveal value")}
-              onClick={onToggleReveal}
-            >
-              {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{revealed ? t("Hide value") : t("Reveal value")}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label={t('Copy "{key}"', { key: fieldKey })}
-              onClick={onCopy}
-            >
-              <Copy className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t('Copy "{key}"', { key: fieldKey })}</TooltipContent>
-        </Tooltip>
-      </div>
+          )}
+        </footer>
+      </section>
+      {current && (
+        <SecretDrawer
+          account={account}
+          secret={current}
+          index={index}
+          count={leaves.length}
+          step={(offset) => {
+            const next = leaves[index + offset];
+            if (next) setSelected(next.arn);
+          }}
+          close={closeDrawer}
+          busy={!!editor || !!deleting}
+          revision={revision}
+          onAction={action}
+        />
+      )}
+      {editor && (
+        <SecretEditorDialog
+          target={editor}
+          context={context}
+          user={user}
+          close={() => setEditor(null)}
+          saved={() => {
+            if (editor.mode === "edit") setRevision((value) => value + 1);
+            setEditor(null);
+          }}
+        />
+      )}
+      {deleting && (
+        <DeleteSecretDialog
+          pendingDelete={deleting}
+          context={context}
+          closeDelete={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            closeDrawer();
+            setSelected("");
+          }}
+        />
+      )}
     </div>
   );
 }
