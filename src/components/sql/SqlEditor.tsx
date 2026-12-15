@@ -1,3 +1,4 @@
+import {search,searchKeymap} from "@codemirror/search";
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
 import {
   EditorView,
@@ -61,7 +62,7 @@ const editorTheme = EditorView.theme({
   // Height rules must target &.cm-editor only — tooltips({ parent: document.body })
   // mounts a sibling wrapper on <body> that shares theme classes but not .cm-editor.
   "&.cm-editor": {
-    fontSize: "11px",
+    fontSize: "13px",
     fontFamily: "var(--font-mono)",
     backgroundColor: "var(--color-background)",
     color: "var(--color-foreground)",
@@ -69,7 +70,7 @@ const editorTheme = EditorView.theme({
     minHeight: "140px"
   },
   ".cm-scroller": {
-    overflow: "auto",
+    overflow: "auto",lineHeight:"1.6",
     fontFamily: "inherit"
   },
   "&.cm-focused": {
@@ -81,7 +82,7 @@ const editorTheme = EditorView.theme({
     minHeight: "124px",
     caretColor: "var(--color-foreground)"
   },
-  ".cm-gutters": {
+  ".cm-gutters": {fontSize:"12px",
     backgroundColor: "var(--color-muted)",
     color: "var(--color-muted-foreground)",
     borderRight: "1px solid var(--color-border)"
@@ -99,7 +100,7 @@ const editorTheme = EditorView.theme({
     borderLeft: "3px solid hsl(45 93% 47%)"
   },
   ".cm-tooltip.cm-tooltip-autocomplete": {
-    fontSize: "11px",
+    fontSize: "13px",
     fontFamily: "var(--font-mono)",
     backgroundColor: "var(--color-popover)",
     color: "var(--color-popover-foreground)",
@@ -276,7 +277,7 @@ export const SqlEditor = forwardRef<
       drawSelection(),
       highlightActiveLine(),
       history(),
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      search({top:true}),keymap.of([...defaultKeymap,...searchKeymap, ...historyKeymap]),
       runKeymap,
       sql({ dialect, upperCaseKeywords: true }),
       syntaxHighlighting(sqlHighlightStyle),
@@ -339,7 +340,7 @@ export const SqlEditor = forwardRef<
     <div
       ref={containerRef}
       className={cn(
-        "sql-editor min-h-[140px] shrink-0 rounded-lg border bg-background",
+        "sql-editor min-h-[140px] shrink-0 bg-card",
         className
       )}
     />

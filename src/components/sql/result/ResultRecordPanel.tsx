@@ -52,7 +52,7 @@ export function ResultRecordPanel({
 
   return (
     <div className="flex min-h-0 flex-[2] flex-col overflow-hidden border-t bg-muted/10">
-      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1 text-[10px] text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1 text-xs text-muted-foreground">
         <span>{t("Record {position} of {total}", { position: index + 1, total })}</span>
         <div className="ml-auto flex items-center gap-0.5">
           <Tooltip>
@@ -95,8 +95,8 @@ export function ResultRecordPanel({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="min-w-full border-collapse text-[10px]">
+      <div className="min-h-0 flex-1 workspace-scroll overflow-auto">
+        <table className="min-w-full border-collapse text-xs">
           <tbody>
             {columns.map((column) => {
               const { text, kind } = formatCell(row?.[column]);

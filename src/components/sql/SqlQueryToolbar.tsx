@@ -93,7 +93,7 @@ export function SqlQueryToolbar({
           <TooltipTrigger asChild>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="icon"
               className="size-7"
               disabled={!running}
@@ -112,7 +112,7 @@ export function SqlQueryToolbar({
           <TooltipTrigger asChild>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="icon"
               className="size-7"
               disabled={busy}
@@ -131,13 +131,14 @@ export function SqlQueryToolbar({
           <TooltipTrigger asChild>
             <Button
               type="button"
-              size="icon"
-              className="size-7"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs"
               disabled={busy}
               aria-label={t("Run query")}
               onClick={onRun}
             >
               {running ? <Loader2 className="size-3.5 animate-spin" /> : <ExecuteMark />}
+              {t("Run")}
             </Button>
           </TooltipTrigger>
           <TooltipContent>

@@ -1,8 +1,9 @@
+import {useT} from "@/i18n";
 import type { ReactNode } from "react";
 import { Table2 } from "lucide-react";
 import { DbKindIcon } from "@/components/dbhub/DbKindIcon";
 import { useDbConnections } from "@/hooks/useDbHub";
-import { GLUE_TAB, connectionTabValue } from "@/pages/DbHubPage";
+import { GLUE_TAB, connectionTabValue } from "@/components/dbhub/tabs";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,6 +24,7 @@ export function DbHubSubNav({
   onSelect: (tabValue: string) => void;
   collapsed: boolean;
 }) {
+  const t=useT();
   const connectionsQuery = useDbConnections();
   const connections = (connectionsQuery.data ?? []).filter(
     (connection) => connection.showAsTab
@@ -34,7 +36,7 @@ export function DbHubSubNav({
   const entries: { value: string; label: string; icon: ReactNode }[] = [
     {
       value: GLUE_TAB,
-      label: "Glue Catalog",
+      label: t("Glue Catalog"),
       icon: <Table2 className="size-3 shrink-0" aria-hidden />
     },
     ...connections.map((connection) => ({
@@ -57,7 +59,7 @@ export function DbHubSubNav({
             title={entry.label}
             onClick={() => onSelect(entry.value)}
             className={cn(
-              "flex h-6 w-full items-center gap-2 overflow-hidden rounded-md px-1.5 text-left text-xs transition-colors",
+              "flex h-7 w-full items-center gap-2 overflow-hidden rounded-md px-1.5 text-left text-xs transition-colors",
               active
                 ? "bg-primary/10 font-medium text-primary"
                 : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"

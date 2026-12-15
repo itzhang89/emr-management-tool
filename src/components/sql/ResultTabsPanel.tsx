@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
@@ -39,12 +40,18 @@ export function ResultTabsPanel<T extends ResultTabStripItem>({
   emptyLabel?: string;
 }) {
   const t = useT();
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    strip.current?.querySelector("[aria-current=true]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeTabId]);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-1">
-      {/* Match result-grid cell chrome: mono 10px, tight strip. */}
-      <div className="flex min-h-4 shrink-0 items-center gap-px overflow-x-auto rounded-sm border bg-muted/20 px-px py-px">
+    <div className="flex h-full min-h-0 flex-col">
+      <div
+        ref={strip}
+        className="workspace-scroll mr-9 flex min-h-8 shrink-0 items-center gap-2 overflow-x-auto px-2"
+      >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           const running = Boolean(tab.running);
@@ -52,21 +59,18 @@ export function ResultTabsPanel<T extends ResultTabStripItem>({
             <div
               key={tab.id}
               className={cn(
-                "flex max-w-[140px] shrink-0 items-center gap-0 rounded-sm border px-0.5 transition-colors",
-                isActive
-                  ? "border-primary/50 bg-primary/10"
-                  : "border-transparent hover:bg-muted/60"
+                "group flex max-w-[140px] shrink-0 items-center gap-0 border-b-2 px-0.5 transition-colors",
+                isActive ? "border-primary! text-primary" : "border-transparent! hover:bg-muted/60"
               )}
             >
               <button
                 type="button"
                 className={cn(
-                  "min-w-0 overflow-hidden whitespace-nowrap px-0.5 text-left font-mono text-[10px] leading-none [text-overflow:clip]",
-                  isActive
-                    ? "font-medium text-primary"
-                    : "text-muted-foreground hover:text-foreground",
+                  "h-8 min-w-0 truncate px-2 text-left text-xs",
+                  isActive ? "font-medium text-primary" : "text-muted-foreground hover:text-foreground",
                   running && !isActive && "text-amber-600 dark:text-amber-400"
                 )}
+                aria-current={isActive || undefined}
                 title={tab.tooltip || tab.title}
                 onClick={() => onSelectTab(tab.id)}
               >
@@ -78,11 +82,14 @@ export function ResultTabsPanel<T extends ResultTabStripItem>({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="size-3.5 shrink-0"
+                  className={cn(
+                    "size-7 shrink-0",
+                    !isActive && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  )}
                   aria-label={t("Close {title}", { title: tab.title })}
                   onClick={() => onCloseTab(tab.id)}
                 >
-                  <X className="size-2" />
+                  <X className="size-3.5" />
                 </Button>
               ) : null}
             </div>
@@ -90,13 +97,11 @@ export function ResultTabsPanel<T extends ResultTabStripItem>({
         })}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border p-1.5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t">
         {activeTab ? (
           children(activeTab)
         ) : (
-          <p className="font-mono text-[10px] text-muted-foreground">
-            {emptyLabel ?? t("No result tabs.")}
-          </p>
+          <p className="p-3 text-xs text-muted-foreground">{emptyLabel ?? t("No result tabs.")}</p>
         )}
       </div>
     </div>

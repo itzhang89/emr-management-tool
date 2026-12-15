@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GlueCatalogTab } from "@/components/dbhub/workspace/GlueCatalogTab";
+import { GlueCatalogTab, type GlueDrafts } from "@/components/dbhub/workspace/GlueCatalogTab";
 import { ConnectionQueryTab } from "@/components/dbhub/workspace/ConnectionQueryTab";
 import { OverviewPanel } from "@/components/dbhub/overview/OverviewPanel";
 import { DbKindIcon } from "@/components/dbhub/DbKindIcon";
@@ -8,49 +8,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDbConnections } from "@/hooks/useDbHub";
 import { useT } from "@/i18n";
 
-/**
- * DBHub — the hub for every queryable data source (Glue/Athena today, plus
- * MySQL / PostgreSQL / Yellowbrick / SQL Server connections).
- *
- * Two fixed tabs: Overview (connection management — cards, network profiles,
- * the add-connection wizard) and Glue Catalog (the Athena workspace, moved
- * here verbatim from the old GlueCatalogPage). Connections marked showAsTab
- * additionally appear as their own query tabs (the workspace lands in batch 4).
- *
- * Workspace tabs mount lazily on first activation and then never unmount on
- * tab switch, so the SQL editor, result tabs and catalog selection survive
- * moving between tabs. Radix `forceMount` keeps every TabsContent in the DOM;
- * PersistMount gates the expensive child on "has been active at least once",
- * which gives lazy mounting without losing state afterwards.
- */
-
-type TabConnection = {
-  id: string;
-  name: string;
-  kind: string;
-  showAsTab: boolean;
-};
-
-/**
- * Widens a persisted connection into the shape the tab bar needs. The full
- * DbConnection flows into ConnectionQueryTab through the same list — the tab
- * content below maps back into it by id.
- */
-export const OVERVIEW_TAB = "overview";
-export const GLUE_TAB = "glue";
-
-export function connectionTabValue(connectionId: string) {
-  return `connection:${connectionId}`;
-}
+import { GLUE_TAB, OVERVIEW_TAB, connectionTabValue } from "@/components/dbhub/tabs";
 
 export function DbHubPage({
   initialTab,
+  glueDrafts,
+  onTabChange,
+  onOpenS3,
   onOpenAiAssistant
 }: {
-  /** Tab value to land on at mount (sidebar sub-navigation). One-shot: user
-   * clicks inside the page take over afterwards. */
+  /** Sidebar navigation and the workspace strip share a single selected source. */
   initialTab?: string;
-  /** Jump to the AI Assistant Chat tab after queuing a DB analysis intent. */
+  glueDrafts?: GlueDrafts;
+  onTabChange?: (tab: string) => void;
+  onOpenS3?: (uri: string) => void;
   onOpenAiAssistant?: () => void;
 }) {
   const t = useT();
@@ -58,13 +29,35 @@ export function DbHubPage({
   const connections = connectionsQuery.data ?? [];
   const [activeTab, setActiveTab] = useState(initialTab ?? OVERVIEW_TAB);
 
-  // When the page re-mounts with a different landing intent (e.g. the sidebar
-  // switched from Overview to a connection), follow it.
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
   }, [initialTab]);
 
-  const dynamicTabs = connections.filter((connection) => connection.showAsTab);
+  const selectTab = (tab: string) => {
+    setActiveTab(tab);
+    onTabChange?.(tab);
+  };
+  const [opened, setOpened] = useState<string[]>(() =>
+    initialTab?.startsWith("connection:") ? [initialTab.slice(11)] : []
+  );
+  const dynamicTabs = connections.filter((connection) => connection.showAsTab || opened.includes(connection.id));
+  const openConnection = (id: string) => {
+    if (!connections.some((item) => item.id === id && item.showAsTab))
+      setOpened((current) => (current.includes(id) ? current : [...current, id]));
+    selectTab(connectionTabValue(id));
+  };
+  useEffect(() => {
+    if (
+      connectionsQuery.isFetched &&
+      activeTab.startsWith("connection:") &&
+      !dynamicTabs.some((c) => connectionTabValue(c.id) === activeTab)
+    ) {
+      setActiveTab(OVERVIEW_TAB);
+      onTabChange?.(OVERVIEW_TAB);
+    }
+  }, [connectionsQuery.isFetched, activeTab, dynamicTabs, onTabChange]);
+  const tabStyle =
+    "h-9 shrink-0 rounded-none border-b-2 border-transparent! px-1 text-[13px] data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:border-primary! data-[state=active]:shadow-none";
 
   return (
     // `h-full`, not `calc(100vh-3rem)`: the shell pins itself to the viewport
@@ -73,28 +66,33 @@ export function DbHubPage({
     // (which silently went stale as soon as anything else changed the shell's
     // height). Every tab then scrolls inside itself and the page never hands
     // its overflow to the window.
-    <div className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden">
-      <Tabs
-        value={activeTab}
-        onValueChange={setActiveTab}
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
-      >
-        <TabsList className="w-fit max-w-full overflow-x-auto">
-          <TabsTrigger value={OVERVIEW_TAB}>{t("Overview")}</TabsTrigger>
-          <TabsTrigger value={GLUE_TAB}>{t("Glue Catalog")}</TabsTrigger>
+    <div className="flex h-full min-h-0 min-w-0 flex-col gap-2 overflow-hidden">
+      <Tabs value={activeTab} onValueChange={selectTab} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        <TabsList className="workspace-scroll h-auto min-h-9 w-full shrink-0 justify-start gap-5 overflow-x-auto rounded-none border-b bg-transparent p-0">
+          <TabsTrigger className={tabStyle} value={OVERVIEW_TAB}>
+            {t("Overview")}
+          </TabsTrigger>
+          <TabsTrigger className={tabStyle} value={GLUE_TAB}>
+            {t("Glue Catalog")}
+          </TabsTrigger>
           {dynamicTabs.map((connection) => (
-            <TabsTrigger key={connection.id} value={connectionTabValue(connection.id)}>
+            <TabsTrigger className={tabStyle} key={connection.id} value={connectionTabValue(connection.id)}>
               <DbKindIcon kind={connection.kind} className="mr-1.5 size-3.5" />
-              {connection.name}
+              <span className="max-w-48 truncate" title={connection.name}>
+                {connection.name}
+              </span>
             </TabsTrigger>
           ))}
         </TabsList>
 
         <TabsContent
           value={OVERVIEW_TAB}
-          className="mt-0 min-h-0 min-w-0 flex-1 overflow-y-auto"
+          forceMount
+          className="mt-0 min-h-0 min-w-0 flex-1 overflow-hidden data-[state=inactive]:hidden"
         >
-          <OverviewPanel />
+          <PersistMount visible={activeTab === OVERVIEW_TAB} className="h-full min-h-0">
+            <OverviewPanel onOpen={openConnection} />
+          </PersistMount>
         </TabsContent>
 
         <TabsContent
@@ -103,7 +101,7 @@ export function DbHubPage({
           className="mt-0 hidden min-h-0 min-w-0 flex-1 overflow-hidden data-[state=active]:flex"
         >
           <PersistMount visible={activeTab === GLUE_TAB} className="flex min-h-0 w-full flex-col">
-            <GlueCatalogTab active={activeTab === GLUE_TAB} />
+            <GlueCatalogTab drafts={glueDrafts} onOpenS3={onOpenS3} active={activeTab === GLUE_TAB} />
           </PersistMount>
         </TabsContent>
 
@@ -116,10 +114,7 @@ export function DbHubPage({
               forceMount
               className="mt-0 hidden min-h-0 min-w-0 flex-1 overflow-hidden data-[state=active]:flex"
             >
-              <PersistMount
-                visible={activeTab === value}
-                className="flex min-h-0 w-full flex-col"
-              >
+              <PersistMount visible={activeTab === value} className="flex min-h-0 w-full flex-col">
                 <ConnectionQueryTab
                   connection={connection}
                   active={activeTab === value}
@@ -133,5 +128,3 @@ export function DbHubPage({
     </div>
   );
 }
-
-

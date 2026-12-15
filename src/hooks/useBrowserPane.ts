@@ -1,22 +1,23 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-const storageKey = "emr-eks:s3-pane-width";
-const min = 240;
-function recommendedWidth() {
+function recommendedWidth(catalog: boolean) {
   const width = window.innerWidth;
+  if (catalog) return width >= 1600 ? 340 : width >= 1440 ? 300 : width >= 1280 ? 280 : 260;
   return width >= 1600 ? 380 : width >= 1440 ? 340 : width >= 1280 ? 320 : 280;
 }
-export function useBrowserPane() {
+export function useBrowserPane(catalog = false) {
+  const storageKey = catalog ? "emr-eks:catalog-pane-width" : "emr-eks:s3-pane-width";
+  const min = catalog ? 220 : 240;
   const ref = useRef<HTMLDivElement>(null);
   const [preferred, setPreferred] = useState(() => Number(localStorage.getItem(storageKey)) || undefined);
   const [available, setAvailable] = useState(window.innerWidth);
-  const [automatic, setAutomatic] = useState(recommendedWidth);
+  const [automatic, setAutomatic] = useState(() => recommendedWidth(catalog));
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     function measure() {
       setAvailable(element!.clientWidth || window.innerWidth);
-      setAutomatic(recommendedWidth());
+      setAutomatic(recommendedWidth(catalog));
     }
     measure();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
@@ -26,8 +27,8 @@ export function useBrowserPane() {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, []);
-  const max = Math.max(min, Math.min(720, available - 480));
+  }, [catalog]);
+  const max = Math.max(min, Math.min(catalog ? 520 : 720, available - (catalog ? 500 : 480)));
   const clamp = (n: number) => Math.max(min, Math.min(max, n));
   const width = clamp(preferred ?? automatic);
   function resize(n?: number) {

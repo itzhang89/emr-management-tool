@@ -118,12 +118,12 @@ export function ResultBottomBar({
   const t = useT();
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1 text-[10px] text-muted-foreground">
+    <div className="flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1 text-xs text-muted-foreground">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="h-6 gap-1 px-1.5 text-[10px]"
+        className="h-6 gap-1 px-1.5 text-xs"
         disabled={running}
         onClick={onRefresh}
       >
@@ -137,7 +137,7 @@ export function ResultBottomBar({
         type="button"
         variant="ghost"
         size="sm"
-        className="h-6 gap-1 px-1.5 text-[10px]"
+        className="h-6 gap-1 px-1.5 text-xs"
         disabled={!running}
         onClick={onStop}
       >
@@ -254,7 +254,7 @@ function LoadMore({ paging }: { paging: Extract<ResultPaging, { mode: "cursor" }
         type="button"
         variant="ghost"
         size="sm"
-        className="h-6 gap-1 px-1.5 text-[10px]"
+        className="h-6 gap-1 px-1.5 text-xs"
         // Disabled while a page is in flight: clicking twice would ask for the
         // same token twice and append the same rows twice.
         disabled={paging.loading}
@@ -336,7 +336,7 @@ function PageSizeAndCount({ paging }: { paging: Extract<ResultPaging, { mode: "o
               }}
               inputMode="numeric"
               aria-label={t("Rows per page")}
-              className="h-5 w-12 rounded-sm border bg-background px-1 text-center text-[10px] tabular-nums focus:outline-none focus:ring-1 focus:ring-ring"
+              className="h-5 w-12 rounded-sm border bg-background px-1 text-center text-xs tabular-nums focus:outline-none focus:ring-1 focus:ring-ring"
             />
           </span>
         </TooltipTrigger>
@@ -355,7 +355,7 @@ function PageSizeAndCount({ paging }: { paging: Extract<ResultPaging, { mode: "o
             type="button"
             variant="ghost"
             size="sm"
-            className="h-6 gap-1 px-1.5 text-[10px] tabular-nums"
+            className="h-6 gap-1 px-1.5 text-xs tabular-nums"
             disabled={counting}
             onClick={paging.onCount}
           >
@@ -394,7 +394,7 @@ function SingleExport({
       type="button"
       variant="ghost"
       size="sm"
-      className="h-6 gap-1 px-1.5 text-[10px]"
+      className="h-6 gap-1 px-1.5 text-xs"
       disabled={exporting || option.disabled}
       onClick={option.onSelect}
     >
@@ -424,7 +424,7 @@ function ExportMenu({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-6 gap-1 px-1.5 text-[10px]"
+          className="h-6 gap-1 px-1.5 text-xs"
           disabled={exporting}
         >
           <Download className="size-3" />
@@ -442,7 +442,7 @@ function ExportMenu({
           >
             <span className="block font-medium">{option.label}</span>
             {option.hint ? (
-              <span className="block text-[10px] text-muted-foreground">{option.hint}</span>
+              <span className="block text-xs text-muted-foreground">{option.hint}</span>
             ) : null}
           </button>
         ))}

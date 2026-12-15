@@ -154,27 +154,27 @@ export function DatabaseMetadataPanel({
 
       <div className="space-y-2">
         <Label className="text-xs text-muted-foreground">DBPROPERTIES</Label>
-        <div className="overflow-auto rounded-md border">
-          <table className="min-w-full text-sm">
+        <div className="workspace-scroll overflow-auto rounded-md border">
+          <table className="min-w-full text-[13px]">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">{t("Key")}</th>
-                <th className="px-3 py-2">{t("Value")}</th>
-                {editMode ? <th className="px-3 py-2 w-12" /> : null}
+                <th className="px-3 py-1.5">{t("Key")}</th>
+                <th className="px-3 py-1.5">{t("Value")}</th>
+                {editMode ? <th className="px-3 py-1.5 w-12" /> : null}
               </tr>
             </thead>
             <tbody>
               {Object.entries(editMode ? draft.parameters : database.parameters).length === 0 ? (
                 <tr>
-                  <td colSpan={editMode ? 3 : 2} className="px-3 py-2 text-muted-foreground">
+                  <td colSpan={editMode ? 3 : 2} className="px-3 py-1.5 text-muted-foreground">
                     {t("No properties.")}
                   </td>
                 </tr>
               ) : (
                 Object.entries(editMode ? draft.parameters : database.parameters).map(([key, value]) => (
                   <tr key={key} className="border-t">
-                    <td className="px-3 py-2 font-mono text-xs">{key}</td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-1.5 font-mono text-xs">{key}</td>
+                    <td className="px-3 py-1.5">
                       {editMode ? (
                         <Input
                           value={value}
@@ -190,7 +190,7 @@ export function DatabaseMetadataPanel({
                       )}
                     </td>
                     {editMode ? (
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-1.5">
                         <Button
                           type="button"
                           variant="ghost"

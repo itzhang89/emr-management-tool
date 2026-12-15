@@ -41,7 +41,7 @@ export function ResultFilterChips({
   const t = useT();
 
   return (
-    <div className="flex h-6 shrink-0 items-center gap-2 border-b bg-muted/30 px-2 text-[10px]">
+    <div className="flex h-6 shrink-0 items-center gap-2 border-b bg-muted/30 px-2 text-xs">
       <span className="shrink-0 text-muted-foreground">
         {t("{kept} of {total} rows match", { kept, total })}
       </span>
@@ -74,7 +74,7 @@ export function ResultFilterChips({
         type="button"
         variant="ghost"
         size="sm"
-        className="h-5 shrink-0 px-1.5 text-[10px]"
+        className="h-5 shrink-0 px-1.5 text-xs"
         onClick={onClear}
       >
         {t("Clear all")}

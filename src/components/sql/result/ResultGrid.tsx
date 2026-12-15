@@ -125,13 +125,13 @@ export function ResultGrid({
           so the veto reads the ref rather than the state it has not set yet. */}
       <ContextMenu open={open} onOpenChange={(next) => setOpen(next && targetRef.current !== null)}>
         <ContextMenuTrigger asChild>
-          <div className="min-h-0 flex-1 overflow-auto" onContextMenu={rememberCell}>
-            <table className="min-w-full border-collapse text-[10px]">
-              <thead className="sticky top-0 z-10 bg-muted/80">
+          <div className="min-h-0 flex-1 workspace-scroll overflow-auto" onContextMenu={rememberCell}>
+            <table className="min-w-full border-collapse text-xs">
+              <thead className="sticky top-0 z-10 bg-muted">
                 <tr>
                   {/* The row-number column is the grid's own, so it has no name to
                       sort by. */}
-                  <th className="w-px border-b border-r px-2 py-1 text-right font-medium text-muted-foreground">
+                  <th className="sticky left-0 z-10 bg-muted h-[30px] w-px border-b border-r px-2 py-1 text-right font-medium text-muted-foreground">
                     #
                   </th>
                   {columns.map((column) => (
@@ -155,7 +155,7 @@ export function ResultGrid({
                     )}
                     onClick={() => onSelectRow(index)}
                   >
-                    <td className="border-r px-2 py-1 text-right text-muted-foreground tabular-nums">
+                    <td className="sticky left-0 bg-card h-7 border-r px-2 py-1 text-right text-muted-foreground tabular-nums">
                       {offset + index + 1}
                     </td>
                     {columns.map((column) => (

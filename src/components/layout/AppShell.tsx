@@ -32,7 +32,8 @@ import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { SubmitJobPage } from "@/pages/SubmitJobPage";
 import { bottomNavItems, navigationGroups, type NavItem, type PageId } from "@/pages/pageMeta";
 import type { JobRunSummary } from "@/types/domain";
-import { OVERVIEW_TAB } from "@/pages/DbHubPage";
+import type { GlueDrafts } from "@/components/dbhub/workspace/GlueCatalogTab";
+import { OVERVIEW_TAB } from "@/components/dbhub/tabs";
 import type { LogTabIntent } from "@/pages/JobHistoryPage";
 import type { S3ObjectIntent } from "@/pages/S3BrowserPage";
 import { DbHubSubNav } from "@/components/layout/DbHubSubNav";
@@ -42,7 +43,7 @@ import { getReleaseInfo } from "@/services/releaseInfo";
 import { bindHelpMenuEvents } from "@/services/helpMenuEvents";
 import { getAdjacentPageId, getPageIdByNavigationIndex } from "@/services/pageNavigation";
 import type { FailedJobHistoryIntent, FailedJobHistoryQuery } from "@/services/jobRunStats";
-import { parseS3ObjectUri } from "@/services/s3PathUtils";
+import { parseS3PathInput, parseS3ObjectUri } from "@/services/s3PathUtils";
 import { useSessionStore } from "@/stores/sessionStore";
 
 const loadDashboardPage = () => import("@/pages/DashboardPage");
@@ -86,9 +87,7 @@ export function AppShell() {
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
-  // Which DBHub tab the sidebar's second level points at. Undefined unless the
-  // user navigated there through the sub-nav; the page keeps its own state
-  // otherwise.
+  // Keep sidebar navigation in sync with data source tabs.
   const [dbHubTabIntent, setDbHubTabIntent] = useState<string>();
   // Which job's logs the Job History page should open, as a one-shot token.
   // The job itself also rides in the session store (JobRunsPanel writes it);
@@ -103,6 +102,7 @@ export function AppShell() {
   const activeAccount = accountList.find((account) => account.isActive);
   const selectedAccount = accountList.find((account) => account.id === selectedAccountId) ?? activeAccount ?? accountList[0];
   const { activateAccount: requestAccountActivation, authenticationDialog, isActivating } = useAwsAccountActivation();
+  const glueDrafts = useMemo<GlueDrafts>(() => ({ tabs: [] }), [activeAccount?.id]);
   const draft = useRef(0);
   const canLeave = useCallback(() => !draft.current || window.confirm(t("Discard unsaved changes?")), [t]);
   const [destination, setDestination] = useState<TemplateDestination>("appConfig");
@@ -136,6 +136,14 @@ export function AppShell() {
     if (!activeAccount || !object) return;
     startPageTransition(() => {
       setS3ObjectIntent({ ...object, accountId: activeAccount.id });
+      setActivePage("s3");
+    });
+  }, [activeAccount, canLeave]);
+  const openS3Folder = useCallback((uri: string) => {
+    const folder = parseS3PathInput(uri);
+    if (!folder || !activeAccount || !canLeave()) return;
+    startPageTransition(() => {
+      setS3ObjectIntent({ ...folder, key: "", accountId: activeAccount.id });
       setActivePage("s3");
     });
   }, [activeAccount, canLeave]);
@@ -369,7 +377,7 @@ export function AppShell() {
         return <S3BrowserPage objectIntent={s3ObjectIntent} onConsumeObjectIntent={consumeS3ObjectIntent} />;
       case "glue":
         return (
-          <DbHubPage initialTab={dbHubTabIntent} onOpenAiAssistant={openAiAssistantPage} />
+          <DbHubPage glueDrafts={glueDrafts} onTabChange={setDbHubTabIntent} key={activeAccount?.id} onOpenS3={openS3Folder} initialTab={dbHubTabIntent} onOpenAiAssistant={openAiAssistantPage} />
         );
       case "ai":
         return <AiAssistantPage />;
@@ -380,8 +388,8 @@ export function AppShell() {
       default:
         return <SubmitJobPage onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
-    s3ObjectIntent, openS3Object, consumeS3ObjectIntent]);
+  }, [glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
+    s3ObjectIntent, openS3Object, openS3Folder, consumeS3ObjectIntent]);
 
   return (
     // `h-screen overflow-hidden`, not `min-h-screen`: the shell owns the

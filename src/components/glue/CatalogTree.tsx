@@ -1,10 +1,13 @@
+import { useCatalogLevel } from "@/components/catalog/CatalogWorkspace";
 import { Database, Info, Table2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CatalogRow } from "@/components/catalog/CatalogRow";
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { buildCreateTableDdl } from "@/services/glueTableDdl";
+import { CatalogRow, DdlMenuItem } from "@/components/catalog/CatalogRow";
 import { CatalogToolbar } from "@/components/catalog/CatalogToolbar";
-import { useGlueDatabases, useGlueTables } from "@/hooks/useGlue";
+import { useGlueDatabases, useGlueTable, useGlueTables } from "@/hooks/useGlue";
 import { useT } from "@/i18n";
 
 /**
@@ -21,6 +24,7 @@ export function CatalogTree({
   selectedTable,
   onFocusDatabase,
   onExitDatabase,
+  onOpenS3,
   onSelectTable,
   onShowDatabaseMetadata,
   onShowTableMetadata,
@@ -33,7 +37,8 @@ export function CatalogTree({
   selectedTable?: string;
   onFocusDatabase: (databaseName: string) => void;
   onExitDatabase: () => void;
-  onSelectTable: (databaseName: string, tableName: string) => void;
+  onOpenS3?: (uri: string) => void;
+  onSelectTable: (databaseName: string, tableName: string, forceNew?: boolean) => void;
   onShowDatabaseMetadata: (databaseName: string) => void;
   onShowTableMetadata: (databaseName: string, tableName: string) => void;
   onRefresh: () => void;
@@ -42,10 +47,11 @@ export function CatalogTree({
 }) {
   const t = useT();
   const databases = useGlueDatabases();
-  const [filter, setFilter] = useState("");
 
   const activeDatabase = viewDatabase;
   const tables = useGlueTables(activeDatabase);
+  const listing = activeDatabase ? tables : databases;
+  const { filter, setFilter, ref } = useCatalogLevel(JSON.stringify([activeDatabase]), listing.isLoading);
 
   const filteredDatabases = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -62,17 +68,15 @@ export function CatalogTree({
   }, [tables.data, filter]);
 
   const enterDatabase = (databaseName: string) => {
-    setFilter("");
     onFocusDatabase(databaseName);
   };
 
   const exitDatabase = () => {
-    setFilter("");
     onExitDatabase();
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
+    <div className="flex h-full min-h-0 flex-col">
       <CatalogToolbar
         backLabel={activeDatabase ? t("Back to databases") : undefined}
         onBack={exitDatabase}
@@ -80,12 +84,12 @@ export function CatalogTree({
         onFilterChange={setFilter}
         filterPlaceholder={t(activeDatabase ? "Filter tables" : "Filter databases")}
         onRefresh={onRefresh}
-        refreshing={databases.isFetching}
+        refreshing={listing.isFetching}
         onCollapse={onCollapse}
         collapseShortcut={collapseShortcut}
       />
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-md border text-xs">
+      <div ref={ref} className="workspace-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden text-xs">
         {activeDatabase ? (
           <DatabaseTablesView
             databaseName={activeDatabase}
@@ -94,6 +98,7 @@ export function CatalogTree({
             error={tables.error}
             selectedDatabase={selectedDatabase}
             selectedTable={selectedTable}
+            onOpenS3={onOpenS3}
             onSelectTable={onSelectTable}
             onShowDatabaseMetadata={onShowDatabaseMetadata}
             onShowTableMetadata={onShowTableMetadata}
@@ -108,6 +113,11 @@ export function CatalogTree({
           />
         )}
       </div>
+      {listing.data && (
+        <div className="border-t p-2 text-xs text-muted-foreground">
+          {t("{count} items", { count: activeDatabase ? filteredTables.length : filteredDatabases.length })}
+        </div>
+      )}
     </div>
   );
 }
@@ -128,10 +138,11 @@ function DatabaseListView({
   const t = useT();
   if (loading) return <p className="p-2 text-xs text-muted-foreground">{t("Loading databases...")}</p>;
   if (error) return <p className="p-2 text-xs text-destructive">Failed to load databases.</p>;
-  if (databases.length === 0) return <p className="p-2 text-xs text-muted-foreground">{t("No databases found.")}</p>;
+  if (databases.length === 0)
+    return <p className="p-2 text-xs text-muted-foreground">{t("No databases found.")}</p>;
 
   return (
-    <ul className="divide-y">
+    <ul className="p-1">
       {databases.map((database) => (
         <li key={database.name}>
           <CatalogRow
@@ -156,6 +167,7 @@ function DatabaseTablesView({
   error,
   selectedDatabase,
   selectedTable,
+  onOpenS3,
   onSelectTable,
   onShowDatabaseMetadata,
   onShowTableMetadata
@@ -166,7 +178,8 @@ function DatabaseTablesView({
   error: unknown;
   selectedDatabase?: string;
   selectedTable?: string;
-  onSelectTable: (databaseName: string, tableName: string) => void;
+  onOpenS3?: (uri: string) => void;
+  onSelectTable: (databaseName: string, tableName: string, forceNew?: boolean) => void;
   onShowDatabaseMetadata: (databaseName: string) => void;
   onShowTableMetadata: (databaseName: string, tableName: string) => void;
 }) {
@@ -175,8 +188,8 @@ function DatabaseTablesView({
     <div>
       {/* Which database these tables belong to, and its own details button —
           the one piece of the drill-down that has no analogue elsewhere. */}
-      <div className="group flex items-center gap-1 border-b bg-muted/30 px-1.5 py-1 text-[11px] font-medium text-muted-foreground">
-        <div className="min-w-0 flex-1 truncate px-1">
+      <div className="group sticky top-0 z-10 flex h-8 items-center gap-1 border-b bg-muted px-1.5 text-xs font-medium text-muted-foreground">
+        <div title={databaseName} className="min-w-0 flex-1 truncate px-1">
           <Database className="mr-1 inline size-3" />
           {databaseName}
         </div>
@@ -186,7 +199,7 @@ function DatabaseTablesView({
               type="button"
               variant="ghost"
               size="icon"
-              className="size-6 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="size-7 shrink-0"
               aria-label={t("Show details for {name}", { name: databaseName })}
               onClick={() => onShowDatabaseMetadata(databaseName)}
             >
@@ -201,7 +214,7 @@ function DatabaseTablesView({
       {!loading && tables.length === 0 ? (
         <p className="p-2 text-xs text-muted-foreground">{t("No tables in this database.")}</p>
       ) : null}
-      <ul className="divide-y">
+      <ul className="p-1">
         {tables.map((table) => (
           <li key={table.name}>
             <CatalogRow
@@ -209,6 +222,9 @@ function DatabaseTablesView({
               selected={selectedDatabase === databaseName && selectedTable === table.name}
               icon={<Table2 className="size-3.5 shrink-0" />}
               onSelect={() => onSelectTable(databaseName, table.name)}
+              menu={<GlueTableMenu database={databaseName} name={table.name} onOpenS3={onOpenS3} />}
+              qualified={databaseName + "." + table.name}
+              onNewQuery={() => onSelectTable(databaseName, table.name, true)}
               infoLabel={t("Show details for {name}", { name: table.name })}
               infoTooltip={t("Table details")}
               onShowInfo={() => onShowTableMetadata(databaseName, table.name)}
@@ -217,5 +233,28 @@ function DatabaseTablesView({
         ))}
       </ul>
     </div>
+  );
+}
+
+function GlueTableMenu({
+  database,
+  name,
+  onOpenS3
+}: {
+  database: string;
+  name: string;
+  onOpenS3?: (uri: string) => void;
+}) {
+  const t = useT();
+  const { data } = useGlueTable({ databaseName: database, tableName: name });
+  if (!data) return null;
+  const location = data.location;
+  return (
+    <>
+      {data.columns.length > 0 && <DdlMenuItem ddl={buildCreateTableDdl(data)} />}
+      {location?.startsWith("s3://") && onOpenS3 && (
+        <ContextMenuItem onSelect={() => onOpenS3(location)}>{t("Open in S3 Browser")}</ContextMenuItem>
+      )}
+    </>
   );
 }

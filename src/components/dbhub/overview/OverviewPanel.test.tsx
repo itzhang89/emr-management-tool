@@ -111,7 +111,7 @@ beforeEach(() => {
 });
 
 describe("OverviewPanel", () => {
-  it("lists connection cards with routing info and switch states", async () => {
+  it("lists connections and exposes switches through the row menu", async () => {
     renderOverview();
 
     expect(await screen.findByText("Sales MySQL")).toBeInTheDocument();
@@ -120,9 +120,9 @@ describe("OverviewPanel", () => {
     expect(screen.getByText(/Office tunnel \(ssh-tunnel\)/)).toBeInTheDocument();
     expect(screen.getByText(/Direct connection/)).toBeInTheDocument();
 
-    // 2 cards × 3 switches (the profiles board lives in a dialog now), each
-    // labelled by id.
-    expect(screen.getAllByRole("switch")).toHaveLength(6);
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button",{name:"Manage Sales MySQL"}));
+    expect(screen.getAllByRole("switch")).toHaveLength(3);
     expect(document.getElementById("tab-c1")).not.toBeNull();
     expect(document.getElementById("ai-c1")).not.toBeNull();
     expect(document.getElementById("writes-c1")).not.toBeNull();
@@ -132,7 +132,7 @@ describe("OverviewPanel", () => {
     const user = userEvent.setup();
     renderOverview();
 
-    await screen.findByText("Sales MySQL");
+    await user.click(await screen.findByRole("button",{name:"Manage Sales MySQL"}));
     // Radix Switch renders the button with the labelled id itself.
     const aiSwitch = document.getElementById("ai-c1");
     expect(aiSwitch).not.toBeNull();
@@ -151,7 +151,7 @@ describe("OverviewPanel", () => {
     const user = userEvent.setup();
     renderOverview();
 
-    await screen.findByText("Sales MySQL");
+    await user.click(await screen.findByRole("button",{name:"Manage Sales MySQL"}));
     await user.click(document.getElementById("writes-c1")!);
 
     await waitFor(() => {
@@ -194,6 +194,7 @@ describe("OverviewPanel", () => {
     const user = userEvent.setup();
     renderOverview();
 
+    await user.click(await screen.findByRole("button",{name:"Manage Sales MySQL"}));
     await user.click(await screen.findByRole("button", { name: "Delete Sales MySQL" }));
     expect(await screen.findByText("Delete connection?")).toBeInTheDocument();
 

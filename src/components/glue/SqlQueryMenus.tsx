@@ -99,7 +99,7 @@ export function SqlTemplatesButton({
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" className="size-7" aria-label={t("SQL templates")}>
+            <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={t("SQL templates")}>
               <LayoutTemplate className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -147,7 +147,7 @@ export function HistoryMenu({
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" className="size-7" aria-label={t("Query history")}>
+            <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={t("Query history")}>
               <History className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -158,7 +158,7 @@ export function HistoryMenu({
         {history.length === 0 ? (
           <p className="p-3 text-sm text-muted-foreground">{t("No recent queries yet.")}</p>
         ) : (
-          <ul className="max-h-72 overflow-auto divide-y">
+          <ul className="max-h-72 workspace-scroll overflow-auto divide-y">
             {history.map((entry) => {
               const isFavorited = favoriteSqlSet.has(entry.sql.trim());
               return (
@@ -218,7 +218,7 @@ export function FavoritesMenu({
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" className="size-7" aria-label={t("Saved favorites")}>
+            <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={t("Saved favorites")}>
               <Star className="size-3.5" />
             </Button>
           </PopoverTrigger>
@@ -229,7 +229,7 @@ export function FavoritesMenu({
         {favorites.length === 0 ? (
           <p className="p-3 text-sm text-muted-foreground">{t("No favorite queries yet.")}</p>
         ) : (
-          <ul className="max-h-72 overflow-auto divide-y">
+          <ul className="max-h-72 workspace-scroll overflow-auto divide-y">
             {favorites.map((entry) => (
               <li key={entry.id} className="flex items-start gap-2 px-3 py-2">
                 <button

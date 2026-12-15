@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -25,6 +26,7 @@ export interface QueryTabStripItem {
   title: string;
   /** Revealed on hover — enough of the statement to tell two apart. */
   sql?: string;
+  resultTabs?: readonly unknown[];
   /**
    * False pins the tab open. The strip already hides the X when it holds a
    * single tab, but a workspace can also mix in tabs of another kind — Glue's
@@ -32,6 +34,12 @@ export interface QueryTabStripItem {
    * "the last tab", which only the workspace knows.
    */
   closable?: boolean;
+}
+
+/** An untouched starter statement can be replaced, a restored or edited draft cannot. */
+export function needsNewEditor(tab: QueryTabStripItem, edited: ReadonlySet<string>) {
+  if (!tab.sql?.trim()) return false;
+  return tab.sql !== "SELECT 1;" || edited.has(tab.id) || Boolean(tab.resultTabs?.length);
 }
 
 /**
@@ -71,61 +79,68 @@ export function QueryTabsPanel<T extends QueryTabStripItem>({
   children: (activeTab: T) => React.ReactNode;
 }) {
   const t = useT();
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    strip.current?.querySelector("[aria-current=true]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeTabId]);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-1.5">
-      <div className="flex min-h-5 shrink-0 items-center gap-px overflow-x-auto rounded-md border bg-muted/30 p-px">
-        {tabs.map((tab) => {
-          const isActive = tab.id === activeTabId;
-          return (
-            <div
-              key={tab.id}
-              className={cn(
-                "flex max-w-[150px] shrink-0 items-center gap-0 rounded-sm border px-0.5 transition-colors",
-                isActive
-                  ? "border-primary/60 bg-primary/10 shadow-sm ring-1 ring-primary/20"
-                  : "border-transparent hover:bg-muted/60"
-              )}
-            >
-              <button
-                type="button"
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[10px] border bg-card">
+      <div className="flex shrink-0 items-center border-b bg-muted/50">
+        <div ref={strip} className="workspace-scroll flex min-w-0 items-center overflow-x-auto">
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTabId;
+            return (
+              <div
+                key={tab.id}
                 className={cn(
-                  "min-w-0 overflow-hidden whitespace-nowrap px-1 text-left text-[10px] [text-overflow:clip]",
-                  isActive ? "font-semibold text-primary" : "text-muted-foreground hover:text-foreground"
+                  "group flex max-w-[150px] shrink-0 items-center gap-0 border-r px-1 transition-colors",
+                  isActive ? "border-border bg-card" : "border-transparent hover:bg-muted/60"
                 )}
-                title={tab.sql?.trim() || tab.title}
-                onClick={() => onSelectTab(tab.id)}
               >
-                {tab.title}
-              </button>
-              {tab.closable !== false && tabs.length > 1 ? (
-                <Button
+                <button
                   type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-4 shrink-0"
-                  aria-label={t("Close {title}", { title: tab.title })}
-                  onClick={() => onCloseTab(tab.id)}
+                  className={cn(
+                    "h-8 min-w-0 truncate px-2 text-left text-xs",
+                    isActive ? "font-semibold text-primary" : "text-muted-foreground hover:text-foreground"
+                  )}
+                  aria-current={isActive || undefined}
+                  title={tab.sql?.trim() || tab.title}
+                  onClick={() => onSelectTab(tab.id)}
                 >
-                  <X className="size-2" />
-                </Button>
-              ) : null}
-            </div>
-          );
-        })}
-
+                  {tab.title}
+                </button>
+                {tab.closable !== false && tabs.length > 1 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={cn(
+                      "size-7 shrink-0",
+                      !isActive && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    )}
+                    aria-label={t("Close {title}", { title: tab.title })}
+                    onClick={() => onCloseTab(tab.id)}
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="size-4 shrink-0"
+              className="size-7 shrink-0"
               aria-label={t("New query tab")}
               onClick={onNewTab}
             >
-              <Plus className="size-2.5" />
+              <Plus className="size-4" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>
@@ -135,9 +150,7 @@ export function QueryTabsPanel<T extends QueryTabStripItem>({
         </Tooltip>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {activeTab ? children(activeTab) : null}
-      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{activeTab ? children(activeTab) : null}</div>
     </div>
   );
 }

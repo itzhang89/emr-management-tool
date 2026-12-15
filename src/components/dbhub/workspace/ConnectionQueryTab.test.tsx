@@ -463,6 +463,27 @@ describe("ConnectionQueryTab", () => {
     expect(screen.queryByRole("button", { name: "Result 1" })).not.toBeInTheDocument();
   });
 
+  it("preserves the existing SQL and does not run a table selection",async()=>{
+    const user=userEvent.setup();
+    renderWorkspace();
+    await user.click(await screen.findByRole("button",{name:"orders"}));
+    await user.click(screen.getByRole("button",{name:"customers"}));
+    expect(screen.getByRole("button",{name:"Query 1"}).title).toContain("orders");
+    expect(screen.getByRole("button",{name:"Query 2"}).title).toContain("customers");
+    expect(runDbQuery).not.toHaveBeenCalled();
+  });
+
+  it("expands on results and restores the SQL editor without executing again",async()=>{
+    const user=userEvent.setup();
+    renderWorkspace();
+    await user.click(await screen.findByRole("button",{name:"Run query"}));
+    await user.click(await screen.findByRole("button",{name:"Maximize results"}));
+    expect(screen.queryByRole("button",{name:"Run query"})).toBeNull();
+    await user.click(screen.getByRole("button",{name:"Restore results"}));
+    expect(screen.getByRole("button",{name:"Run query"})).toBeInTheDocument();
+    expect(runDbQuery).toHaveBeenCalledTimes(1);
+  });
+
   it("writes a clicked table into the editor on screen, not into every editor", async () => {
     const user = userEvent.setup();
     renderWorkspace();
@@ -970,7 +991,7 @@ describe("ConnectionQueryTab", () => {
     //
     // Two steps up from the Grid tab: the tab, its tablist, the rail itself.
     expect(screen.getByRole("tab", { name: "Grid" }).parentElement?.parentElement).toHaveClass(
-      "w-6",
+      "w-8",
       "border-r"
     );
 
@@ -979,13 +1000,13 @@ describe("ConnectionQueryTab", () => {
     const aiRail = screen
       .getAllByRole("complementary")
       .find((rail) => within(rail).queryByRole("button", { name: "Analyze with AI" }));
-    expect(aiRail).toHaveClass("w-6", "border-l");
+    expect(aiRail).toHaveClass("w-8", "border-l");
 
     // And it hugs that edge, in the same top band the source name sits in on
     // the other side of the grid, rather than floating in the gutter.
     expect(
       within(aiRail!).getByRole("button", { name: "Analyze with AI" }).parentElement
-    ).toHaveClass("h-6", "justify-end");
+    ).toHaveClass("h-8", "justify-end");
   });
 
   it("copies the record the panel is showing, field names and all", async () => {
@@ -1390,6 +1411,8 @@ describe("ConnectionQueryTab keyboard and split", () => {
     renderWorkspace();
     await screen.findByRole("button", { name: "customers" });
 
+    expect(screen.queryByRole("separator",{name:"Resize the editor and result areas"})).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Expand results"}));
     const handle = screen.getByRole("separator", { name: "Resize the editor and result areas" });
     expect(handle).toHaveAttribute("aria-valuenow", "220");
 
@@ -1404,6 +1427,8 @@ describe("ConnectionQueryTab keyboard and split", () => {
     renderWorkspace();
     await screen.findByRole("button", { name: "customers" });
 
+    expect(screen.queryByRole("separator",{name:"Resize the editor and result areas"})).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Expand results"}));
     const handle = screen.getByRole("separator", { name: "Resize the editor and result areas" });
 
     // Up, past the editor's own floor of 140px.

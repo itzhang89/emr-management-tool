@@ -180,7 +180,7 @@ export function ResultFilterBar({
   };
 
   return (
-    <div className="relative flex h-7 shrink-0 items-center gap-2 border-b bg-muted/20 px-2 text-[10px]">
+    <div className="relative flex h-7 shrink-0 items-center gap-2 border-b bg-muted/20 px-2 text-xs">
       <Code className="size-3 shrink-0 text-muted-foreground/70" />
       {runState === "cancelled" ? (
         <span className="shrink-0 text-muted-foreground">{t("Cancelled")}</span>
@@ -225,7 +225,7 @@ export function ResultFilterBar({
             />
 
             {suggest ? (
-              <div className="absolute top-full left-0 z-30 mt-0.5 max-h-56 w-full min-w-44 overflow-auto rounded-md border bg-popover p-1 font-mono text-[11px] shadow-md">
+              <div className="absolute top-full left-0 z-30 mt-0.5 max-h-56 w-full min-w-44 workspace-scroll overflow-auto rounded-md border bg-popover p-1 font-mono text-[11px] shadow-md">
                 {suggest.items.map((item, at) => (
                   <button
                     key={item}
@@ -251,7 +251,7 @@ export function ResultFilterBar({
             {error ? (
               <div
                 role="alert"
-                className="absolute top-full left-0 z-30 mt-0.5 w-full rounded-sm border border-destructive/40 bg-destructive/10 px-2 py-1 text-[10px] text-destructive"
+                className="absolute top-full left-0 z-30 mt-0.5 w-full rounded-sm border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs text-destructive"
               >
                 {error}
               </div>

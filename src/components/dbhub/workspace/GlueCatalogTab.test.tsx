@@ -220,6 +220,23 @@ describe("GlueCatalogTab editors", () => {
     expect(await screen.findByRole("button", { name: "Result 1" })).toBeInTheDocument();
   });
 
+  it("filters each level independently and preserves the first query on keyboard selection",async()=>{
+    const user=userEvent.setup();
+    renderWorkspace();
+    await openCatalog();
+    const search=screen.getByPlaceholderText("Filter databases");
+    await user.type(search,"def");
+    await user.keyboard("{ArrowDown}{Enter}");
+    await user.click(await screen.findByRole("button",{name:"orders"}));
+    await user.type(screen.getByPlaceholderText("Filter tables"),"cust");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(editorTab("Query 1")).toContain("orders");
+    expect(editorTab("Query 2")).toContain("customers");
+    expect(startQuery).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}{Escape}");
+    expect(screen.getByPlaceholderText("Filter databases")).toHaveValue("def");
+  });
+
   it("writes a table click into the editor in front, not into the one that ran last", async () => {
     const user = userEvent.setup();
     renderWorkspace();
@@ -354,6 +371,8 @@ describe("GlueCatalogTab split", () => {
     renderWorkspace();
     await openCatalog();
 
+    expect(screen.queryByRole("separator",{name:"Resize the editor and result areas"})).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Expand results"}));
     const handle = screen.getByRole("separator", { name: "Resize the editor and result areas" });
     expect(handle).toHaveAttribute("aria-valuenow", "220");
 

@@ -1,4 +1,5 @@
-import { Copy, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { MetadataSections, MetadataSearch } from "@/components/catalog/MetadataSections";
+import { ExternalLink, Copy, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import type { GlueColumn, GlueTableDetail } from "@/types/domain";
 import { cn } from "@/lib/utils";
 
 export function TableMetadataPanel({
+  onOpenS3,
   table,
   loading,
   error,
@@ -24,6 +26,7 @@ export function TableMetadataPanel({
   onSave,
   saving
 }: {
+  onOpenS3?: (uri: string) => void;
   table?: GlueTableDetail;
   loading: boolean;
   error?: unknown;
@@ -67,19 +70,19 @@ export function TableMetadataPanel({
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="font-medium">
+          <h3 className="break-all font-mono text-[13px] font-semibold">
             {table.databaseName}.{table.name}
           </h3>
           <p className="text-xs text-muted-foreground">
             {t("Read-only by default. Enable edit mode to update Glue metadata.")}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 [&_button]:h-8 [&_button]:text-xs [&_svg]:size-3.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={!table}
+            disabled={!table.columns.length}
             onClick={async () => {
               try {
                 await navigator.clipboard?.writeText(buildCreateTableDdl(table));
@@ -119,86 +122,173 @@ export function TableMetadataPanel({
           )}
         </div>
       </div>
-
-      <MetadataField
-        label={t("Description")}
-        readOnly={!editMode || !descriptionEditing}
-        hint={editMode && !descriptionEditing ? t("Double-click to edit") : undefined}
-      >
-        {editMode && descriptionEditing ? (
-          <Textarea
-            value={draft.description ?? ""}
-            onChange={(event) => setDraft({ ...draft, description: event.target.value })}
-            rows={2}
-            autoFocus
-          />
-        ) : (
-          <p
-            className={cn("text-sm", editMode && "cursor-text rounded-md px-1 py-0.5 hover:bg-muted/60")}
-            title={editMode ? t("Double-click to edit description") : undefined}
-            onDoubleClick={() => {
-              if (editMode) setDescriptionEditing(true);
-            }}
-          >
-            {(editMode ? draft.description : table.description) || "—"}
-          </p>
-        )}
-      </MetadataField>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <MetadataField label={t("Owner")} readOnly={!editMode}>
-          {editMode ? (
-            <Input value={draft.owner ?? ""} onChange={(event) => setDraft({ ...draft, owner: event.target.value })} />
-          ) : (
-            <p className="text-sm">{table.owner || "—"}</p>
-          )}
-        </MetadataField>
-        <MetadataField label={t("Table type")} readOnly>
-          <p className="text-sm">{table.tableType || "—"}</p>
-        </MetadataField>
-      </div>
-
-      <MetadataField label={t("Location")} readOnly={!editMode}>
-        {editMode ? (
-          <Input
-            value={draft.location ?? ""}
-            onChange={(event) => setDraft({ ...draft, location: event.target.value })}
-          />
-        ) : (
-          <p className="break-all font-mono text-sm">{table.location || "—"}</p>
-        )}
-      </MetadataField>
-
-      <ColumnSection
-        title={t("Columns")}
-        removeKind={t("column")}
-        columns={editMode ? draft.columns : table.columns}
-        editMode={editMode}
-        addLabel={t("Add column")}
-        onChange={(columns) => setDraft({ ...draft, columns })}
-      />
-
-      <ColumnSection
-        title={t("Partition keys")}
-        removeKind={t("partition key")}
-        columns={editMode ? draft.partitionKeys : table.partitionKeys}
-        editMode={editMode}
-        addLabel={t("Add partition key")}
-        onChange={(partitionKeys) => setDraft({ ...draft, partitionKeys })}
-      />
-
-      <MetadataField label={t("Storage formats")} readOnly>
-        <p className="font-mono text-xs text-muted-foreground">
-          input: {table.inputFormat || "—"} · output: {table.outputFormat || "—"} · serde: {table.serdeLibrary || "—"}
-        </p>
-      </MetadataField>
-
-      <KeyValueSection
-        title={t("Parameters")}
-        values={editMode ? draft.parameters : table.parameters}
-        editMode={editMode}
-        onChange={(parameters) => setDraft({ ...draft, parameters })}
-      />
+      <MetadataSections
+        key={table.databaseName + "." + table.name}
+        sections={[
+          {
+            label: t("Overview"),
+            body: (
+              <>
+                {" "}
+                <MetadataField
+                  label={t("Description")}
+                  readOnly={!editMode || !descriptionEditing}
+                  hint={editMode && !descriptionEditing ? t("Double-click to edit") : undefined}
+                >
+                  {editMode && descriptionEditing ? (
+                    <Textarea
+                      value={draft.description ?? ""}
+                      onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+                      rows={2}
+                      autoFocus
+                    />
+                  ) : (
+                    <p
+                      className={cn("text-sm", editMode && "cursor-text rounded-md px-1 py-0.5 hover:bg-muted/60")}
+                      title={editMode ? t("Double-click to edit description") : undefined}
+                      onDoubleClick={() => {
+                        if (editMode) setDescriptionEditing(true);
+                      }}
+                    >
+                      {(editMode ? draft.description : table.description) || "—"}
+                    </p>
+                  )}
+                </MetadataField>
+                <div className="grid gap-3 grid-cols-2 break-words">
+                  <MetadataField label={t("Owner")} readOnly={!editMode}>
+                    {editMode ? (
+                      <Input
+                        value={draft.owner ?? ""}
+                        onChange={(event) => setDraft({ ...draft, owner: event.target.value })}
+                      />
+                    ) : (
+                      <p className="text-sm">{table.owner || "—"}</p>
+                    )}
+                  </MetadataField>
+                  <MetadataField label={t("Table type")} readOnly>
+                    <p className="text-sm">{table.tableType || "—"}</p>
+                  </MetadataField>
+                </div>
+                <MetadataField label={t("Location")} readOnly={!editMode}>
+                  {editMode ? (
+                    <Input
+                      value={draft.location ?? ""}
+                      onChange={(event) => setDraft({ ...draft, location: event.target.value })}
+                    />
+                  ) : (
+                    <div className="flex items-center gap-1 rounded-lg border bg-muted/40 px-3 py-1.5">
+                      <span title={table.location} className="flex min-w-0 flex-1 font-mono text-xs">
+                        <span className="truncate text-muted-foreground">
+                          {table.location?.replace(/[^/]+\/?$/, "")}
+                        </span>
+                        <span className="max-w-[65%] truncate">
+                          {table.location?.match(/[^/]+\/?$/)?.[0] || "—"}
+                        </span>
+                      </span>
+                      {table.location && (
+                        <Button
+                          size="icon"
+                          className="size-7"
+                          variant="ghost"
+                          title={t("Copy path")}
+                          aria-label={t("Copy path")}
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(table.location!);
+                              toast.success(t("Copied"));
+                            } catch {
+                              toast.error(t("Copy failed"));
+                            }
+                          }}
+                        >
+                          <Copy className="size-3.5" />
+                        </Button>
+                      )}
+                      {onOpenS3 && table.location?.startsWith("s3://") && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => onOpenS3(table.location!)}
+                        >
+                          <ExternalLink className="size-3.5" />
+                          {t("Open in S3 Browser")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </MetadataField>
+                <MetadataField label={t("Storage formats")} readOnly>
+                  <p className="break-all font-mono text-xs text-muted-foreground">
+                    input: {table.inputFormat || "—"} · output: {table.outputFormat || "—"} · serde:{" "}
+                    {table.serdeLibrary || "—"}
+                  </p>
+                </MetadataField>
+              </>
+            )
+          },
+          {
+            label: t("Columns"),
+            body: (
+              <>
+                {" "}
+                <ColumnSection
+                  title={t("Columns")}
+                  removeKind={t("column")}
+                  columns={editMode ? draft.columns : table.columns}
+                  editMode={editMode}
+                  addLabel={t("Add column")}
+                  onChange={(columns) => setDraft({ ...draft, columns })}
+                />
+              </>
+            )
+          },
+          {
+            label: t("Partition keys"),
+            body: (
+              <>
+                {" "}
+                <ColumnSection
+                  title={t("Partition keys")}
+                  removeKind={t("partition key")}
+                  columns={editMode ? draft.partitionKeys : table.partitionKeys}
+                  editMode={editMode}
+                  addLabel={t("Add partition key")}
+                  onChange={(partitionKeys) => setDraft({ ...draft, partitionKeys })}
+                />
+              </>
+            )
+          },
+          {
+            label: t("Parameters"),
+            body: (
+              <>
+                {" "}
+                <KeyValueSection
+                  title={t("Parameters")}
+                  values={editMode ? draft.parameters : table.parameters}
+                  editMode={editMode}
+                  onChange={(parameters) => setDraft({ ...draft, parameters })}
+                />
+              </>
+            )
+          },
+          ...(!table.columns.length
+            ? []
+            : [
+                {
+                  label: t("DDL"),
+                  body: (
+                    <>
+                      <pre className="workspace-scroll overflow-auto rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed">
+                        {buildCreateTableDdl(table)}
+                      </pre>
+                    </>
+                  )
+                }
+              ])
+        ]}
+      />{" "}
     </div>
   );
 }
@@ -231,13 +321,7 @@ function emptyColumn(): GlueColumn {
   return { name: "", type: "string", comment: "" };
 }
 
-function ColumnTypeSelect({
-  value,
-  onChange
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
+function ColumnTypeSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const t = useT();
   const options = columnTypeOptions(value);
   return (
@@ -273,30 +357,35 @@ function ColumnSection({
   onChange: (columns: GlueTableDetail["columns"]) => void;
 }) {
   const t = useT();
+  const [search, setSearch] = useState("");
+  const shown = editMode
+    ? columns
+    : columns.filter((col) => col.name.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <div className="space-y-2">
+      {!editMode && <MetadataSearch value={search} onChange={setSearch} />}
       <Label className="text-xs text-muted-foreground">{title}</Label>
-      <div className="overflow-auto rounded-md border">
-        <table className="min-w-full text-sm">
+      <div className="workspace-scroll overflow-auto rounded-md border">
+        <table className="min-w-full text-[13px]">
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
-              <th className="px-3 py-2">{t("Name")}</th>
-              <th className="px-3 py-2">{t("Type")}</th>
-              <th className="px-3 py-2">{t("Comment")}</th>
-              {editMode ? <th className="w-12 px-3 py-2" /> : null}
+              <th className="px-3 py-1.5">{t("Name")}</th>
+              <th className="px-3 py-1.5">{t("Type")}</th>
+              <th className="px-3 py-1.5">{t("Comment")}</th>
+              {editMode ? <th className="w-12 px-3 py-1.5" /> : null}
             </tr>
           </thead>
           <tbody>
-            {columns.length === 0 ? (
+            {shown.length === 0 ? (
               <tr>
-                <td colSpan={editMode ? 4 : 3} className="px-3 py-2 text-muted-foreground">
+                <td colSpan={editMode ? 4 : 3} className="px-3 py-1.5 text-muted-foreground">
                   {t("No columns.")}
                 </td>
               </tr>
             ) : (
-              columns.map((column, index) => (
+              shown.map((column, index) => (
                 <tr key={`column-${index}`} className="border-t">
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-1.5 font-mono text-xs">
                     {editMode ? (
                       <Input
                         value={column.name}
@@ -310,7 +399,7 @@ function ColumnSection({
                       column.name
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-1.5 font-mono text-xs">
                     {editMode ? (
                       <ColumnTypeSelect
                         value={column.type}
@@ -324,7 +413,7 @@ function ColumnSection({
                       column.type
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-1.5 font-mono text-xs">
                     {editMode ? (
                       <Input
                         value={column.comment ?? ""}
@@ -339,7 +428,7 @@ function ColumnSection({
                     )}
                   </td>
                   {editMode ? (
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-1.5">
                       <Button
                         type="button"
                         variant="ghost"
@@ -422,31 +511,38 @@ function KeyValueSection({
     onChange(toRecord(next));
   };
 
+  const [search, setSearch] = useState("");
+  const shown = editMode
+    ? entries
+    : entries.filter(({ key, value }) =>
+        [key, value].join(" ").toLowerCase().includes(search.trim().toLowerCase())
+      );
   return (
     <div className="space-y-2">
+      {!editMode && <MetadataSearch value={search} onChange={setSearch} />}
       <Label className="text-xs text-muted-foreground">{title}</Label>
-      <div className="overflow-auto rounded-md border">
-        <table className="min-w-full text-sm">
+      <div className="workspace-scroll overflow-auto rounded-md border">
+        <table className="min-w-full text-[13px]">
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
-              <th className="px-3 py-2">{t("Key")}</th>
-              <th className="px-3 py-2">{t("Value")}</th>
-              {editMode ? <th className="w-12 px-3 py-2" /> : null}
+              <th className="px-3 py-1.5">{t("Key")}</th>
+              <th className="px-3 py-1.5">{t("Value")}</th>
+              {editMode ? <th className="w-12 px-3 py-1.5" /> : null}
             </tr>
           </thead>
           <tbody>
-            {entries.length === 0 ? (
+            {shown.length === 0 ? (
               <tr>
-                <td colSpan={editMode ? 3 : 2} className="px-3 py-2 text-muted-foreground">
+                <td colSpan={editMode ? 3 : 2} className="px-3 py-1.5 text-muted-foreground">
                   {t("No parameters.")}
                 </td>
               </tr>
             ) : (
-              entries.map((entry, index) => {
+              shown.map((entry, index) => {
                 const locked = entry.locked || isSystemTableParameterKey(entry.key);
                 return (
                   <tr key={`param-${index}`} className="border-t">
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-1.5">
                       {editMode && !locked ? (
                         <Input
                           value={entry.key}
@@ -460,13 +556,11 @@ function KeyValueSection({
                       ) : (
                         <span className="font-mono text-xs">
                           {entry.key}
-                          {locked ? (
-                            <span className="ml-1 text-muted-foreground">{t("(system)")}</span>
-                          ) : null}
+                          {locked ? <span className="ml-1 text-muted-foreground">{t("(system)")}</span> : null}
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-1.5">
                       {editMode && !locked ? (
                         <Input
                           value={entry.value}
@@ -481,7 +575,7 @@ function KeyValueSection({
                       )}
                     </td>
                     {editMode ? (
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-1.5">
                         {locked ? null : (
                           <Button
                             type="button"

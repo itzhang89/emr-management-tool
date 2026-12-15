@@ -1,8 +1,13 @@
-import { PanelLeftOpen } from "lucide-react";
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CatalogWorkspace } from "@/components/catalog/CatalogWorkspace";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CatalogTree } from "@/components/glue/CatalogTree";
-import { AthenaQuerySettingsButton, AthenaQuerySettingsDialog, type AthenaQuerySettingsMode } from "@/components/glue/AthenaQuerySettingsDialog";
+import {
+  AthenaQuerySettingsButton,
+  AthenaQuerySettingsDialog,
+  type AthenaQuerySettingsMode
+} from "@/components/glue/AthenaQuerySettingsDialog";
 import { AthenaSqlEditor } from "@/components/glue/AthenaSqlEditor";
 import type { SqlEditorHandle } from "@/components/sql/SqlEditor";
 import { AthenaResultPane, isRunning } from "@/components/glue/AthenaResultPane";
@@ -10,7 +15,7 @@ import { DatabaseMetadataPanel } from "@/components/glue/DatabaseMetadataPanel";
 import { FavoriteNameDialog } from "@/components/glue/SqlQueryMenus";
 import { TableMetadataPanel } from "@/components/glue/TableMetadataPanel";
 import { QueryWorkspaceColumn } from "@/components/sql/QueryWorkspaceColumn";
-import { nextQueryTitle, type QueryTabStripItem } from "@/components/sql/QueryTabsPanel";
+import { needsNewEditor, nextQueryTitle, type QueryTabStripItem } from "@/components/sql/QueryTabsPanel";
 import { ResultTabsPanel } from "@/components/sql/ResultTabsPanel";
 import { SqlQueryToolbar } from "@/components/sql/SqlQueryToolbar";
 import {
@@ -60,10 +65,7 @@ import { athenaService } from "@/services/athenaService";
 import { MAX_QUERY_TABS } from "@/services/dbWorkspaceCache";
 import { glueService } from "@/services/glueService";
 import { buildDropTableSql, buildSelectSql } from "@/services/glueSqlTemplates";
-import {
-  createLocationReminderKind,
-  createStatementMissingLocation
-} from "@/services/createLocationReminder";
+import { createLocationReminderKind, createStatementMissingLocation } from "@/services/createLocationReminder";
 import { validateSqlForRun } from "@/services/sqlLint";
 import { getShortcutPrimaryKey, SHORTCUT_IDS } from "@/data/keyboardShortcuts";
 import {
@@ -73,11 +75,7 @@ import {
   readSqlHistory,
   removeSqlFavorite
 } from "@/services/sqlQueryStorage";
-import {
-  buildResultTabTitle,
-  createQueryResultTab,
-  type QueryResultTab
-} from "@/services/queryResultTabs";
+import { buildResultTabTitle, createQueryResultTab, type QueryResultTab } from "@/services/queryResultTabs";
 import type { SqlFavoriteEntry, SqlHistoryEntry } from "@/types/domain";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -87,8 +85,6 @@ import { useQueryClient } from "@tanstack/react-query";
  * "Glue Catalog" fixed tab inside `DbHubPage`; behavior is unchanged.
  */
 
-const WORKSPACE_PANE_MIN_WIDTH = 220;
-const WORKSPACE_PANE_DEFAULT_WIDTH = 300;
 const CATALOG_TOGGLE_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.GLUE_CATALOG_TOGGLE);
 const RUN_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.GLUE_RUN_QUERY);
 const RUN_NEW_TAB_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.GLUE_RUN_NEW_TAB);
@@ -135,14 +131,32 @@ function metadataStripTab(title: string): AthenaQueryTab & QueryTabStripItem {
   return { id: METADATA_TAB_ID, title, sql: "", resultTabs: [], nextResultIndex: 1 };
 }
 
-export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
+// Kept by the shell for the current account only. Never retain query output or write SQL to disk.
+export interface GlueDrafts {
+  tabs: Array<Pick<AthenaQueryTab, "id" | "title" | "sql">>;
+  activeId?: string;
+}
+export function GlueCatalogTab({
+  active = true,
+  onOpenS3,
+  drafts
+}: { drafts?: GlueDrafts; active?: boolean; onOpenS3?: (uri: string) => void } = {}) {
   const t = useT();
   const queryClient = useQueryClient();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
 
-  const [queryTabs, setQueryTabs] = useState<AthenaQueryTab[]>(() => [blankQueryTab("Query 1")]);
-  const [activeQueryTabId, setActiveQueryTabId] = useState<string>();
+  const [queryTabs, setQueryTabs] = useState<AthenaQueryTab[]>(() =>
+    drafts?.tabs.length
+      ? drafts.tabs.map((tab) => ({ ...blankQueryTab(tab.title), ...tab }))
+      : [blankQueryTab("Query 1")]
+  );
+  const [activeQueryTabId, setActiveQueryTabId] = useState<string | undefined>(drafts?.activeId);
+  useEffect(() => {
+    if (!drafts) return;
+    drafts.tabs = queryTabs.map(({ id, title, sql }) => ({ id, title, sql }));
+    drafts.activeId = activeQueryTabId;
+  }, [drafts, queryTabs, activeQueryTabId]);
   /**
    * Whether the metadata tab is in the strip at all. It is kept apart from the
    * selection because it is not a tab that can be left open in the background:
@@ -161,15 +175,16 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
   const catalogCollapsed = athenaPrefs.catalogCollapsed;
   const skipCreateLocationReminder = athenaPrefs.skipCreateLocationReminder;
   const [metadataEditMode, setMetadataEditMode] = useState(false);
-  const [catalogPaneWidth, setCatalogPaneWidth] = useState(WORKSPACE_PANE_DEFAULT_WIDTH);
   const [history, setHistory] = useState<SqlHistoryEntry[]>([]);
   const [favorites, setFavorites] = useState<SqlFavoriteEntry[]>([]);
   const [dropDialogOpen, setDropDialogOpen] = useState(false);
   const [locationReminderOpen, setLocationReminderOpen] = useState(false);
   const [locationReminderDontAsk, setLocationReminderDontAsk] = useState(false);
-  const [pendingLocationRun, setPendingLocationRun] = useState<
-    { sql: string; mode: "active" | "new-tab"; queryTabId: string } | null
-  >(null);
+  const [pendingLocationRun, setPendingLocationRun] = useState<{
+    sql: string;
+    mode: "active" | "new-tab";
+    queryTabId: string;
+  } | null>(null);
   const [favoriteDialogOpen, setFavoriteDialogOpen] = useState(false);
   const [pendingFavoriteEntry, setPendingFavoriteEntry] = useState<SqlHistoryEntry | null>(null);
   const [querySettingsOpen, setQuerySettingsOpen] = useState(false);
@@ -213,9 +228,16 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     queryTabs.find((editor) => editor.id === queryTabId)?.resultTabs.find((entry) => entry.id === tabId);
 
   /** Where a template, a favourite or a table click lands: the editor in front. */
+  const editedTabs = useRef(new Set(drafts?.tabs.map((tab) => tab.id)));
+  const insertObjectSql = (sql: string, forceNew = false) => {
+    if (!activeQueryTab) return;
+    if (forceNew || needsNewEditor(activeQueryTab, editedTabs.current)) openQueryTab(sql);
+    else setEditorSql(sql);
+  };
   const setEditorSql = useCallback(
     (next: string) => {
       if (!activeQueryTab) return;
+      editedTabs.current.add(activeQueryTab.id);
       patchQueryTab(activeQueryTab.id, { sql: next });
     },
     [activeQueryTab, patchQueryTab]
@@ -291,11 +313,12 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     active && athenaPrefs.ready && appendAwsUsername && (Boolean(outputBasePath.trim()) || querySettingsOpen)
   );
   const awsUsername = iamUsername.isFetching || iamUsername.error ? undefined : iamUsername.data;
-  const awsUsernameStatus = appendAwsUsername && !awsUsername
-    ? !iamUsername.isFetching && iamUsername.error
-      ? formatAppError(iamUsername.error, "Failed to resolve the AWS username.")
-      : t("Resolving AWS username…")
-    : undefined;
+  const awsUsernameStatus =
+    appendAwsUsername && !awsUsername
+      ? !iamUsername.isFetching && iamUsername.error
+        ? formatAppError(iamUsername.error, "Failed to resolve the AWS username.")
+        : t("Resolving AWS username…")
+      : undefined;
   const effectiveOutputLocation = useMemo(
     () => resolveAthenaOutputLocation(outputBasePath, awsUsername, appendAwsUsername),
     [appendAwsUsername, awsUsername, outputBasePath]
@@ -388,11 +411,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
   );
 
   const openQuerySettings = useCallback(
-    (options?: {
-      mode?: AthenaQuerySettingsMode;
-      highlight?: "s3" | "workgroup";
-      errorMessage?: string;
-    }) => {
+    (options?: { mode?: AthenaQuerySettingsMode; highlight?: "s3" | "workgroup"; errorMessage?: string }) => {
       setQuerySettingsMode(options?.mode ?? "normal");
       setQuerySettingsHighlight(options?.highlight);
       setQuerySettingsError(options?.errorMessage);
@@ -461,11 +480,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
 
     shownOutputErrorRef.current = reason;
     openQuerySettings({ mode: "error", highlight: "s3", errorMessage: reason });
-  }, [
-    activeResultTab?.execution?.state,
-    activeResultTab?.execution?.stateChangeReason,
-    openQuerySettings
-  ]);
+  }, [activeResultTab?.execution?.state, activeResultTab?.execution?.stateChangeReason, openQuerySettings]);
 
   const loadResultsForTab = useCallback(
     async (queryTabId: string, tabId: string, executionId: string, nextToken?: string) => {
@@ -525,7 +540,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     setMetadataEditMode(false);
   }, [selectedDatabase, selectedTable, metadataKind]);
 
-  const handleSelectTable = (databaseName: string, tableName: string) => {
+  const handleSelectTable = (databaseName: string, tableName: string, forceNew = false) => {
     setCatalogViewDatabase(databaseName);
     setSelectedDatabase(databaseName);
     setSelectedTable(tableName);
@@ -536,8 +551,8 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     // editor it was clicked from — unless the metadata pane is the tab in
     // front, where there is no editor on screen to write into and the click
     // only re-points the pane.
-    if (!metadataTabOpen) {
-      setEditorSql(buildSelectSql(databaseName, tableName));
+    if (forceNew || !metadataTabOpen) {
+      insertObjectSql(buildSelectSql(databaseName, tableName), forceNew);
     }
   };
 
@@ -605,7 +620,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     setActiveQueryTabId(tabId);
   };
 
-  const openQueryTab = () => {
+  const openQueryTab = (sql?: string) => {
     if (queryTabs.length >= MAX_QUERY_TABS) {
       toast.error(
         t("Close a query tab first — {used} of {max} are open.", {
@@ -615,7 +630,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
       );
       return;
     }
-    const fresh = blankQueryTab(nextQueryTitle(queryTabs));
+    const fresh = blankQueryTab(nextQueryTitle(queryTabs), sql);
     setMetadataTabOpen(false);
     setQueryTabs((tabs) => [...tabs, fresh]);
     setActiveQueryTabId(fresh.id);
@@ -655,9 +670,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
   const runInEditor = async (queryTabId: string, sqlToRun: string, mode: "active" | "new-tab") => {
     if (!accountId) return;
     if (selectedWorkgroup?.sparkEnabled) {
-      toast.error(
-        "The selected workgroup is Spark-enabled. Choose an Athena SQL workgroup to run queries here."
-      );
+      toast.error("The selected workgroup is Spark-enabled. Choose an Athena SQL workgroup to run queries here.");
       return;
     }
     if (needsAwsUsername) {
@@ -678,9 +691,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     // the same query should not rename it — nor should an edited one quietly
     // relearn it while the user watches.
     const reuse =
-      mode === "new-tab"
-        ? undefined
-        : editor.resultTabs.find((tab) => tab.id === editor.activeResultTabId);
+      mode === "new-tab" ? undefined : editor.resultTabs.find((tab) => tab.id === editor.activeResultTabId);
     const resultTab: QueryResultTab = reuse ?? {
       ...createQueryResultTab(editor.nextResultIndex),
       title: buildResultTabTitle(sqlToRun, editor.nextResultIndex)
@@ -816,8 +827,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
         return {
           ...editor,
           resultTabs: kept,
-          activeResultTabId:
-            editor.activeResultTabId === tabId ? kept[0]?.id : editor.activeResultTabId
+          activeResultTabId: editor.activeResultTabId === tabId ? kept[0]?.id : editor.activeResultTabId
         };
       })
     );
@@ -829,9 +839,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
         if (editor.id !== queryTabId || editor.resultTabs.length <= 1) return editor;
         const index = editor.resultTabs.findIndex((tab) => tab.id === editor.activeResultTabId);
         const next =
-          editor.resultTabs[
-            (Math.max(index, 0) + delta + editor.resultTabs.length) % editor.resultTabs.length
-          ];
+          editor.resultTabs[(Math.max(index, 0) + delta + editor.resultTabs.length) % editor.resultTabs.length];
         return next ? { ...editor, activeResultTabId: next.id } : editor;
       })
     );
@@ -869,27 +877,6 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     await runInEditor(queryTabId, dropSql, "active");
   };
 
-  const beginCatalogPaneResize = (event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = catalogPaneWidth;
-
-    const handleMove = (moveEvent: MouseEvent) => {
-      setCatalogPaneWidth(clampPaneWidth(startWidth + moveEvent.clientX - startX));
-    };
-    const handleUp = () => {
-      document.removeEventListener("mousemove", handleMove);
-      document.removeEventListener("mouseup", handleUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-
-    document.addEventListener("mousemove", handleMove);
-    document.addEventListener("mouseup", handleUp);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-  };
-
   const beginFavoriteFromHistory = (entry: SqlHistoryEntry) => {
     if (!accountId) return;
     setPendingFavoriteEntry(entry);
@@ -903,10 +890,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     toast.success(t("SQL saved to favorites."));
   };
 
-  const favoriteSqlSet = useMemo(
-    () => new Set(favorites.map((entry) => entry.sql.trim())),
-    [favorites]
-  );
+  const favoriteSqlSet = useMemo(() => new Set(favorites.map((entry) => entry.sql.trim())), [favorites]);
 
   const running =
     activeResultTab?.execution?.state === "QUEUED" || activeResultTab?.execution?.state === "RUNNING";
@@ -955,59 +939,27 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
     // bottom of it — with nothing left to scroll, the last rows simply were
     // not there.
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
-
-      <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
-        {catalogCollapsed ? (
-          <div className="flex shrink-0 flex-col items-center">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="size-7"
-                  aria-label={t("Expand catalog panel")}
-                  onClick={() => athenaPrefs.setCatalogCollapsed(false)}
-                >
-                  <PanelLeftOpen className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("Show catalog")} · {CATALOG_TOGGLE_SHORTCUT}</TooltipContent>
-            </Tooltip>
-          </div>
-        ) : (
-          <>
-            <section
-              className="flex min-h-0 shrink-0 flex-col overflow-hidden"
-              style={{ width: catalogPaneWidth }}
-            >
-              <CatalogTree
-                viewDatabase={catalogViewDatabase}
-                selectedDatabase={selectedDatabase}
-                selectedTable={selectedTable}
-                onFocusDatabase={handleFocusDatabase}
-                onExitDatabase={handleExitDatabase}
-                onSelectTable={handleSelectTable}
-                onShowDatabaseMetadata={handleShowDatabaseMetadata}
-                onShowTableMetadata={handleShowTableMetadata}
-                onRefresh={handleRefreshCatalog}
-                onCollapse={() => athenaPrefs.setCatalogCollapsed(true)}
-                collapseShortcut={CATALOG_TOGGLE_SHORTCUT}
-              />
-            </section>
-
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-valuenow={catalogPaneWidth}
-              className="group relative w-2 shrink-0 cursor-col-resize touch-none"
-              onMouseDown={beginCatalogPaneResize}
-            >
-              <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border group-hover:bg-primary/50" />
-            </div>
-          </>
-        )}
-
+      <CatalogWorkspace
+        collapsed={catalogCollapsed}
+        shortcut={CATALOG_TOGGLE_SHORTCUT}
+        expand={() => athenaPrefs.setCatalogCollapsed(false)}
+        catalog={
+          <CatalogTree
+            viewDatabase={catalogViewDatabase}
+            selectedDatabase={selectedDatabase}
+            selectedTable={selectedTable}
+            onFocusDatabase={handleFocusDatabase}
+            onExitDatabase={handleExitDatabase}
+            onSelectTable={handleSelectTable}
+            onOpenS3={onOpenS3}
+            onShowDatabaseMetadata={handleShowDatabaseMetadata}
+            onShowTableMetadata={handleShowTableMetadata}
+            onRefresh={handleRefreshCatalog}
+            onCollapse={() => athenaPrefs.setCatalogCollapsed(true)}
+            collapseShortcut={CATALOG_TOGGLE_SHORTCUT}
+          />
+        }
+      >
         <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {activeQueryTab ? (
             <QueryWorkspaceColumn
@@ -1016,7 +968,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
               activeTabId={activeTabId}
               onSelectTab={selectTab}
               onCloseTab={closeQueryTab}
-              onNewTab={openQueryTab}
+              onNewTab={() => openQueryTab()}
               newTabShortcut={NEW_QUERY_TAB_SHORTCUT}
               onCycleTabs={cycleQueryTabs}
               onCloseActiveTab={() => closeQueryTab(activeTabId)}
@@ -1043,6 +995,9 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
                           : t("Query settings")}
                       </TooltipContent>
                     </Tooltip>
+                    <span className="truncate text-[13px] font-medium" title={selectedDatabase}>
+                      {selectedDatabase ?? "Athena"}
+                    </span>
                     <div className="ml-auto">
                       <SqlQueryToolbar
                         history={history}
@@ -1067,7 +1022,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
               }
               editor={(tab) =>
                 tab.id === METADATA_TAB_ID ? (
-                  <div className="h-full min-h-0 overflow-auto rounded-lg border p-3">
+                  <div className="workspace-scroll h-full min-h-0 overflow-auto p-4">
                     {metadataKind === "database" ? (
                       <DatabaseMetadataPanel
                         database={databaseDetail.data}
@@ -1080,6 +1035,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
                       />
                     ) : (
                       <TableMetadataPanel
+                        onOpenS3={onOpenS3}
                         table={tableDetail.data}
                         loading={tableDetail.isLoading}
                         error={tableDetail.error}
@@ -1101,7 +1057,10 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
                     }}
                     className="h-full"
                     value={tab.sql}
-                    onChange={(next) => patchQueryTab(tab.id, { sql: next })}
+                    onChange={(next) => {
+                      editedTabs.current.add(tab.id);
+                      patchQueryTab(tab.id, { sql: next });
+                    }}
                     onRun={handleRunQuery}
                     onRunNewTab={handleRunQueryInNewTab}
                     onEmptyRun={handleEmptyRun}
@@ -1131,9 +1090,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
                             running: entry.execution ? isRunning(entry.execution.state) : false
                           }))}
                           activeTabId={tab.activeResultTabId ?? ""}
-                          onSelectTab={(resultTabId) =>
-                            patchQueryTab(tab.id, { activeResultTabId: resultTabId })
-                          }
+                          onSelectTab={(resultTabId) => patchQueryTab(tab.id, { activeResultTabId: resultTabId })}
                           onCloseTab={(resultTabId) => closeResultTab(tab.id, resultTabId)}
                           emptyLabel={t("Run a query to see results here.")}
                         >
@@ -1174,7 +1131,7 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
             />
           ) : null}
         </section>
-      </div>
+      </CatalogWorkspace>
 
       <AthenaQuerySettingsDialog
         open={querySettingsOpen}
@@ -1274,10 +1231,6 @@ export function GlueCatalogTab({ active = true }: { active?: boolean } = {}) {
       </Dialog>
     </div>
   );
-}
-
-function clampPaneWidth(width: number) {
-  return Math.min(720, Math.max(WORKSPACE_PANE_MIN_WIDTH, width));
 }
 
 function isCatalogMutatingSql(value: string) {

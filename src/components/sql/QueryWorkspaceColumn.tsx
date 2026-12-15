@@ -1,11 +1,8 @@
+import { ChevronsUp, Maximize2, Minimize2, ChevronsDown } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { type MouseEvent as ReactMouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
-import {
-  isCloseTabKey,
-  isNewTabKey,
-  isTabCycleNextKey,
-  isTabCyclePreviousKey
-} from "@/lib/keyboardShortcut";
+import { isCloseTabKey, isNewTabKey, isTabCycleNextKey, isTabCyclePreviousKey } from "@/lib/keyboardShortcut";
 import { QueryTabsPanel, type QueryTabStripItem } from "./QueryTabsPanel";
 
 /**
@@ -82,7 +79,9 @@ export function QueryWorkspaceColumn<T extends QueryTabStripItem>({
   result?: (tab: T) => (WorkspaceHalfActions & { node: ReactNode }) | null;
 }) {
   const t = useT();
-  const [editorHeight, setEditorHeight] = useState(DEFAULT_EDITOR_HEIGHT);
+  const [editorHeight, setEditorHeight] = useState(() =>
+    clampEditorHeight(Number(localStorage.getItem("emr-eks:sql-height")) || DEFAULT_EDITOR_HEIGHT)
+  );
   /**
    * Which of the two strips the shortcut keys act on: the editors or the
    * results. Set by whichever half the pointer or the keyboard was last in,
@@ -95,7 +94,13 @@ export function QueryWorkspaceColumn<T extends QueryTabStripItem>({
   const resultHalf = activeTab && result ? result(activeTab) : null;
   // A tab with no result strip has no result half to be in, whatever was
   // touched last, so the chords fall back to the editors.
-  const half = resultHalf ? activeHalf : "query";
+  const [expanded, setExpanded] = useState<string>();
+  const [maximized, setMaximized] = useState<string>();
+  const hasResults = Boolean(activeTab?.resultTabs?.length);
+  const full = hasResults && maximized === activeTabId;
+  const split = hasResults || expanded === activeTabId;
+  const half = resultHalf && split ? activeHalf : "query";
+  const resizeLabel = t("Resize the editor and result areas");
 
   /**
    * The chords are read through a ref so the window listener can be installed
@@ -153,14 +158,17 @@ export function QueryWorkspaceColumn<T extends QueryTabStripItem>({
   const beginEditorResize = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startY = event.clientY;
-    const startHeight = editorHeight;
+    const startHeight = event.currentTarget.previousElementSibling?.clientHeight || editorHeight;
 
+    let height = startHeight;
     const handleMove = (moveEvent: MouseEvent) => {
-      setEditorHeight(clampEditorHeight(startHeight + moveEvent.clientY - startY));
+      height = clampEditorHeight(startHeight + moveEvent.clientY - startY);
+      setEditorHeight(height);
     };
     const handleUp = () => {
       document.removeEventListener("mousemove", handleMove);
       document.removeEventListener("mouseup", handleUp);
+      localStorage.setItem("emr-eks:sql-height", String(height));
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     };
@@ -182,11 +190,11 @@ export function QueryWorkspaceColumn<T extends QueryTabStripItem>({
     >
       {(tab) => (
         <div
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
+          className="@container flex min-h-0 flex-1 flex-col overflow-hidden"
           onMouseDownCapture={() => setActiveHalf("query")}
           onFocusCapture={() => setActiveHalf("query")}
         >
-          {header ? header(tab) : null}
+          {resultHalf && !full && header ? <div className="shrink-0 border-b px-2 py-1">{header(tab)}</div> : null}
 
           {resultHalf ? (
             <>
@@ -194,30 +202,75 @@ export function QueryWorkspaceColumn<T extends QueryTabStripItem>({
                   rest — see `beginEditorResize`. Capped in CSS as well as in the
                   drag, so a short window cannot let the editor push the grid out
                   of the column entirely. */}
-              <div className="max-h-[75%] shrink-0" style={{ height: editorHeight }}>
+              <div
+                hidden={full}
+                className={split ? "max-h-[calc(100%-250px)] min-h-[140px] shrink-0" : "min-h-0 flex-1"}
+                style={{ height: split ? editorHeight : undefined }}
+              >
                 {editor(tab)}
               </div>
 
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label={t("Resize the editor and result areas")}
-                aria-valuemin={MIN_EDITOR_HEIGHT}
-                aria-valuemax={MAX_EDITOR_HEIGHT}
-                aria-valuenow={editorHeight}
-                className="group relative h-2 shrink-0 cursor-row-resize touch-none"
-                onMouseDown={beginEditorResize}
-              >
-                <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border group-hover:bg-primary/50" />
-              </div>
-
-              <div
-                className="min-h-0 flex-1 overflow-hidden"
-                onMouseDownCapture={() => setActiveHalf("result")}
-                onFocusCapture={() => setActiveHalf("result")}
-              >
-                {resultHalf.node}
-              </div>
+              {split && !full && (
+                <div
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation="horizontal"
+                  aria-label={resizeLabel}
+                  aria-valuemin={MIN_EDITOR_HEIGHT}
+                  aria-valuemax={MAX_EDITOR_HEIGHT}
+                  aria-valuenow={editorHeight}
+                  className="group relative h-2 shrink-0 cursor-row-resize touch-none bg-muted/40"
+                  onMouseDown={beginEditorResize}
+                  onDoubleClick={() => {
+                    localStorage.removeItem("emr-eks:sql-height");
+                    setEditorHeight(DEFAULT_EDITOR_HEIGHT);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                      event.preventDefault();
+                      const next = clampEditorHeight(editorHeight + (event.key === "ArrowUp" ? -16 : 16));
+                      setEditorHeight(next);
+                      localStorage.setItem("emr-eks:sql-height", String(next));
+                    }
+                  }}
+                >
+                  <div className="absolute inset-x-0 top-1/2 h-px bg-border group-hover:bg-primary/50" />
+                </div>
+              )}
+              {!split ? (
+                <Button
+                  variant="ghost"
+                  className="h-8 shrink-0 justify-between rounded-none border-t px-3 text-xs text-muted-foreground"
+                  aria-label={t("Expand results")}
+                  onClick={() => setExpanded(activeTabId)}
+                >
+                  {t("Run a query to see results here.")}
+                  <ChevronsUp className="size-3.5" />
+                </Button>
+              ) : (
+                <div
+                  className="relative min-h-0 flex-1 overflow-hidden"
+                  onMouseDownCapture={() => setActiveHalf("result")}
+                  onFocusCapture={() => setActiveHalf("result")}
+                >
+                  {resultHalf.node}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-1 top-0.5 size-7 text-muted-foreground [&_svg]:size-3.5"
+                    aria-label={t(
+                      !hasResults ? "Collapse results" : full ? "Restore results" : "Maximize results"
+                    )}
+                    title={t(!hasResults ? "Collapse results" : full ? "Restore results" : "Maximize results")}
+                    onClick={() => {
+                      if (!hasResults) setExpanded(undefined);
+                      else setMaximized(full ? undefined : activeTabId);
+                    }}
+                  >
+                    {!hasResults ? <ChevronsDown /> : full ? <Minimize2 /> : <Maximize2 />}
+                  </Button>
+                </div>
+              )}
             </>
           ) : (
             <div className="min-h-0 flex-1 overflow-hidden">{editor(tab)}</div>
@@ -236,5 +289,4 @@ export function QueryWorkspaceColumn<T extends QueryTabStripItem>({
 const DEFAULT_EDITOR_HEIGHT = 220;
 const MIN_EDITOR_HEIGHT = 140;
 const MAX_EDITOR_HEIGHT = 560;
-const clampEditorHeight = (height: number) =>
-  Math.min(MAX_EDITOR_HEIGHT, Math.max(MIN_EDITOR_HEIGHT, height));
+const clampEditorHeight = (height: number) => Math.min(MAX_EDITOR_HEIGHT, Math.max(MIN_EDITOR_HEIGHT, height));

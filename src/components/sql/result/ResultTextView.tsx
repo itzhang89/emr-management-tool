@@ -52,7 +52,7 @@ export function ResultTextView({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between border-b px-2 py-1">
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {narrowed
             ? t("Tab-separated · {count} of {total} rows on this page", {
                 count: rows.length,
@@ -76,7 +76,7 @@ export function ResultTextView({
           <TooltipContent>{t(copied ? "Copied" : "Copy as text")}</TooltipContent>
         </Tooltip>
       </div>
-      <pre className="min-h-0 flex-1 overflow-auto p-2 font-mono text-[10px] leading-relaxed">
+      <pre className="min-h-0 flex-1 workspace-scroll overflow-auto p-2 font-mono text-xs leading-relaxed">
         {text}
       </pre>
     </div>

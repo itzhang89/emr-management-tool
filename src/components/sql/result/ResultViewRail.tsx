@@ -48,7 +48,7 @@ export function ResultViewRail({
   // filter box are drawn above both now — so the first tab starts level with
   // the header row rather than a gutter below it.
   return (
-    <div className="flex w-6 shrink-0 flex-col items-center gap-0.5 border-r bg-muted/20 pb-1">
+    <div className="flex w-8 shrink-0 flex-col items-center gap-0.5 border-r bg-muted/20 pb-1">
       <div
         role="tablist"
         aria-orientation="vertical"
@@ -65,14 +65,14 @@ export function ResultViewRail({
               title={t(label)}
               onClick={() => onChange(entry)}
               className={cn(
-                "flex flex-col items-center gap-0.5 rounded-sm px-0.5 py-1 text-[9px] transition-colors",
+                "flex size-7 items-center justify-center rounded-md transition-colors",
                 active
                   ? "bg-primary/10 font-semibold text-primary ring-1 ring-primary/30"
                   : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               )}
             >
-              <Icon className="size-3" />
-              <span className="[writing-mode:vertical-rl]">{t(label)}</span>
+              <Icon className="size-3.5" />
+              <span className="sr-only">{t(label)}</span>
             </button>
           );
         })}
@@ -90,15 +90,15 @@ export function ResultViewRail({
           // `mt-auto` is the whole point of the spacing: the Record switch
           // belongs to the pane below, so it is pushed to the far end of the
           // rail rather than sitting in the group the format tabs are in.
-          "mt-auto mb-1 flex flex-col items-center gap-0.5 rounded-sm px-0.5 py-1 text-[9px] transition-colors",
+          "mt-auto mb-1 flex size-7 items-center justify-center rounded-md transition-colors",
           single
             ? "bg-primary/10 font-semibold text-primary ring-1 ring-primary/30"
             : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
           recordDisabled && "cursor-not-allowed opacity-40 hover:bg-transparent"
         )}
       >
-        <Rows3 className="size-3" />
-        <span className="[writing-mode:vertical-rl]">{t("Record")}</span>
+        <Rows3 className="size-3.5" />
+        <span className="sr-only">{t("Record")}</span>
       </button>
     </div>
   );

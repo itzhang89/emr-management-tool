@@ -5,7 +5,7 @@ import { S3StatusBar } from "@/components/s3/S3StatusBar";
 import { S3Breadcrumb } from "@/components/s3/S3Breadcrumb";
 import { ObjectIcon } from "@/components/s3/S3ObjectRow";
 import type { ObjectActions } from "@/components/s3/S3ObjectActions";
-import { useBrowserPane } from "@/components/s3/useBrowserPane";
+import { useBrowserPane } from "@/hooks/useBrowserPane";
 import { formatBytes } from "@/components/s3/s3Format";
 import { type FormEvent, type KeyboardEvent, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -309,10 +309,10 @@ export function S3BrowserPage({
   useEffect(() => {
     if (!objectIntent || !accountId) return;
     if (objectIntent.accountId === accountId) {
-      setOpenedObject(objectIntent);
+      setOpenedObject(objectIntent.key ? objectIntent : undefined);
       setBucket(objectIntent.bucket);
       setPrefix(objectIntent.prefix);
-      setSelectedKey(objectIntent.key);
+      setSelectedKey(objectIntent.key || undefined);
     }
     onConsumeObjectIntent?.(objectIntent);
   }, [accountId, objectIntent, onConsumeObjectIntent]);
