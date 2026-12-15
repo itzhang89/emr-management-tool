@@ -185,6 +185,7 @@ pub struct UpdateSecretInput {
     pub secret_string: String,
     #[serde(default)]
     pub description: Option<String>,
+    pub auto_tag: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

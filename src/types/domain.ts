@@ -1425,6 +1425,7 @@ export interface UpdateSecretInput {
   secretId: string;
   secretString: string;
   description?: string;
+  autoTag?: boolean;
 }
 
 export interface DeleteSecretInput {

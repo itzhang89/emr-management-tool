@@ -141,7 +141,12 @@ function Editor({
     setBusy(true);
     try {
       if (mode === "edit") {
-        await update.mutateAsync({ secretId: secret.arn, secretString, description: description.trim() });
+        await update.mutateAsync({
+          secretId: secret.arn,
+          secretString,
+          description: description.trim(),
+          autoTag
+        });
         toast.success(t('Secret "{name}" updated.', { name: secret.name }));
       } else {
         await create.mutateAsync({
@@ -294,17 +299,13 @@ function Editor({
             </div>
           )}
         </div>
-        {mode === "edit" ? (
-          <p className="text-xs text-muted-foreground">
-            {t("Auto tags")} · lastModifiedBy={user ?? "…"}
-          </p>
-        ) : (
-          <label className="flex min-h-7 cursor-pointer items-center gap-2 text-table">
-            <Checkbox checked={autoTag} onCheckedChange={(checked) => setAutoTag(checked === true)} />
-            {t("Auto tags")}
-            <span className="font-mono text-xs text-muted-foreground">createdBy={user ?? "…"}</span>
-          </label>
-        )}
+        <label className="flex min-h-7 cursor-pointer items-center gap-2 text-table">
+          <Checkbox checked={autoTag} onCheckedChange={(checked) => setAutoTag(checked === true)} />
+          {t("Auto tags")}
+          <span className="font-mono text-xs text-muted-foreground">
+            {mode === "edit" ? "lastModifiedBy" : "createdBy"}={user ?? "…"}
+          </span>
+        </label>
       </fieldset>
       <DialogFooter className="shrink-0 border-t px-5 py-3">
         <Button variant="outline" size="sm" disabled={busy} onClick={close}>

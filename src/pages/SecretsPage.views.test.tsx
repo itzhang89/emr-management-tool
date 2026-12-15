@@ -212,3 +212,20 @@ it.each(["Create Secret", "Clone"])(
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: "new-secret", autoTag: false }));
   }
 );
+
+it.each([true, false])("saves an edited secret with automatic tagging set to %s", async (autoTag) => {
+  const { tauriClient } = await import("@/services/tauriClient");
+  const source = secrets[0];
+  const secretString = '{"username":"example"}';
+  vi.spyOn(tauriClient, "getSecretValue").mockResolvedValue({ value: secretString });
+  const update = vi.spyOn(tauriClient, "updateSecret").mockResolvedValue(source);
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: `More actions for ${source.name}` }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit secret" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const checkbox = await dialog.findByRole("checkbox", { name: /Auto tags.*lastModifiedBy/ });
+  expect(checkbox).toBeChecked();
+  if (!autoTag) fireEvent.click(checkbox);
+  await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Save" })));
+  expect(update).toHaveBeenCalledWith({ secretId: source.arn, secretString, description: "", autoTag });
+});

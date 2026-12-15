@@ -1,7 +1,7 @@
 //! AWS Secrets Manager commands (active-account scoped).
 //!
 //! List/describe never return SecretString. Create can stamp the local user as
-//! `createdBy`; Update refreshes `lastModifiedBy`. Secrets are shared: any
+//! `createdBy`; Update can refresh `lastModifiedBy`. Secrets are shared: any
 //! secret in the account region can be updated or deleted, whoever created it.
 //! Reveal/copy return the value once for an explicit UI action; the WebView
 //! writes the clipboard (same pattern as the rest of the app).
@@ -253,7 +253,11 @@ pub async fn update_secret(app: AppHandle, request: UpdateSecretInput) -> AppRes
     }
     let _ = secrets_manager::parse_db_secret_json(&request.secret_string)?;
 
-    let modified_by = crate::commands::system::get_submit_user()?;
+    let modified_by = request
+        .auto_tag
+        .unwrap_or(true)
+        .then(crate::commands::system::get_submit_user)
+        .transpose()?;
     let runtime = runtime_for_context(&app, AwsCommandContext { account_id: None }).await?;
     let client = sm_client(&runtime);
 
@@ -275,7 +279,9 @@ pub async fn update_secret(app: AppHandle, request: UpdateSecretInput) -> AppRes
             .map_err(|error| map_sm_error(&runtime.account.id, error))?;
     }
 
-    stamp_last_modified_by(&client, &runtime.account.id, secret_id, &modified_by).await?;
+    if let Some(modified_by) = modified_by {
+        stamp_last_modified_by(&client, &runtime.account.id, secret_id, &modified_by).await?;
+    }
 
     describe_secret(
         app,
