@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { describe, expect, it } from "vitest";
+import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { setLanguagePreference } from "@/i18n/store";
 import { useT } from "@/i18n/useT";
@@ -68,6 +69,17 @@ describe("useT without a provider", () => {
     });
     expect(screen.getByTestId("a")).toHaveTextContent("Save");
   });
+});
+
+it("localizes the submitted job state", () => {
+  render(<JobStateLabel state="SUBMITTED" />);
+  expect(screen.getByText("Submitted")).toBeInTheDocument();
+
+  act(() => {
+    setLanguagePreference("zh");
+  });
+
+  expect(screen.getByText("已提交")).toBeInTheDocument();
 });
 
 describe("PageHeader without a provider", () => {

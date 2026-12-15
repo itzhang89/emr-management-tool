@@ -154,6 +154,7 @@ const jobHistory: TranslationDictionary = {
   "Terminate job?": "确认终止作业？",
   "Terminate {job} in AWS account {account} ({region})?": "终止 AWS 账户 {account}（{region}）中的作业 {job}？",
   "Cancelling": "取消中",
+  "Submitted": "已提交",
 
   // Auto refresh toggle.
   "Auto refresh job history": "自动刷新作业历史",
