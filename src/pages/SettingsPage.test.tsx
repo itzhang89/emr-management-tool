@@ -169,6 +169,104 @@ describe("SettingsPage updates", () => {
     expect(secretInput).toHaveAttribute("type", "password");
   });
 
+  it("filters locally without activating an account from the search field", async () => {
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.keyboard("{Control>}f{/Control}");
+    const search = screen.getByRole("textbox", { name: "Search accounts" });
+    expect(search).toHaveFocus();
+    await user.keyboard("EU-WEST{ArrowDown}{Enter}");
+    expect(screen.queryByText("prod")).not.toBeInTheDocument();
+    expect(screen.getByText("staging")).toBeInTheDocument();
+    expect(mocks.setActiveMutate).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(search).toHaveValue("");
+    await user.keyboard("missing");
+    await user.click(within(screen.getByRole("table")).getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("prod")).toBeInTheDocument();
+  });
+
+  it("edits only the selected account with plain E and leaves modified shortcuts alone", async () => {
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.keyboard("e");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByText("staging"));
+    await user.keyboard("{Meta>}e{/Meta}{Control>}e{/Control}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.keyboard("e");
+    const dialog = within(screen.getByRole("dialog", { name: "Edit AWS Account" }));
+    expect(dialog.getByLabelText("Account Name (locked)")).toHaveValue("staging");
+    expect(mocks.setActiveMutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps E local to search and open dialogs", async () => {
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.keyboard("{ArrowDown}{Control>}f{/Control}e");
+    expect(screen.getByRole("textbox", { name: "Search accounts" })).toHaveValue("e");
+    await user.keyboard("{Escape}{Escape}{ArrowDown}");
+    await user.click(screen.getByRole("button", { name: "More actions for prod" }));
+    await user.keyboard("e");
+    expect(screen.queryByRole("heading", { name: "Edit AWS Account" })).not.toBeInTheDocument();
+  });
+
+  it("moves selection independently of the active account and activates with Enter", async () => {
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByText("prod").closest("tr")).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByText("staging").closest("tr")).toHaveAttribute("aria-selected", "true");
+    expect(mocks.setActiveMutate).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(mocks.setActiveMutate).toHaveBeenCalledWith("acct-2", expect.any(Object));
+  });
+
+  it("keeps identity details off the table and suppresses shortcuts inside dialogs", async () => {
+    const user = userEvent.setup();
+    renderSettingsPage();
+    expect(screen.queryByText("AKIA****")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name: "More actions for prod"}));
+    await user.click(screen.getByRole("button", {name: "Account details"}));
+    expect(within(screen.getByRole("dialog")).getByText("AKIA****")).toBeInTheDocument();
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(mocks.setActiveMutate).not.toHaveBeenCalled();
+  });
+
+  it("switches authentication fields without losing the account name", async () => {
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.click(screen.getByRole("button", {name:"Add account"}));
+    const dialog = within(screen.getByRole("dialog"));
+    const name = dialog.getByPlaceholderText(/prod-analytics/);
+    await user.type(name, "data-platform");
+    await user.click(dialog.getByText("SSO"));
+    expect(dialog.getByText("SSO start URL")).toBeInTheDocument();
+    expect(dialog.queryByText("Secret Access Key")).not.toBeInTheDocument();
+    await user.click(dialog.getByText("Assume Role"));
+    expect(dialog.getByText("Role ARN")).toBeInTheDocument();
+    expect(name).toHaveValue("data-platform");
+  });
+
+  it("uses the standard activation flow for Assume Role without MFA", async () => {
+    Object.assign(mocks.accounts[1], { authMethod: "assumeRole" });
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.click(screen.getByRole("button", { name: "Use staging" }));
+    expect(mocks.setActiveMutate).toHaveBeenCalledWith("acct-2", expect.any(Object));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows a separate sign-in action for a signed-out SSO account", async () => {
+    Object.assign(mocks.accounts[1], { authMethod: "sso" });
+    const user = userEvent.setup();
+    renderSettingsPage();
+    await user.click(screen.getByRole("button", { name: "Sign in staging" }));
+    expect(mocks.startSsoLogin).toHaveBeenCalledWith("acct-2", expect.any(Object));
+    expect(mocks.setActiveMutate).not.toHaveBeenCalled();
+  });
+
   it("switches the active account on double-click", async () => {
     const user = userEvent.setup();
 
@@ -216,14 +314,15 @@ describe("SettingsPage updates", () => {
     expect(within(dialog).getByLabelText(/Access Key ID \(masked\)/i)).toHaveValue("AKIA****");
     expect(within(dialog).getByLabelText(/Secret Access Key \(masked\)/i)).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: /^Change$/i })).toBeInTheDocument();
-    expect(within(dialog).getByDisplayValue("Access Key")).toBeEnabled();
+    expect(within(dialog).getByRole("radio", {name:"Access Key"})).toBeEnabled();
   });
 
   it("asks for confirmation before deleting an account", async () => {
     const user = userEvent.setup();
 
     renderSettingsPage();
-    await user.click(screen.getAllByRole("button", { name: /Delete/i })[0]);
+    await user.click(screen.getByRole("button", { name: "More actions for prod" }));
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: /Delete AWS account/i })).toBeInTheDocument();

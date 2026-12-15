@@ -9,8 +9,7 @@ type SessionExpiryLabelProps = {
 };
 
 /** Live countdown for SSO / MFA / AssumeRole temporary sessions. */
-export function SessionExpiryLabel({ expiresAt, className }: SessionExpiryLabelProps) {
-  const t = useT();
+export function useSessionRemaining(expiresAt?: string) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -21,7 +20,12 @@ export function SessionExpiryLabel({ expiresAt, className }: SessionExpiryLabelP
     return () => window.clearInterval(id);
   }, [expiresAt]);
 
-  const remaining = getSessionRemaining(expiresAt, nowMs);
+  return getSessionRemaining(expiresAt, nowMs);
+}
+
+export function SessionExpiryLabel({ expiresAt, className }: SessionExpiryLabelProps) {
+  const t = useT();
+  const remaining = useSessionRemaining(expiresAt);
   if (!remaining) return null;
 
   const text =

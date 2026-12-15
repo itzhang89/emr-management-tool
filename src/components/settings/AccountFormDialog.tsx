@@ -3,6 +3,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff, Save, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { SettingsChoices } from "./SettingsChoices";
 import { AwsRegionInput } from "@/components/aws/AwsRegionInput";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,8 +49,8 @@ type AccountFormDialogProps = {
 
 const AUTH_OPTIONS: { value: AwsAuthMethod; label: string }[] = [
   { value: "accessKey", label: "Access Key" },
-  { value: "sso", label: "SSO / Identity Center" },
-  { value: "mfaSession", label: "IAM User + MFA" },
+  { value: "sso", label: "SSO" },
+  { value: "mfaSession", label: "MFA" },
   { value: "assumeRole", label: "Assume Role" }
 ];
 
@@ -151,10 +152,10 @@ function CreateAccountDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="flex max-h-[90vh] max-w-lg flex-col gap-3 overflow-hidden rounded-xl bg-card p-5 [&_input]:h-9 [&_input]:text-table">
         <DialogHeader>
           <DialogTitle>{t(defaults?.title ?? "Add AWS Account")}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs">
             {t(
               defaults?.description ??
                 "Choose an authentication method, then fill in the required fields."
@@ -164,144 +165,141 @@ function CreateAccountDialog({
         {defaults?.notice ? (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">{defaults.notice}</p>
         ) : null}
-        <form className="flex flex-col gap-4" onSubmit={save}>
-          <Field label={t("Account Name")}>
-            <Input
-              placeholder={t("e.g. prod-analytics (unique, cannot rename later)")}
-              {...form.register("name")}
-              aria-invalid={Boolean(form.formState.errors.name)}
-            />
-            <FieldError>{form.formState.errors.name?.message}</FieldError>
-          </Field>
-          <Field label={t("Authentication")}>
-            <select
-              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              {...form.register("authMethod")}
-            >
-              {AUTH_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {t(option.label)}
-                </option>
-              ))}
-            </select>
-          </Field>
-
-          {(authMethod === "accessKey" || authMethod === "mfaSession" || authMethod === "assumeRole") && (
-            <>
-              <Field label={t("Access Key ID")}>
-                <Input
-                  placeholder={t("AKIAxxxxxxxx (IAM user access key ID)")}
-                  {...form.register("accessKeyId")}
-                  aria-invalid={Boolean(form.formState.errors.accessKeyId)}
-                />
-                <FieldError>{form.formState.errors.accessKeyId?.message}</FieldError>
-              </Field>
-              <Field label={t("Secret Access Key")}>
-                <div className="relative">
-                  <Input
-                    type={showSecret ? "text" : "password"}
-                    placeholder={t("Secret key paired with the access key")}
-                    className="pr-10"
-                    {...form.register("secretAccessKey")}
-                    aria-invalid={Boolean(form.formState.errors.secretAccessKey)}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="absolute right-0 top-0 h-10 w-10 text-muted-foreground hover:text-foreground"
-                    aria-label={showSecret ? t("Hide secret access key") : t("Show secret access key")}
-                    onClick={() => setShowSecret((visible) => !visible)}
-                  >
-                    {showSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                  </Button>
-                </div>
-                <FieldError>{form.formState.errors.secretAccessKey?.message}</FieldError>
-              </Field>
-            </>
-          )}
-
-          {authMethod === "sso" && (
-            <>
-              <Field label={t("SSO start URL")}>
-                <Input
-                  placeholder={t("https://my-org.awsapps.com/start")}
-                  {...form.register("ssoStartUrl")}
-                />
-                <FieldError>{form.formState.errors.ssoStartUrl?.message}</FieldError>
-              </Field>
-              <Field label={t("SSO region")}>
-                <Input placeholder={t("e.g. ap-southeast-1 (Identity Center region)")} {...form.register("ssoRegion")} />
-              </Field>
-              <Field label={t("SSO account ID")}>
-                <Input placeholder={t("12-digit AWS account ID, e.g. 123456789012")} {...form.register("ssoAccountId")} />
-                <FieldError>{form.formState.errors.ssoAccountId?.message}</FieldError>
-              </Field>
-              <Field label={t("SSO role name")}>
-                <Input
-                  placeholder={t("Permission set / role name, e.g. AdministratorAccess")}
-                  {...form.register("ssoRoleName")}
-                />
-                <FieldError>{form.formState.errors.ssoRoleName?.message}</FieldError>
-              </Field>
-            </>
-          )}
-
-          {authMethod === "mfaSession" ? (
-            <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-              {t(
-                "IAM User + MFA uses sts:GetSessionToken. API calls still run as that IAM user (ASIA temporary keys). If EMR permissions are on a role, choose Assume Role and set MFA there instead."
-              )}
-            </p>
-          ) : null}
-
-          {(authMethod === "mfaSession" || authMethod === "assumeRole") && (
-            <Field label={t("MFA serial / ARN")}>
+        <form className="flex min-h-0 flex-col gap-3" onSubmit={save}>
+          <div className="account-switch-list -mx-2 flex min-h-0 flex-col gap-3 overflow-y-auto px-2 py-1">
+            <Field label={t("Account Name")}>
               <Input
-                placeholder={t("arn:aws:iam::123456789012:mfa/username")}
-                {...form.register("mfaSerial")}
+                placeholder={t("e.g. prod-analytics (unique, cannot rename later)")}
+                {...form.register("name")}
+                aria-invalid={Boolean(form.formState.errors.name)}
               />
-              <FieldError>{form.formState.errors.mfaSerial?.message}</FieldError>
+              <FieldError>{form.formState.errors.name?.message}</FieldError>
             </Field>
-          )}
+            <Field label={t("Authentication")}>
+              <SettingsChoices stretch label={t("Authentication")} value={authMethod}
+                choices={AUTH_OPTIONS}
+                onChange={(value) => form.setValue("authMethod", value as AwsAuthMethod, { shouldDirty: true, shouldValidate: form.formState.isSubmitted })}
+              />
+            </Field>
 
-          {authMethod === "assumeRole" && (
-            <>
-              <Field label={t("Role ARN")}>
-                <Input
-                  placeholder={t("arn:aws:iam::123456789012:role/MyRole")}
-                  {...form.register("roleArn")}
-                />
-                <FieldError>{form.formState.errors.roleArn?.message}</FieldError>
-              </Field>
-              <Field label={t("External ID (optional)")}>
-                <Input placeholder={t("External ID required by the role trust policy")} {...form.register("externalId")} />
-              </Field>
-              <Field label={t("Role session name (optional)")}>
-                <Input
-                  placeholder={t("Session name shown in CloudTrail, e.g. emr-management-tool")}
-                  {...form.register("roleSessionName")}
-                />
-              </Field>
-            </>
-          )}
+            {(authMethod === "accessKey" || authMethod === "mfaSession" || authMethod === "assumeRole") && (
+              <>
+                <Field label={t("Access Key ID")}>
+                  <Input
+                    placeholder={t("AKIAxxxxxxxx (IAM user access key ID)")}
+                    {...form.register("accessKeyId")}
+                    aria-invalid={Boolean(form.formState.errors.accessKeyId)}
+                  />
+                  <FieldError>{form.formState.errors.accessKeyId?.message}</FieldError>
+                </Field>
+                <Field label={t("Secret Access Key")}>
+                  <div className="relative">
+                    <Input
+                      type={showSecret ? "text" : "password"}
+                      placeholder={t("Secret key paired with the access key")}
+                      className="pr-10"
+                      {...form.register("secretAccessKey")}
+                      aria-invalid={Boolean(form.formState.errors.secretAccessKey)}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="absolute right-0 top-0 size-9 text-muted-foreground hover:text-foreground"
+                      aria-label={showSecret ? t("Hide secret access key") : t("Show secret access key")}
+                      onClick={() => setShowSecret((visible) => !visible)}
+                    >
+                      {showSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </Button>
+                  </div>
+                  <FieldError>{form.formState.errors.secretAccessKey?.message}</FieldError>
+                </Field>
+              </>
+            )}
 
-          <Field label={t("Region")}>
-            <Controller
-              control={form.control}
-              name="region"
-              render={({ field }) => (
-                <AwsRegionInput
-                  value={field.value}
-                  onChange={field.onChange}
-                  onBlur={field.onBlur}
-                  aria-invalid={Boolean(form.formState.errors.region)}
+            {authMethod === "sso" && (
+              <>
+                <Field label={t("SSO start URL")}>
+                  <Input
+                    placeholder={t("https://my-org.awsapps.com/start")}
+                    {...form.register("ssoStartUrl")}
+                  />
+                  <FieldError>{form.formState.errors.ssoStartUrl?.message}</FieldError>
+                </Field>
+                <Field label={t("SSO region")}>
+                  <Input placeholder={t("e.g. ap-southeast-1 (Identity Center region)")} {...form.register("ssoRegion")} />
+                </Field>
+                <Field label={t("SSO account ID")}>
+                  <Input placeholder={t("12-digit AWS account ID, e.g. 123456789012")} {...form.register("ssoAccountId")} />
+                  <FieldError>{form.formState.errors.ssoAccountId?.message}</FieldError>
+                </Field>
+                <Field label={t("SSO role name")}>
+                  <Input
+                    placeholder={t("Permission set / role name, e.g. AdministratorAccess")}
+                    {...form.register("ssoRoleName")}
+                  />
+                  <FieldError>{form.formState.errors.ssoRoleName?.message}</FieldError>
+                </Field>
+              </>
+            )}
+
+            {authMethod === "mfaSession" ? (
+              <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+                {t(
+                  "IAM User + MFA uses sts:GetSessionToken. API calls still run as that IAM user (ASIA temporary keys). If EMR permissions are on a role, choose Assume Role and set MFA there instead."
+                )}
+              </p>
+            ) : null}
+
+            {(authMethod === "mfaSession" || authMethod === "assumeRole") && (
+              <Field label={t("MFA serial / ARN")}>
+                <Input
+                  placeholder={t("arn:aws:iam::123456789012:mfa/username")}
+                  {...form.register("mfaSerial")}
                 />
-              )}
-            />
-            <FieldError>{form.formState.errors.region?.message}</FieldError>
-          </Field>
-          <DialogFooter>
+                <FieldError>{form.formState.errors.mfaSerial?.message}</FieldError>
+              </Field>
+            )}
+
+            {authMethod === "assumeRole" && (
+              <>
+                <Field label={t("Role ARN")}>
+                  <Input
+                    placeholder={t("arn:aws:iam::123456789012:role/MyRole")}
+                    {...form.register("roleArn")}
+                  />
+                  <FieldError>{form.formState.errors.roleArn?.message}</FieldError>
+                </Field>
+                <Field label={t("External ID (optional)")}>
+                  <Input placeholder={t("External ID required by the role trust policy")} {...form.register("externalId")} />
+                </Field>
+                <Field label={t("Role session name (optional)")}>
+                  <Input
+                    placeholder={t("Session name shown in CloudTrail, e.g. emr-management-tool")}
+                    {...form.register("roleSessionName")}
+                  />
+                </Field>
+              </>
+            )}
+
+            <Field label={t("Region")}>
+              <Controller
+                control={form.control}
+                name="region"
+                render={({ field }) => (
+                  <AwsRegionInput
+                    value={field.value}
+                    onChange={field.onChange}
+                    onBlur={field.onBlur}
+                    aria-invalid={Boolean(form.formState.errors.region)}
+                  />
+                )}
+              />
+              <FieldError>{form.formState.errors.region?.message}</FieldError>
+            </Field>
+          </div>
+          <DialogFooter className="border-t pt-3 [&_button]:h-9 [&_svg]:size-4">
+            <Button type="button" variant="ghost" className="mr-auto" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
             {authMethod === "accessKey" ? (
               <Button type="button" variant="outline" disabled={testCredentials.isPending} onClick={testConnection}>
                 <ShieldCheck data-icon="inline-start" />
@@ -429,188 +427,185 @@ function EditAccountDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="flex max-h-[90vh] max-w-lg flex-col gap-3 overflow-hidden rounded-xl bg-card p-5 [&_input]:h-9 [&_input]:text-table">
         <DialogHeader>
           <DialogTitle>{t("Edit AWS Account")}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs">
             {t(
               "Account name is locked. You can change authentication method, credentials, and region."
             )}
           </DialogDescription>
         </DialogHeader>
-        <form className="flex flex-col gap-4" onSubmit={save}>
-          <Field label={t("Account Name")}>
-            <Input
-              value={account?.name ?? ""}
-              readOnly
-              disabled
-              aria-label={t("Account Name (locked)")}
-            />
-            <p className="text-xs text-muted-foreground">
-              {t("Account name cannot be changed after creation.")}
-            </p>
-          </Field>
-          <Field label={t("Authentication")}>
-            <select
-              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              {...form.register("authMethod")}
-            >
-              {AUTH_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {t(option.label)}
-                </option>
-              ))}
-            </select>
-          </Field>
+        <form className="flex min-h-0 flex-col gap-3" onSubmit={save}>
+          <div className="account-switch-list -mx-2 flex min-h-0 flex-col gap-3 overflow-y-auto px-2 py-1">
+            <Field label={t("Account Name")}>
+              <Input
+                value={account?.name ?? ""}
+                readOnly
+                disabled
+                aria-label={t("Account Name (locked)")}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("Account name cannot be changed after creation.")}
+              </p>
+            </Field>
+            <Field label={t("Authentication")}>
+              <SettingsChoices stretch label={t("Authentication")} value={authMethod}
+                choices={AUTH_OPTIONS}
+                onChange={(value) => form.setValue("authMethod", value as AwsAuthMethod, { shouldDirty: true, shouldValidate: form.formState.isSubmitted })}
+              />
+            </Field>
 
-          {showCredentialEditors && (
-            <>
-              {credentialsEditable ? (
-                <>
-                  <Field label={t("Access Key ID")}>
-                    <Input
-                      placeholder={
-                        account?.accessKeyIdMasked
-                          ? t("Current {masked} — enter a new Access Key ID to replace", {
-                              masked: account.accessKeyIdMasked
-                            })
-                          : t("AKIAxxxxxxxx (IAM user access key ID)")
-                      }
-                      {...form.register("accessKeyId")}
-                      aria-invalid={Boolean(form.formState.errors.accessKeyId)}
-                    />
-                    <FieldError>{form.formState.errors.accessKeyId?.message}</FieldError>
-                  </Field>
-                  <Field label={t("Secret Access Key")}>
-                    <Input
-                      type="password"
-                      placeholder={
-                        switchingFromSso
-                          ? t("Secret key paired with the access key")
-                          : t("Enter new secret (leave blank with Access Key ID empty to keep)")
-                      }
-                      {...form.register("secretAccessKey")}
-                      aria-invalid={Boolean(form.formState.errors.secretAccessKey)}
-                    />
-                    <FieldError>{form.formState.errors.secretAccessKey?.message}</FieldError>
-                  </Field>
-                </>
-              ) : (
-                <>
-                  <Field label={t("Access Key ID")}>
-                    <div className="flex gap-2">
+            {showCredentialEditors && (
+              <>
+                {credentialsEditable ? (
+                  <>
+                    <Field label={t("Access Key ID")}>
                       <Input
-                        value={account?.accessKeyIdMasked ?? ""}
+                        placeholder={
+                          account?.accessKeyIdMasked
+                            ? t("Current {masked} — enter a new Access Key ID to replace", {
+                                masked: account.accessKeyIdMasked
+                              })
+                            : t("AKIAxxxxxxxx (IAM user access key ID)")
+                        }
+                        {...form.register("accessKeyId")}
+                        aria-invalid={Boolean(form.formState.errors.accessKeyId)}
+                      />
+                      <FieldError>{form.formState.errors.accessKeyId?.message}</FieldError>
+                    </Field>
+                    <Field label={t("Secret Access Key")}>
+                      <Input
+                        type="password"
+                        placeholder={
+                          switchingFromSso
+                            ? t("Secret key paired with the access key")
+                            : t("Enter new secret (leave blank with Access Key ID empty to keep)")
+                        }
+                        {...form.register("secretAccessKey")}
+                        aria-invalid={Boolean(form.formState.errors.secretAccessKey)}
+                      />
+                      <FieldError>{form.formState.errors.secretAccessKey?.message}</FieldError>
+                    </Field>
+                  </>
+                ) : (
+                  <>
+                    <Field label={t("Access Key ID")}>
+                      <div className="flex gap-2">
+                        <Input
+                          value={account?.accessKeyIdMasked ?? ""}
+                          readOnly
+                          disabled
+                          aria-label={t("Access Key ID (masked)")}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => form.setValue("credentialsUnlocked", true)}
+                        >
+                          {t("Change")}
+                        </Button>
+                      </div>
+                    </Field>
+                    <Field label={t("Secret Access Key")}>
+                      <Input
+                        value="••••••••••••••••"
                         readOnly
                         disabled
-                        aria-label={t("Access Key ID (masked)")}
+                        aria-label={t("Secret Access Key (masked)")}
                       />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => form.setValue("credentialsUnlocked", true)}
-                      >
-                        {t("Change")}
-                      </Button>
-                    </div>
-                  </Field>
-                  <Field label={t("Secret Access Key")}>
-                    <Input
-                      value="••••••••••••••••"
-                      readOnly
-                      disabled
-                      aria-label={t("Secret Access Key (masked)")}
-                    />
-                  </Field>
-                </>
-              )}
-            </>
-          )}
+                    </Field>
+                  </>
+                )}
+              </>
+            )}
 
-          {authMethod === "sso" && (
-            <>
-              <Field label={t("SSO start URL")}>
-                <Input
-                  placeholder={t("https://my-org.awsapps.com/start")}
-                  {...form.register("ssoStartUrl")}
-                />
-                <FieldError>{form.formState.errors.ssoStartUrl?.message}</FieldError>
-              </Field>
-              <Field label={t("SSO account ID")}>
-                <Input
-                  placeholder={t("12-digit AWS account ID, e.g. 123456789012")}
-                  {...form.register("ssoAccountId")}
-                />
-                <FieldError>{form.formState.errors.ssoAccountId?.message}</FieldError>
-              </Field>
-              <Field label={t("SSO role name")}>
-                <Input
-                  placeholder={t("Permission set / role name, e.g. AdministratorAccess")}
-                  {...form.register("ssoRoleName")}
-                />
-                <FieldError>{form.formState.errors.ssoRoleName?.message}</FieldError>
-              </Field>
-            </>
-          )}
+            {authMethod === "sso" && (
+              <>
+                <Field label={t("SSO start URL")}>
+                  <Input
+                    placeholder={t("https://my-org.awsapps.com/start")}
+                    {...form.register("ssoStartUrl")}
+                  />
+                  <FieldError>{form.formState.errors.ssoStartUrl?.message}</FieldError>
+                </Field>
+                <Field label={t("SSO account ID")}>
+                  <Input
+                    placeholder={t("12-digit AWS account ID, e.g. 123456789012")}
+                    {...form.register("ssoAccountId")}
+                  />
+                  <FieldError>{form.formState.errors.ssoAccountId?.message}</FieldError>
+                </Field>
+                <Field label={t("SSO role name")}>
+                  <Input
+                    placeholder={t("Permission set / role name, e.g. AdministratorAccess")}
+                    {...form.register("ssoRoleName")}
+                  />
+                  <FieldError>{form.formState.errors.ssoRoleName?.message}</FieldError>
+                </Field>
+              </>
+            )}
 
-          {authMethod === "mfaSession" ? (
-            <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-              {t(
-                "IAM User + MFA uses sts:GetSessionToken. API calls still run as that IAM user (ASIA temporary keys). If EMR permissions are on a role, choose Assume Role and set MFA there instead."
-              )}
-            </p>
-          ) : null}
+            {authMethod === "mfaSession" ? (
+              <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+                {t(
+                  "IAM User + MFA uses sts:GetSessionToken. API calls still run as that IAM user (ASIA temporary keys). If EMR permissions are on a role, choose Assume Role and set MFA there instead."
+                )}
+              </p>
+            ) : null}
 
-          {(authMethod === "mfaSession" || authMethod === "assumeRole") && (
-            <Field label={t("MFA serial / ARN")}>
-              <Input
-                placeholder={t("arn:aws:iam::123456789012:mfa/username")}
-                {...form.register("mfaSerial")}
+            {(authMethod === "mfaSession" || authMethod === "assumeRole") && (
+              <Field label={t("MFA serial / ARN")}>
+                <Input
+                  placeholder={t("arn:aws:iam::123456789012:mfa/username")}
+                  {...form.register("mfaSerial")}
+                />
+                <FieldError>{form.formState.errors.mfaSerial?.message}</FieldError>
+              </Field>
+            )}
+
+            {authMethod === "assumeRole" && (
+              <>
+                <Field label={t("Role ARN")}>
+                  <Input
+                    placeholder={t("arn:aws:iam::123456789012:role/MyRole")}
+                    {...form.register("roleArn")}
+                  />
+                  <FieldError>{form.formState.errors.roleArn?.message}</FieldError>
+                </Field>
+                <Field label={t("External ID (optional)")}>
+                  <Input
+                    placeholder={t("External ID required by the role trust policy")}
+                    {...form.register("externalId")}
+                  />
+                </Field>
+                <Field label={t("Role session name (optional)")}>
+                  <Input
+                    placeholder={t("Session name shown in CloudTrail, e.g. emr-management-tool")}
+                    {...form.register("roleSessionName")}
+                  />
+                </Field>
+              </>
+            )}
+
+            <Field label={t("Region")}>
+              <Controller
+                control={form.control}
+                name="region"
+                render={({ field }) => (
+                  <AwsRegionInput
+                    value={field.value}
+                    onChange={field.onChange}
+                    onBlur={field.onBlur}
+                    aria-invalid={Boolean(form.formState.errors.region)}
+                  />
+                )}
               />
-              <FieldError>{form.formState.errors.mfaSerial?.message}</FieldError>
+              <FieldError>{form.formState.errors.region?.message}</FieldError>
             </Field>
-          )}
-
-          {authMethod === "assumeRole" && (
-            <>
-              <Field label={t("Role ARN")}>
-                <Input
-                  placeholder={t("arn:aws:iam::123456789012:role/MyRole")}
-                  {...form.register("roleArn")}
-                />
-                <FieldError>{form.formState.errors.roleArn?.message}</FieldError>
-              </Field>
-              <Field label={t("External ID (optional)")}>
-                <Input
-                  placeholder={t("External ID required by the role trust policy")}
-                  {...form.register("externalId")}
-                />
-              </Field>
-              <Field label={t("Role session name (optional)")}>
-                <Input
-                  placeholder={t("Session name shown in CloudTrail, e.g. emr-management-tool")}
-                  {...form.register("roleSessionName")}
-                />
-              </Field>
-            </>
-          )}
-
-          <Field label={t("Region")}>
-            <Controller
-              control={form.control}
-              name="region"
-              render={({ field }) => (
-                <AwsRegionInput
-                  value={field.value}
-                  onChange={field.onChange}
-                  onBlur={field.onBlur}
-                  aria-invalid={Boolean(form.formState.errors.region)}
-                />
-              )}
-            />
-            <FieldError>{form.formState.errors.region?.message}</FieldError>
-          </Field>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="border-t pt-3 [&_button]:h-9 [&_svg]:size-4">
+            <Button type="button" variant="ghost" className="mr-auto" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
             <Button type="button" variant="outline" disabled={testAccount.isPending || !account} onClick={testConnection}>
               <ShieldCheck data-icon="inline-start" />
               {testAccount.isPending ? t("Testing...") : t("Test Connection")}
@@ -628,7 +623,7 @@ function EditAccountDialog({
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1.5">
       <Label>{label}</Label>
       {children}
     </div>
