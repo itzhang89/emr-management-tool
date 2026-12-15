@@ -186,3 +186,45 @@ body {
     transition: background-color 120ms ease;
   }
 }
+
+/* Reserve the gutter while changing only the painted thumb, including CodeMirror's horizontal bar. */
+:is(.workspace-scroll, .s3-object-editor .cm-scroller) {
+  --thumb-opacity: 25%;
+  --thumb-inset: 3px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-muted-foreground) var(--thumb-opacity), transparent) transparent;
+}
+
+:is(.workspace-scroll, .s3-object-editor .cm-scroller):hover {
+  --thumb-opacity: 45%;
+  --thumb-inset: 2px;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  :is(.workspace-scroll, .s3-object-editor .cm-scroller) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  :is(.workspace-scroll, .s3-object-editor .cm-scroller)::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  :is(.workspace-scroll, .s3-object-editor .cm-scroller)::-webkit-scrollbar-thumb {
+    border: var(--thumb-inset) solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-muted-foreground) var(--thumb-opacity), transparent) padding-box;
+    transition: background-color 150ms, border-width 150ms;
+  }
+
+  :is(.workspace-scroll, .s3-object-editor .cm-scroller)::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in srgb, var(--color-muted-foreground) 60%, transparent);
+  }
+
+  :is(.workspace-scroll, .s3-object-editor .cm-scroller)::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}

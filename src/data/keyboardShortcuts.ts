@@ -26,6 +26,10 @@ export const SHORTCUT_IDS = {
   TAB_PREVIOUS: "tab-previous",
   TAB_NEXT: "tab-next",
   TAB_CLOSE: "tab-close",
+  S3_EDIT_PATH: "s3-edit-path",
+  S3_RENAME: "s3-rename",
+  S3_FILTER: "s3-filter",
+  S3_SAVE: "s3-save",
   S3_LIST_MOVE: "s3-list-move",
   S3_LIST_ENTER: "s3-list-enter",
   S3_FOCUS_EDITOR: "s3-focus-editor",
@@ -275,6 +279,34 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
     keys: [formatModShortcut("W")]
   },
   {
+    id: SHORTCUT_IDS.S3_EDIT_PATH,
+    category: "s3",
+    label: "Edit S3 path",
+    description: "Enter a folder path from the browser toolbar or list",
+    keys: [formatModShortcut("L")]
+  },
+  {
+    id: SHORTCUT_IDS.S3_FILTER,
+    category: "s3",
+    label: "Filter loaded items",
+    description: "Filter the current folder when the list has focus",
+    keys: [formatModShortcut("F")]
+  },
+  {
+    id: SHORTCUT_IDS.S3_RENAME,
+    category: "s3",
+    label: "Rename",
+    description: "Rename the selected file",
+    keys: ["F2"]
+  },
+  {
+    id: SHORTCUT_IDS.S3_SAVE,
+    category: "s3",
+    label: "Save",
+    description: "Save the current file from the editor",
+    keys: [formatModShortcut("S")]
+  },
+  {
     id: SHORTCUT_IDS.S3_LIST_MOVE,
     category: "s3",
     label: "Move selection",
@@ -284,8 +316,8 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
   {
     id: SHORTCUT_IDS.S3_LIST_ENTER,
     category: "s3",
-    label: "Open folder",
-    description: "Enter the selected folder or keep the file selected",
+    label: "Open",
+    description: "Enter the selected folder or focus the file editor",
     keys: ["Enter"]
   },
   {
@@ -299,7 +331,7 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
     id: SHORTCUT_IDS.S3_FOCUS_LIST,
     category: "s3",
     label: "Focus object list",
-    description: "Move focus from the editor back to the object list",
+    description: "Return to the object list from the start of the document",
     keys: ["←"]
   },
   {

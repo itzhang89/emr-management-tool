@@ -194,7 +194,7 @@ export function S3PathPickerDialog({
                 {t("Up")}
               </Button>
             </div>
-            <div className="max-h-64 overflow-auto p-2">
+            <div className="workspace-scroll max-h-64 overflow-auto p-2">
               {picker.isLoading ? (
                 <p className="px-2 py-1 text-sm text-muted-foreground">{t("Loading...")}</p>
               ) : null}

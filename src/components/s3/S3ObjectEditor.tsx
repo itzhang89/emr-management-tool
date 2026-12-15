@@ -46,9 +46,10 @@ const highlightStyle = HighlightStyle.define([
 
 const editorTheme = EditorView.theme({
   "&": {
-    fontSize: "11px",
+    fontSize: "13px",
+    lineHeight: "1.6",
     fontFamily: "var(--font-mono)",
-    backgroundColor: "var(--color-background)",
+    backgroundColor: "var(--color-card)",
     color: "var(--color-foreground)",
     height: "100%",
     minHeight: "240px",
@@ -59,11 +60,12 @@ const editorTheme = EditorView.theme({
     minHeight: "240px"
   },
   ".cm-scroller": {
+    lineHeight: "1.6",
     overflow: "auto",
     fontFamily: "inherit"
   },
   "&.cm-focused": {
-    outline: "2px solid color-mix(in srgb, var(--color-ring) 35%, transparent)",
+    outline: "none",
     outlineOffset: "-1px"
   },
   ".cm-content": {
@@ -72,6 +74,8 @@ const editorTheme = EditorView.theme({
     caretColor: "var(--color-foreground)"
   },
   ".cm-gutters": {
+    fontSize: "12px",
+    lineHeight: "20.8px",
     backgroundColor: "var(--color-muted)",
     color: "var(--color-muted-foreground)",
     borderRight: "1px solid var(--color-border)"
@@ -283,18 +287,21 @@ export const S3ObjectEditor = forwardRef<
     fileKey?: string;
     readOnly?: boolean;
     className?: string;
+    onPosition?: (position: string) => void;
     onChange: (value: string) => void;
     onSave?: () => void;
     onFocusList?: () => void;
     onReadOnlyInput?: () => void;
   }
 >(function S3ObjectEditor(
-  { value, baseline = "", fileKey, readOnly = false, className, onChange, onSave, onFocusList, onReadOnlyInput },
+  { value, baseline = "", fileKey, readOnly = false, className, onPosition, onChange, onSave, onFocusList, onReadOnlyInput },
   ref
 ) {
   const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const onPositionRef = useRef(onPosition);
+  onPositionRef.current = onPosition;
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const onFocusListRef = useRef(onFocusList);
@@ -359,7 +366,9 @@ export const S3ObjectEditor = forwardRef<
         },
         {
           key: "ArrowLeft",
-          run: () => {
+          run: (view) => {
+            const selection = view.state.selection.main;
+            if (!selection.empty || selection.head !== 0) return false;
             onFocusListRef.current?.();
             return true;
           }
@@ -368,6 +377,11 @@ export const S3ObjectEditor = forwardRef<
     );
 
     const updateListener = EditorView.updateListener.of((update) => {
+      if (update.selectionSet || update.docChanged) {
+        const head = update.state.selection.main.head;
+        const line = update.state.doc.lineAt(head);
+        onPositionRef.current?.(`Ln ${line.number}, Col ${head - line.from + 1}`);
+      }
       if (!update.docChanged) return;
       onChangeRef.current(update.state.doc.toString());
     });
@@ -376,6 +390,7 @@ export const S3ObjectEditor = forwardRef<
       keydown(event) {
         if (!readOnlyRef.current) return false;
         if (event.metaKey || event.ctrlKey || event.altKey) return false;
+        if (event.key.length !== 1 && !["Backspace", "Delete", "Enter"].includes(event.key)) return false;
         onReadOnlyInputRef.current?.();
         event.preventDefault();
         return true;

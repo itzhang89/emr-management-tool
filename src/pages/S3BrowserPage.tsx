@@ -1,8 +1,16 @@
-import { ArrowDownWideNarrow, ArrowUp, Check, CircleAlert, Copy, Download, FileText, Folder, FolderOpen, FolderPlus, Lock, Save, Trash2, Upload } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FolderPlus, Upload } from "lucide-react";
+import { S3ObjectList, type S3SortKey } from "@/components/s3/S3ObjectList";
+import { S3EditorToolbar } from "@/components/s3/S3EditorToolbar";
+import { S3StatusBar } from "@/components/s3/S3StatusBar";
+import { S3Breadcrumb } from "@/components/s3/S3Breadcrumb";
+import { ObjectIcon } from "@/components/s3/S3ObjectRow";
+import type { ObjectActions } from "@/components/s3/S3ObjectActions";
+import { useBrowserPane } from "@/components/s3/useBrowserPane";
+import { formatBytes } from "@/components/s3/s3Format";
+import { type FormEvent, type KeyboardEvent, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -13,13 +21,11 @@ import {
   DialogTitle
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { S3PathPickerDialog } from "@/components/s3/S3PathPicker";
 import { S3ObjectEditor, type S3ObjectEditorHandle } from "@/components/s3/S3ObjectEditor";
-import { cn } from "@/lib/utils";
-import { isImeComposing } from "@/lib/keyboardShortcut";
+
+import { isImeComposing, isFocusSearchKey } from "@/lib/keyboardShortcut";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import {
   useCreateS3Folder,
@@ -33,14 +39,18 @@ import {
   useSaveS3TextObject
 } from "@/hooks/useS3";
 import { useT } from "@/i18n";
-import { downloadS3ObjectToDisk, prepareS3UploadFromDisk, s3ObjectExists, uploadS3ObjectFromPath } from "@/services/fileDownload";
+import {
+  downloadS3ObjectToDisk,
+  prepareS3UploadFromDisk,
+  s3ObjectExists,
+  uploadS3ObjectFromPath
+} from "@/services/fileDownload";
 import { formatAppError, formatS3BrowserError } from "@/services/appErrorMessage";
 import { s3Service } from "@/services/s3Service";
 import { readLastS3Path, writeLastS3Path } from "@/services/s3PathStorage";
 import {
   buildFolderKey,
   displayObjectName,
-  formatCompactS3Path,
   formatS3Path,
   parentPrefix,
   parseS3PathInput,
@@ -55,19 +65,13 @@ import {
 } from "@/services/s3UploadProgress";
 import { isValidUploadFileName, nextConflictFileName } from "@/services/s3UploadConflict";
 import { useSessionStore } from "@/stores/sessionStore";
-import type { S3ObjectEntry, S3PrefixDeletionSummary, S3UploadPrepareResult } from "@/types/domain";
+import type { S3TextObject, S3ObjectEntry, S3PrefixDeletionSummary, S3UploadPrepareResult } from "@/types/domain";
 
 type DeleteTarget = {
   bucket: string;
   key: string;
   kind: S3ObjectEntry["kind"];
 };
-
-const BROWSER_PANE_MIN_WIDTH = 220;
-const BROWSER_PANE_MAX_WIDTH = 720;
-const BROWSER_PANE_DEFAULT_WIDTH = 280;
-
-type S3SortKey = "modified" | "name" | "size";
 
 export interface S3ObjectIntent {
   accountId: string;
@@ -76,7 +80,10 @@ export interface S3ObjectIntent {
   key: string;
 }
 
-export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
+export function S3BrowserPage({
+  objectIntent,
+  onConsumeObjectIntent
+}: {
   objectIntent?: S3ObjectIntent;
   onConsumeObjectIntent?: (intent: S3ObjectIntent) => void;
 }) {
@@ -91,19 +98,34 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
   const skipPathPersistRef = useRef(false);
   const objectListRef = useRef<HTMLElement>(null);
   const editorRef = useRef<S3ObjectEditorHandle>(null);
+  const pendingEditorFocus = useRef<string | undefined>(undefined);
   const selectedBucket = bucket ?? selectedS3Bucket ?? (buckets.isSuccess ? buckets.data?.[0]?.name : undefined);
   const currentS3Path = formatS3Path(selectedBucket, prefix) || "s3://";
-  const displayedS3Path = formatCompactS3Path(selectedBucket, prefix);
   const [pathPickerOpen, setPathPickerOpen] = useState(false);
-  const [browserPaneWidth, setBrowserPaneWidth] = useState(BROWSER_PANE_DEFAULT_WIDTH);
+
+  const pane = useBrowserPane();
+  const filterRef = useRef<HTMLInputElement>(null);
+  const editPathRef = useRef<HTMLButtonElement>(null);
+  const scrollBeforeFilter = useRef(0);
+  const [filter, setFilter] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [position, setPosition] = useState("Ln 1, Col 1");
   const objects = useS3Objects(selectedBucket, prefix);
   const [selectedKey, setSelectedKey] = useState<string>();
   const [openedObject, setOpenedObject] = useState<S3ObjectIntent>();
-  const isOpenedObject = openedObject && openedObject.accountId === accountId && openedObject.bucket === selectedBucket &&
-    openedObject.prefix === prefix && openedObject.key === selectedKey;
+  const isOpenedObject =
+    openedObject &&
+    openedObject.accountId === accountId &&
+    openedObject.bucket === selectedBucket &&
+    openedObject.prefix === prefix &&
+    openedObject.key === selectedKey;
   // A large folder's first page may not include the linked entry file.
-  const lookupExactObject = isOpenedObject && objects.data && !objects.data.some((object) => object.key === selectedKey);
-  const exactObjects = useS3Objects(lookupExactObject ? selectedBucket : undefined, lookupExactObject ? selectedKey : undefined);
+  const lookupExactObject =
+    isOpenedObject && objects.data && !objects.data.some((object) => object.key === selectedKey);
+  const exactObjects = useS3Objects(
+    lookupExactObject ? selectedBucket : undefined,
+    lookupExactObject ? selectedKey : undefined
+  );
   const exactObject = lookupExactObject
     ? exactObjects.data?.find((object) => object.kind === "file" && object.key === selectedKey)
     : undefined;
@@ -114,9 +136,8 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
   const [newFolderName, setNewFolderName] = useState("");
   const [appendAwsUsername, setAppendAwsUsername] = useState(false);
   const iamUsername = useS3IamUsername(createFolderOpen && appendAwsUsername);
-  const awsUsername = appendAwsUsername && !iamUsername.isFetching && !iamUsername.error
-    ? iamUsername.data
-    : undefined;
+  const awsUsername =
+    appendAwsUsername && !iamUsername.isFetching && !iamUsername.error ? iamUsername.data : undefined;
   const folderKey = buildFolderKey(prefix, newFolderName, awsUsername);
   const folderPreviewReady = !appendAwsUsername || Boolean(awsUsername);
   const [renamingKey, setRenamingKey] = useState<string>();
@@ -126,14 +147,13 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     () => objects.data?.find((object) => object.key === selectedKey) ?? exactObject,
     [exactObject, objects.data, selectedKey]
   );
-  const textObject = useS3TextObject(selectedBucket, selectedObject?.kind === "file" ? selectedKey : undefined);
   const saveObject = useSaveS3TextObject();
   const deleteObject = useDeleteS3Object();
   const deletePrefix = useDeleteS3Prefix();
   const createFolder = useCreateS3Folder();
   const renameObject = useRenameS3Object();
-  const [content, setContent] = useState("");
-  const [baselineContent, setBaselineContent] = useState("");
+
+  const [drafts, setDrafts] = useState(new Map<string, { content: string; baseline: S3TextObject }>());
   const [transferPending, setTransferPending] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<S3UploadProgress | null>(null);
   const [uploadConflict, setUploadConflict] = useState<S3UploadPrepareResult | null>(null);
@@ -149,7 +169,7 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
   // is the default because the reason to open a prefix is usually the run that
   // just landed in it; name and size are the alternatives.
   const sortedObjects = useMemo(() => {
-    const rows = exactObject ? [...(objects.data ?? []), exactObject] : objects.data ?? [];
+    const rows = exactObject ? [...(objects.data ?? []), exactObject] : (objects.data ?? []);
     const byName = (a: S3ObjectEntry, b: S3ObjectEntry) =>
       a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: "base" });
     const byModified = (a: S3ObjectEntry, b: S3ObjectEntry) => {
@@ -169,6 +189,59 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     });
   }, [exactObject, objects.data, sortKey]);
 
+  const textObject = useS3TextObject(
+    selectedBucket,
+    selectedObject?.kind === "file" && editability?.previewable ? selectedKey : undefined
+  );
+  const draftId = (key?: string) => JSON.stringify([accountId, selectedBucket, key]);
+  const id = draftId(selectedKey);
+  const draft = drafts.get(id);
+  const baseline = draft?.baseline ?? textObject.data;
+  const content = draft?.content ?? baseline?.content ?? "";
+  const isContentDirty = Boolean(draft);
+  useEffect(() => {
+    if (pendingEditorFocus.current !== id || textObject.error) {
+      pendingEditorFocus.current = undefined;
+    } else if (baseline && editorRef.current) {
+      if (document.activeElement === objectListRef.current) editorRef.current.focus();
+      pendingEditorFocus.current = undefined;
+    }
+  }, [id, baseline, textObject.error]);
+  const changeContent = (value: string) => {
+    if (!baseline || !editability?.editable) return;
+    setDrafts((previous) => {
+      const next = new Map(previous);
+      if (value === baseline.content) next.delete(id);
+      else next.set(id, { content: value, baseline });
+      return next;
+    });
+  };
+  const visibleObjects = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    return query
+      ? sortedObjects.filter((entry) =>
+          displayObjectName(entry.key, prefix, entry.kind).toLowerCase().includes(query)
+        )
+      : sortedObjects;
+  }, [sortedObjects, filter, prefix]);
+  const updateFilter = (value: string) => {
+    const list = objectListRef.current;
+    if (!filter && list) scrollBeforeFilter.current = list.scrollTop;
+    setFilter(value);
+  };
+  useLayoutEffect(() => {
+    if (objectListRef.current) objectListRef.current.scrollTop = filter ? 0 : scrollBeforeFilter.current;
+  }, [filter]);
+  useLayoutEffect(() => {
+    scrollBeforeFilter.current = 0;
+    setFilter("");
+    setRenamingKey(undefined);
+    if (objectListRef.current) objectListRef.current.scrollTop = 0;
+  }, [accountId, selectedBucket, prefix]);
+  useLayoutEffect(() => {
+    setPosition("Ln 1, Col 1");
+    objectListRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [id]);
   useEffect(() => {
     let disposed = false;
     let unbind: (() => void) | undefined;
@@ -191,6 +264,9 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
 
   useEffect(() => {
     if (!accountId) return;
+    setDeleteTarget(undefined);
+    setCreateFolderOpen(false);
+    setUploadConflict(null);
     skipPathPersistRef.current = true;
     const lastPath = readLastS3Path(accountId);
     setBucket(lastPath?.bucket);
@@ -237,31 +313,21 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
       setBucket(objectIntent.bucket);
       setPrefix(objectIntent.prefix);
       setSelectedKey(objectIntent.key);
-      setContent("");
-      setBaselineContent("");
     }
     onConsumeObjectIntent?.(objectIntent);
   }, [accountId, objectIntent, onConsumeObjectIntent]);
 
-  useEffect(() => {
-    if (textObject.data?.content !== undefined) {
-      setContent(textObject.data.content);
-      setBaselineContent(textObject.data.content);
-      return;
-    }
-    if (selectedKey && selectedObject?.kind === "file" && !textObject.isLoading) {
-      setContent("");
-      setBaselineContent("");
-    }
-  }, [textObject.data?.content, textObject.isLoading, selectedKey, selectedObject?.kind]);
-
-  const isContentDirty = editability?.editable === true && content !== baselineContent;
-
   const save = async () => {
-    if (!textObject.data || !editability?.editable || !isContentDirty) return;
+    if (!baseline || !editability?.editable || !draft || saveObject.isPending) return;
     try {
-      const saved = await saveObject.mutateAsync({ ...textObject.data, content });
-      setBaselineContent(content);
+      const saved = await saveObject.mutateAsync({ ...baseline, content });
+      setDrafts((previous) => {
+        const next = new Map(previous);
+        const current = previous.get(id);
+        if (current === draft) next.delete(id);
+        else if (current) next.set(id, { ...current, baseline: saved });
+        return next;
+      });
       toast.success(t("Saved {key}", { key: saved.key }));
     } catch (error) {
       toast.error(formatAppError(error, "Failed to save object."));
@@ -389,11 +455,11 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     }
   };
 
-  const download = async () => {
-    if (!selectedBucket || !selectedKey) return;
+  const download = async (key: string) => {
+    if (!selectedBucket) return;
     setTransferPending(true);
     try {
-      const savedPath = await downloadS3ObjectToDisk(selectedBucket, selectedKey);
+      const savedPath = await downloadS3ObjectToDisk(selectedBucket, key);
       if (!savedPath) return;
       toast.success(t("Saved to {path}", { path: savedPath }));
     } catch (error) {
@@ -409,17 +475,16 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     setBucket(parsed.bucket);
     setPrefix(parsed.prefix);
     setSelectedKey(undefined);
-    setContent("");
-    setBaselineContent("");
+
     setPathPickerOpen(false);
+    objectListRef.current?.focus();
   };
 
   const goUp = () => {
+    objectListRef.current?.focus();
     const parent = parentPrefix(prefix);
     setPrefix(parent);
     setSelectedKey(undefined);
-    setContent("");
-    setBaselineContent("");
   };
 
   const closeDeleteDialog = () => {
@@ -451,11 +516,22 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     }
   };
 
+  const actions: ObjectActions = {
+    copy: (entry) => void copyS3Path(formatS3Path(selectedBucket, entry.key)),
+    download: (entry) => void download(entry.key),
+    remove: (entry) => {
+      if (selectedBucket) void openDeleteDialog({ bucket: selectedBucket, key: entry.key, kind: entry.kind });
+    },
+    rename: (entry) => {
+      if (entry.kind !== "file" || drafts.has(draftId(entry.key))) return;
+      if (!visibleObjects.some((item) => item.key === entry.key)) updateFilter("");
+      startRename(entry);
+    },
+    transferPending,
+    deletePending: deleteObject.isPending || deletePrefix.isPending || deleteSummaryLoading
+  };
   const requestDeleteSelected = () => {
-    if (!selectedBucket || !selectedKey) return;
-    const object = objects.data?.find((entry) => entry.key === selectedKey);
-    if (!object) return;
-    void openDeleteDialog({ bucket: selectedBucket, key: object.key, kind: object.kind });
+    if (selectedObject) actions.remove(selectedObject);
   };
 
   const confirmDelete = () => {
@@ -471,10 +547,17 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
           await deleteObject.mutateAsync({ bucket: target.bucket, key: target.key });
         }
 
-        if (selectedKey === target.key || selectedKey?.startsWith(target.key)) {
+        const removed = (key: string) =>
+          key === target.key || (target.kind === "folder" && key.startsWith(target.key));
+        setDrafts((previous) => {
+          const next = new Map(previous);
+          for (const [draftKey, item] of previous) {
+            if (draftKey === draftId(item.baseline.key) && removed(item.baseline.key)) next.delete(draftKey);
+          }
+          return next;
+        });
+        if (selectedKey && removed(selectedKey)) {
           setSelectedKey(undefined);
-          setContent("");
-          setBaselineContent("");
         }
         if (target.kind === "folder" && prefix.startsWith(target.key)) {
           setPrefix(parentPrefix(target.key));
@@ -533,8 +616,9 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     setRenameValue("");
   };
 
+  const renameInFlight = useRef(false);
   const submitRename = async (sourceKey: string) => {
-    if (!selectedBucket) return;
+    if (!selectedBucket || renameInFlight.current) return;
     const trimmed = renameValue.trim();
     if (!trimmed) {
       cancelRename();
@@ -553,6 +637,7 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     }
 
     try {
+      renameInFlight.current = true;
       const renamed = await renameObject.mutateAsync({
         bucket: selectedBucket,
         sourceKey,
@@ -566,28 +651,48 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
     } catch (error) {
       toast.error(formatAppError(error, "Failed to rename object."));
     } finally {
+      renameInFlight.current = false;
       cancelRename();
     }
   };
 
   const handleRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>, sourceKey: string) => {
+    if (isImeComposing(event) || renameObject.isPending) return;
     if (event.key === "Enter") {
-      if (isImeComposing(event)) return;
       event.preventDefault();
       void submitRename(sourceKey);
     }
     if (event.key === "Escape") {
       event.preventDefault();
       cancelRename();
+      // Focusing before the input unmounts would commit the canceled name on blur.
+      requestAnimationFrame(() => objectListRef.current?.focus());
     }
   };
 
   const handleObjectListKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const currentObjects = sortedObjects;
-    if (currentObjects.length === 0) return;
-
+    const currentObjects = visibleObjects;
+    if (
+      isImeComposing(event) ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      renamingKey ||
+      !event.currentTarget.contains(event.target as Node)
+    )
+      return;
+    if (event.target instanceof HTMLButtonElement && !event.target.hasAttribute("data-active")) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (prefix) goUp();
+      return;
+    }
+    if (!currentObjects.length) return;
+    const current = currentObjects.find((entry) => entry.key === selectedKey);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      event.currentTarget.focus({ preventScroll: true });
       const currentIndex = currentObjects.findIndex((object) => object.key === selectedKey);
       const fallbackIndex = event.key === "ArrowDown" ? 0 : currentObjects.length - 1;
       const nextIndex =
@@ -600,86 +705,94 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
       return;
     }
 
-    if (event.key === "ArrowRight") {
+    if (!current) return;
+    if (event.key === "F2") {
       event.preventDefault();
-      editorRef.current?.focus();
+      actions.rename(current);
       return;
     }
-
-    if (event.key === "Enter") {
+    if (event.key === "ArrowRight" || event.key === "Enter") {
       event.preventDefault();
-      const selected = currentObjects.find((object) => object.key === selectedKey);
-      if (selected?.kind === "folder") {
-        setPrefix(selected.key);
-        setSelectedKey(undefined);
-        setContent("");
-        setBaselineContent("");
+      if (current.kind === "folder" && event.key === "Enter")
+        applySelectedPath(formatS3Path(selectedBucket, current.key));
+      else if (editorRef.current) editorRef.current.focus();
+      else if (textObject.isLoading) {
+        event.currentTarget.focus({ preventScroll: true });
+        pendingEditorFocus.current = id;
       }
       return;
     }
-
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (prefix) {
-        goUp();
-      }
-      return;
-    }
-
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       requestDeleteSelected();
     }
   };
 
-  const selectedObjectPath =
-    selectedBucket && selectedKey ? `s3://${selectedBucket}/${selectedKey}` : undefined;
+  const selectedObjectPath = selectedBucket && selectedKey ? `s3://${selectedBucket}/${selectedKey}` : undefined;
 
-  const deletePending = deleteObject.isPending || deletePrefix.isPending;
   const folderDeleteIsNonEmpty =
     deleteSummary != null && (deleteSummary.fileCount > 0 || deleteSummary.folderCount > 0);
 
-  const beginBrowserPaneResize = (event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = browserPaneWidth;
-
-    const onMouseMove = (moveEvent: globalThis.MouseEvent) => {
-      const nextWidth = Math.min(
-        BROWSER_PANE_MAX_WIDTH,
-        Math.max(BROWSER_PANE_MIN_WIDTH, startWidth + moveEvent.clientX - startX)
-      );
-      setBrowserPaneWidth(nextWidth);
-    };
-
-    const onMouseUp = () => {
-      document.removeEventListener("mousemove", onMouseMove);
-      document.removeEventListener("mouseup", onMouseUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    document.addEventListener("mousemove", onMouseMove);
-    document.addEventListener("mouseup", onMouseUp);
+  const browserPaneWidth = pane.width;
+  const resizeStart = useRef<{ x: number; width: number } | undefined>(undefined);
+  const workspaceKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || isImeComposing(event) || !event.currentTarget.contains(event.target as Node))
+      return;
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(".s3-object-editor") ||
+      (target instanceof HTMLInputElement && target !== filterRef.current)
+    )
+      return;
+    if (isFocusSearchKey(event)) {
+      event.preventDefault();
+      filterRef.current?.focus();
+      filterRef.current?.select();
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      editPathRef.current?.click();
+    }
   };
-
-  const nudgeBrowserPaneWidth = (delta: number) => {
-    setBrowserPaneWidth((current) => Math.min(BROWSER_PANE_MAX_WIDTH, Math.max(BROWSER_PANE_MIN_WIDTH, current + delta)));
-  };
-
   return (
-    <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-4 overflow-hidden">
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
+      onKeyDown={workspaceKeys}
+      onFocus={(event) => setEditing(Boolean((event.target as HTMLElement).closest(".s3-object-editor")))}
+    >
+      <header className="flex shrink-0 items-center gap-2">
+        <h1 className="mr-auto text-xl font-bold tracking-tight">{t("S3 Browser")}</h1>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 bg-card text-table"
+          disabled={!selectedBucket || createFolder.isPending}
+          onClick={() => {
+            setNewFolderName("");
+            setAppendAwsUsername(false);
+            setCreateFolderOpen(true);
+          }}
+        >
+          <FolderPlus className="size-4" />
+          {t("Create folder")}
+        </Button>
+        <Button
+          size="sm"
+          className="h-8 text-[13px]"
+          disabled={!selectedBucket || transferPending}
+          onClick={upload}
+        >
+          <Upload className="size-4" />
+          {uploadProgress ? t("Uploading {percent}%", { percent: uploadProgress.percent }) : t("Upload")}
+        </Button>
+      </header>
       {uploadProgress ? (
         <Card className="shrink-0 border-primary/20 bg-primary/5 py-3">
           <CardContent className="space-y-2 px-4 py-0">
             <div className="flex items-center justify-between gap-3 text-xs">
               <p className="min-w-0 truncate font-medium">
                 {formatUploadPhase(uploadProgress.phase)}
-                {uploadProgress.fileName && uploadProgress.fileName !== "…"
-                  ? ` · ${uploadProgress.fileName}`
-                  : ""}
+                {uploadProgress.fileName && uploadProgress.fileName !== "…" ? ` · ${uploadProgress.fileName}` : ""}
               </p>
               <p className="shrink-0 tabular-nums text-muted-foreground">
                 {uploadProgress.totalBytes > 0
@@ -691,304 +804,187 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
           </CardContent>
         </Card>
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1">
-        <Card className="flex shrink-0 flex-col overflow-hidden" style={{ width: browserPaneWidth }}>
-          <CardHeader className="shrink-0 space-y-1.5 p-4">
-            <CardTitle className="flex min-w-0 items-center gap-1 text-sm">
-              <span title={currentS3Path} className="min-w-0 flex-1 truncate font-mono text-xs font-normal">
-                {displayedS3Path}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-1.5"
-                aria-label={t("Browse S3 path")}
-                onClick={() => setPathPickerOpen(true)}
-              >
-                <FolderOpen className="size-4" />
-              </Button>
-            </CardTitle>
-            <CardDescription className="text-xs">
-              {selectedS3Prefix
-                ? t("Opened from job monitoring configuration.")
-                : t("Supported text files can be edited in place.")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-4 pt-0">
-            <div className="flex shrink-0 items-center gap-2">
-              <Button type="button" variant="outline" size="sm" className="h-7 px-2" aria-label={t("Up")} disabled={!prefix} onClick={goUp}>
-                <ArrowUp className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 px-2"
-                aria-label={t("Create folder")}
-                disabled={!selectedBucket || createFolder.isPending}
-                onClick={() => {
-                  setNewFolderName("");
-                  setAppendAwsUsername(false);
-                  setCreateFolderOpen(true);
-                }}
-              >
-                <FolderPlus className="size-4" />
-              </Button>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2"
-                    aria-label={
-                      uploadProgress
-                        ? t("Uploading {percent}%", { percent: uploadProgress.percent })
-                        : t("Upload")
-                    }
-                    disabled={!selectedBucket || transferPending}
-                    onClick={upload}
-                  >
-                    <Upload className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {uploadProgress
-                    ? t("Uploading {percent}%", { percent: uploadProgress.percent })
-                    : t("Upload")}
-                </TooltipContent>
-              </Tooltip>
-              <SortMenu value={sortKey} onChange={setSortKey} className="ml-auto" />
-            </div>
-            {buckets.isLoading || objects.isLoading ? (
-              <p className="shrink-0 text-xs text-muted-foreground">{t("Loading S3 objects...")}</p>
-            ) : null}
-            {buckets.error || objects.error ? (
-              <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
-                {buckets.error
-                  ? formatS3BrowserError(buckets.error, "listBuckets")
-                  : formatS3BrowserError(objects.error, "listObjects", currentS3Path)}
-              </p>
-            ) : null}
-            <nav
-              aria-label={t("S3 objects")}
-              className="min-h-0 flex-1 overflow-y-auto rounded-md border text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              tabIndex={0}
-              ref={objectListRef}
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card shadow-xs">
+        <S3Breadcrumb
+          key={currentS3Path}
+          bucket={selectedBucket}
+          prefix={prefix}
+          editRef={editPathRef}
+          onNavigate={applySelectedPath}
+          onBrowse={() => setPathPickerOpen(true)}
+          onCopy={() => void copyS3Path(currentS3Path)}
+          onRefresh={() => void (selectedBucket ? objects.refetch() : buckets.refetch())}
+          refreshing={Boolean(objects.isFetching || buckets.isFetching)}
+          onUp={goUp}
+        />
+        <div className="flex min-h-0 flex-1" ref={pane.ref}>
+          <div className="flex min-h-0 shrink-0 flex-col" style={{ width: browserPaneWidth }}>
+            <S3ObjectList
+              listRef={objectListRef}
+              filterRef={filterRef}
+              filter={filter}
+              onFilter={updateFilter}
+              sort={sortKey}
+              onSort={setSortKey}
+              entries={visibleObjects}
+              prefix={prefix}
+              selectedKey={selectedKey}
+              dirty={(entry) => drafts.has(draftId(entry.key))}
+              actions={actions}
+              onSelect={(entry) => setSelectedKey(entry.key)}
+              onEnter={(entry) =>
+                entry.kind === "folder"
+                  ? applySelectedPath(formatS3Path(selectedBucket, entry.key))
+                  : actions.rename(entry)
+              }
               onKeyDown={handleObjectListKeyDown}
+              renamingKey={renamingKey}
+              renameInput={
+                renamingKey && (
+                  <Input
+                    autoFocus
+                    className="h-8 text-[13px]"
+                    value={renameValue}
+                    onChange={(event) => setRenameValue(event.target.value)}
+                    onBlur={() => {
+                      if (!renameObject.isPending) void submitRename(renamingKey);
+                    }}
+                    onKeyDown={(event) => handleRenameKeyDown(event, renamingKey)}
+                  />
+                )
+              }
             >
-              <ul className="divide-y">
-                {sortedObjects.map((object) => {
-                  const objectName = displayObjectName(object.key, prefix, object.kind);
-                  const isRenaming = renamingKey === object.key;
+              <div className="px-3 text-xs text-muted-foreground [&_p]:my-3">
+                {buckets.isLoading || objects.isLoading ? (
+                  <p className="shrink-0 text-xs text-muted-foreground">{t("Loading S3 objects...")}</p>
+                ) : null}
+                {buckets.error || objects.error ? (
+                  <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
+                    {buckets.error
+                      ? formatS3BrowserError(buckets.error, "listBuckets")
+                      : formatS3BrowserError(objects.error, "listObjects", currentS3Path)}
+                  </p>
+                ) : null}
 
-                  if (isRenaming) {
-                    return (
-                      <li key={object.key} className="px-1.5 py-0.5">
-                        <Input
-                          autoFocus
-                          className="h-7 font-mono text-xs"
-                          value={renameValue}
-                          onChange={(event) => setRenameValue(event.target.value)}
-                          onBlur={() => void submitRename(object.key)}
-                          onKeyDown={(event) => handleRenameKeyDown(event, object.key)}
-                        />
-                      </li>
-                    );
-                  }
-
-                  return (
-                    <li key={object.key}>
-                      <div
-                        className={cn(
-                          "group flex w-full items-center gap-1 px-1.5 py-0.5 hover:bg-accent",
-                          object.key === selectedKey && "bg-primary/10 text-primary"
-                        )}
-                      >
-                        <button
-                          className={cn(
-                            "flex min-w-0 w-full flex-1 flex-col items-start gap-0.5 px-1 py-1 text-left text-xs",
-                            object.kind === "file" && "font-mono"
-                          )}
-                          type="button"
-                          data-active={object.key === selectedKey}
-                          title={objectName}
-                          onClick={() => setSelectedKey(object.key)}
-                          onDoubleClick={() => {
-                            if (object.kind === "folder") {
-                              setPrefix(object.key);
-                              setSelectedKey(undefined);
-                              setContent("");
-                              setBaselineContent("");
-                              return;
-                            }
-                            startRename(object);
-                          }}
-                        >
-                          <span className="flex min-w-0 w-full items-center gap-1.5">
-                            {object.kind === "folder" ? (
-                              <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                            ) : (
-                              <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                            )}
-                            <span className={cn("min-w-0 truncate", object.kind === "folder" && "font-medium")}>
-                              {objectName}
-                            </span>
-                          </span>
-                          {object.kind === "file" ? (
-                            <span className="w-full truncate pl-5 text-[10px] leading-tight text-muted-foreground">
-                              {formatObjectListMeta(object)}
-                            </span>
-                          ) : null}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </nav>
-            {objects.data?.length === 0 ? (
-              <p className="shrink-0 text-xs text-muted-foreground">{t("No objects under this prefix.")}</p>
-            ) : null}
-          </CardContent>
-        </Card>
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t("Resize browser pane")}
-          aria-valuemin={BROWSER_PANE_MIN_WIDTH}
-          aria-valuemax={BROWSER_PANE_MAX_WIDTH}
-          aria-valuenow={browserPaneWidth}
-          tabIndex={0}
-          className="group relative w-2 shrink-0 cursor-col-resize touch-none"
-          onMouseDown={beginBrowserPaneResize}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowLeft") {
-              event.preventDefault();
-              nudgeBrowserPaneWidth(-16);
-            }
-            if (event.key === "ArrowRight") {
-              event.preventDefault();
-              nudgeBrowserPaneWidth(16);
-            }
-          }}
-        >
-          <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border transition-colors group-hover:bg-primary/50 group-focus-visible:bg-primary" />
-        </div>
-        <Card
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-          role="region"
-          aria-label={t("Selected S3 object")}
-        >
-          <CardHeader className="shrink-0 flex-row items-center gap-2 py-3">
-            <CardTitle className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-base">
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  selectedObject?.kind === "file" && !editability?.editable && "text-muted-foreground"
+                {objects.data && !visibleObjects.length && !objects.error && (
+                  <p>{filter ? t("No matching items in this folder.") : t("No objects under this prefix.")}</p>
                 )}
-                title={selectedKey}
-              >
-                {selectedKey ?? t("Select an object")}
-              </span>
-              {selectedObject?.kind === "file" && !editability?.editable ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span
-                      aria-label={t("Object is read-only")}
-                      className="inline-flex shrink-0 text-muted-foreground"
-                    >
-                      <Lock className="size-3.5" />
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>{editability?.reason ?? "Object is read-only."}</TooltipContent>
-                </Tooltip>
-              ) : null}
-            </CardTitle>
-            {selectedObjectPath ? (
-              <div className="flex shrink-0 items-center gap-0.5">
-                <ObjectProperties object={selectedObject} />
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 shrink-0 px-1.5"
-                      aria-label={t("Copy S3 path")}
-                      onClick={() => void copyS3Path(selectedObjectPath)}
-                    >
-                      <Copy className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Copy S3 path")}</TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 shrink-0 px-1.5"
-                      aria-label={t("Download")}
-                      disabled={!selectedBucket || !selectedKey || transferPending}
-                      onClick={() => void download()}
-                    >
-                      <Download className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Download")}</TooltipContent>
-                </Tooltip>
               </div>
-            ) : null}
-          </CardHeader>
-          <CardContent className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
-            {lookupExactObject && !exactObject && (exactObjects.data || exactObjects.error) ? (
-              <p role="status" className="shrink-0 text-xs text-muted-foreground">
-                {exactObjects.error
-                  ? formatS3BrowserError(exactObjects.error, "listObjects", selectedObjectPath)
-                  : t("The linked S3 object was not found.")}
-              </p>
-            ) : null}
-            {textObject.error ? (
-              <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
-                {formatS3BrowserError(textObject.error, "getObject", selectedObjectPath)}
-              </p>
-            ) : null}
-            {textObject.isLoading && selectedObject?.kind === "file" ? (
-              <p className="shrink-0 text-xs text-muted-foreground">{t("Loading object content...")}</p>
-            ) : null}
-            <div className="relative min-h-0 flex-1">
-              <S3ObjectEditor
-                ref={editorRef}
-                className="h-full"
-                value={content}
-                baseline={baselineContent}
-                fileKey={selectedKey}
-                readOnly={!editability?.editable}
-                onChange={setContent}
-                onSave={() => void save()}
-                onFocusList={() => objectListRef.current?.focus()}
-                onReadOnlyInput={notifyReadOnlyEditAttempt}
-              />
+            </S3ObjectList>
+          </div>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t("Resize browser pane")}
+            aria-valuemin={pane.min}
+            aria-valuemax={pane.max}
+            aria-valuenow={browserPaneWidth}
+            tabIndex={0}
+            className="group relative z-10 -mr-2 w-2 shrink-0 touch-none cursor-col-resize"
+            onDoubleClick={() => pane.resize()}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              resizeStart.current = { x: event.clientX, width: browserPaneWidth };
+            }}
+            onPointerMove={(event) => {
+              const start = resizeStart.current;
+              if (start) pane.resize(start.width + event.clientX - start.x);
+            }}
+            onLostPointerCapture={() => {
+              resizeStart.current = undefined;
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                pane.resize(browserPaneWidth + (event.key === "ArrowLeft" ? -16 : 16));
+              }
+            }}
+          >
+            <div className="absolute inset-y-0 left-0 w-px bg-border transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary" />
+          </div>
+          <section
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            aria-label={t("Selected S3 object")}
+          >
+            <S3EditorToolbar
+              entry={selectedObject}
+              prefix={prefix}
+              actions={actions}
+              dirty={isContentDirty}
+              readOnly={selectedObject?.kind === "file" && !editability?.editable}
+              saving={saveObject.isPending}
+              save={save}
+            />
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden text-xs [&>p]:m-4">
+              {lookupExactObject && !exactObject && (exactObjects.data || exactObjects.error) ? (
+                <p role="status" className="shrink-0 text-xs text-muted-foreground">
+                  {exactObjects.error
+                    ? formatS3BrowserError(exactObjects.error, "listObjects", selectedObjectPath)
+                    : t("The linked S3 object was not found.")}
+                </p>
+              ) : null}
+              {textObject.error ? (
+                <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
+                  {formatS3BrowserError(textObject.error, "getObject", selectedObjectPath)}
+                </p>
+              ) : null}
+              {textObject.isLoading && selectedObject?.kind === "file" ? (
+                <p className="shrink-0 text-xs text-muted-foreground">{t("Loading object content...")}</p>
+              ) : null}
+
+              {selectedObject?.kind === "file" && editability?.previewable && baseline ? (
+                <S3ObjectEditor
+                  key={id}
+                  ref={editorRef}
+                  className="min-h-0 flex-1 rounded-none border-0"
+                  value={content}
+                  baseline={baseline.content}
+                  fileKey={selectedKey}
+                  readOnly={!editability.editable}
+                  onChange={changeContent}
+                  onSave={() => void save()}
+                  onFocusList={() => objectListRef.current?.focus()}
+                  onReadOnlyInput={notifyReadOnlyEditAttempt}
+                  onPosition={setPosition}
+                />
+              ) : (
+                !textObject.isLoading &&
+                !textObject.error &&
+                !(lookupExactObject && !exactObject) && (
+                  <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+                    {selectedObject && <ObjectIcon entry={selectedObject} className="size-9" />}
+                    {selectedObject?.kind === "file" ? (
+                      <>
+                        <span>{t("Text preview unavailable for this file.")}</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={transferPending}
+                          onClick={() => actions.download(selectedObject)}
+                        >
+                          {t("Download file")}
+                        </Button>
+                      </>
+                    ) : selectedObject ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => applySelectedPath(formatS3Path(selectedBucket, selectedObject.key))}
+                      >
+                        {t("Open folder")}
+                      </Button>
+                    ) : (
+                      t("Select an object")
+                    )}
+                  </div>
+                )
+              )}
             </div>
-            <div className="flex shrink-0 justify-end gap-2">
-              <Button
-                variant="outline"
-                disabled={!selectedBucket || !selectedKey || deletePending || deleteSummaryLoading}
-                onClick={requestDeleteSelected}
-              >
-                <Trash2 data-icon="inline-start" />
-                {t("Delete")}
-              </Button>
-              <Button disabled={!isContentDirty || saveObject.isPending} onClick={save}>
-                <Save data-icon="inline-start" />
-                {saveObject.isPending ? t("Saving...") : t("Save")}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+          </section>
+        </div>
+        <S3StatusBar entries={visibleObjects} filtered={Boolean(filter)} editing={editing} position={position} />
       </div>
       {pathPickerOpen ? (
         <S3PathPickerDialog
@@ -1116,10 +1112,7 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
               <Button
                 type="button"
                 disabled={
-                  conflictBusy ||
-                  transferPending ||
-                  !uploadConflict ||
-                  !isValidUploadFileName(conflictRenameValue)
+                  conflictBusy || transferPending || !uploadConflict || !isValidUploadFileName(conflictRenameValue)
                 }
                 onClick={() => void renameConflictUpload()}
               >
@@ -1139,6 +1132,9 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
               <div className="space-y-3 text-sm text-muted-foreground">
                 {deleteTarget ? (
                   <p>
+                    <span className="mb-2 block font-medium text-foreground">
+                      {activeAccount.data?.name} · {activeAccount.data?.region}
+                    </span>
                     {t("This will permanently delete")}{" "}
                     <span className="block break-all font-mono text-foreground">
                       s3://{deleteTarget.bucket}/{deleteTarget.key}
@@ -1177,11 +1173,7 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
             <Button variant="outline" onClick={closeDeleteDialog}>
               {t("Cancel")}
             </Button>
-            <Button
-              variant="destructive"
-              disabled={deleteSummaryLoading}
-              onClick={confirmDelete}
-            >
+            <Button variant="destructive" disabled={deleteSummaryLoading} onClick={confirmDelete}>
               {t("Delete")}
             </Button>
           </DialogFooter>
@@ -1189,138 +1181,4 @@ export function S3BrowserPage({ objectIntent, onConsumeObjectIntent }: {
       </Dialog>
     </div>
   );
-}
-
-function formatObjectListMeta(object: S3ObjectEntry) {
-  const parts = [formatBytes(object.size)];
-  const modified = formatS3Timestamp(object.lastModified);
-  if (modified) parts.push(modified);
-  return parts.join(" · ");
-}
-
-/**
- * Orders the object list. Folders stay grouped ahead of files regardless — the
- * choice here only reorders within each group. "modified" (newest first) is the
- * default because a prefix is usually opened for the run that just landed in it.
- */
-function SortMenu({
-  value,
-  onChange,
-  className
-}: {
-  value: S3SortKey;
-  onChange: (next: S3SortKey) => void;
-  className?: string;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const options: { key: S3SortKey; label: string }[] = [
-    { key: "modified", label: t("Modified") },
-    { key: "name", label: t("Name") },
-    { key: "size", label: t("Size") }
-  ];
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={cn("h-7 px-2", className)}
-              aria-label={t("Sort objects")}
-            >
-              <ArrowDownWideNarrow className="size-4" />
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{t("Sort objects")}</TooltipContent>
-      </Tooltip>
-      <PopoverContent align="end" className="w-36 p-1">
-        <ul>
-          {options.map((option) => (
-            <li key={option.key}>
-              <button
-                type="button"
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent",
-                  value === option.key && "font-medium text-primary"
-                )}
-                onClick={() => {
-                  onChange(option.key);
-                  setOpen(false);
-                }}
-              >
-                <span>{option.label}</span>
-                {value === option.key ? <Check className="size-3.5 shrink-0" /> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function ObjectProperties({ object }: { object?: S3ObjectEntry }) {
-  const t = useT();
-
-  if (!object || object.kind !== "file") return null;
-
-  // "ETag" is a protocol term and stays untranslated.
-  const properties = [
-    [t("Size"), formatBytes(object.size)],
-    [t("Last modified"), formatS3Timestamp(object.lastModified)],
-    ["ETag", trimEtag(object.etag)]
-  ].filter(([, value]) => Boolean(value));
-
-  if (properties.length === 0) return null;
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-6 shrink-0 px-1.5"
-          aria-label={t("Object details")}
-        >
-          <CircleAlert className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-auto max-w-xs p-3">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-          {properties.map(([label, value]) => (
-            <div key={label} className="contents">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="truncate font-mono" title={value}>
-                {value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function formatBytes(size: number) {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatS3Timestamp(value?: string) {
-  if (!value) return undefined;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function trimEtag(value?: string) {
-  return value?.replace(/^"|"$/g, "");
 }

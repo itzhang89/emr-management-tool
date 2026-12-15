@@ -100,6 +100,12 @@ const help: TranslationDictionary = {
     "打开日志后切换查找栏（未打开时该键用于聚焦作业 ID）",
 
   // Shortcuts — S3 Browser
+  "Enter a folder path from the browser toolbar or list": "在工具栏或列表中切换到目录路径输入框",
+  "Filter the current folder when the list has focus": "列表聚焦时筛选当前目录已加载的内容",
+  "Rename the selected file": "重命名所选文件",
+  "Save the current file from the editor": "在编辑器中保存当前文件",
+  "Enter the selected folder or focus the file editor": "进入所选文件夹或聚焦文件编辑器",
+  "Return to the object list from the start of the document": "在文档开头按左方向键返回对象列表",
   "Move selection": "移动选择",
   "Move up or down in the object list": "在对象列表中上下移动",
   "Open folder": "打开文件夹",

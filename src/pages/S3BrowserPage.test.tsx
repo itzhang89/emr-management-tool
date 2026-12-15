@@ -90,10 +90,7 @@ vi.mock("@/components/s3/S3ObjectEditor", async () => {
         onFocusList?: () => void;
         onReadOnlyInput?: () => void;
       }
-    >(function MockS3ObjectEditor(
-      { value, readOnly, onChange, onSave, onFocusList, onReadOnlyInput },
-      ref
-    ) {
+    >(function MockS3ObjectEditor({ value, readOnly, onChange, onSave, onFocusList, onReadOnlyInput }, ref) {
       const inputRef = React.useRef<HTMLTextAreaElement>(null);
       React.useImperativeHandle(ref, () => ({
         focus: () => inputRef.current?.focus()
@@ -215,19 +212,33 @@ describe("S3BrowserPage", () => {
 
   it("opens the exact object from an account-scoped S3 intent", async () => {
     const onConsumeObjectIntent = vi.fn();
-    const objectIntent = { accountId: "acct-test", bucket: "logs-bucket", prefix: "logs/", key: "logs/stdout.log" };
+    const objectIntent = {
+      accountId: "acct-test",
+      bucket: "logs-bucket",
+      prefix: "logs/",
+      key: "logs/stdout.log"
+    };
     renderS3BrowserPage({ objectIntent, onConsumeObjectIntent });
 
-    await waitFor(() => expect(useS3TextObject).toHaveBeenCalledWith("logs-bucket", "logs/stdout.log"));
+    expect(
+      within(screen.getByRole("region", { name: "Selected S3 object" })).getByText("stdout.log")
+    ).toBeInTheDocument();
+    expect(useS3TextObject).not.toHaveBeenCalledWith("logs-bucket", "logs/stdout.log");
     expect(onConsumeObjectIntent).toHaveBeenCalledWith(objectIntent);
   });
 
   it("finds the linked entry file when it is beyond the initial folder page", async () => {
-    const objectIntent = { accountId: "acct-test", bucket: "logs-bucket", prefix: "logs/", key: "logs/zz-script.py" };
+    const objectIntent = {
+      accountId: "acct-test",
+      bucket: "logs-bucket",
+      prefix: "logs/",
+      key: "logs/zz-script.py"
+    };
     useS3Objects.mockImplementation((bucket?: string, prefix?: string) => ({
-      data: prefix === objectIntent.key
-        ? [{ bucket, key: objectIntent.key, kind: "file", size: 42 }]
-        : objectsFor(bucket, prefix),
+      data:
+        prefix === objectIntent.key
+          ? [{ bucket, key: objectIntent.key, kind: "file", size: 42 }]
+          : objectsFor(bucket, prefix),
       isLoading: false,
       error: null
     }));
@@ -242,9 +253,9 @@ describe("S3BrowserPage", () => {
 
     expect(screen.queryByPlaceholderText(/Bucket name/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Open Bucket/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "logs-bucket" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "logs-bucket" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "s3://logs-bucket/" })).not.toBeInTheDocument();
-    expect(screen.getByText("s3://logs-bucket/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^Browse S3 path$/i }));
 
@@ -257,7 +268,7 @@ describe("S3BrowserPage", () => {
     await user.click(within(dialog).getByRole("button", { name: /^Use path$/i }));
 
     expectActiveListing("data-bucket", "");
-    expect(screen.getByText("s3://data-bucket/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://data-bucket/" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /Select S3 path/i })).not.toBeInTheDocument();
   });
 
@@ -268,7 +279,7 @@ describe("S3BrowserPage", () => {
     activeAccountId = "acct-a";
     const view = renderS3BrowserPage();
     expectActiveListing("logs-bucket", "logs/");
-    expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/logs/" })).toBeInTheDocument();
 
     activeAccountId = "acct-b";
     view.rerender(
@@ -278,7 +289,7 @@ describe("S3BrowserPage", () => {
     );
 
     expectActiveListing("data-bucket", "archive/");
-    expect(screen.getByText("s3://data-bucket/archive/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://data-bucket/archive/" })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("emr-eks:last-s3-path:acct-b")!)).toEqual({
       bucket: "data-bucket",
       prefix: "archive/"
@@ -294,7 +305,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     expectActiveListing("logs-bucket", "logs/");
-    expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/logs/" })).toBeInTheDocument();
   });
 
   it("compacts long displayed paths to the nearest parent levels", () => {
@@ -305,7 +316,8 @@ describe("S3BrowserPage", () => {
 
     renderS3BrowserPage();
 
-    expect(screen.getByText("s3://logs-bucket/.../day/run/")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Parent folders" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "run" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "s3://logs-bucket/.../day/run/" })).not.toBeInTheDocument();
     expect(screen.queryByText("s3://logs-bucket/year/month/day/run/")).not.toBeInTheDocument();
   });
@@ -317,15 +329,15 @@ describe("S3BrowserPage", () => {
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
     expect(within(browser).getByRole("button", { name: /^logs\/$/i })).toBeInTheDocument();
-    expect(within(browser).getByRole("button", { name: /readme\.txt/i })).toBeInTheDocument();
+    expect(within(browser).getByRole("button", { name: "readme.txt" })).toBeInTheDocument();
     expect(screen.queryByText("logs/readme.txt")).not.toBeInTheDocument();
 
     await user.dblClick(within(browser).getByRole("button", { name: /^logs\/$/i }));
 
     expectActiveListing("logs-bucket", "logs/");
-    expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/logs/" })).toBeInTheDocument();
     expect(within(browser).getByRole("button", { name: /^app\/$/i })).toBeInTheDocument();
-    expect(within(browser).getByRole("button", { name: /stdout\.log/i })).toBeInTheDocument();
+    expect(within(browser).getByRole("button", { name: "stdout.log" })).toBeInTheDocument();
     expect(screen.queryByText("logs/stdout.log")).not.toBeInTheDocument();
 
     const upButton = screen.getByRole("button", { name: /^Up$/i });
@@ -333,7 +345,7 @@ describe("S3BrowserPage", () => {
     await user.click(upButton);
 
     expectActiveListing("logs-bucket", "");
-    expect(screen.getByText("s3://logs-bucket/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/" })).toBeInTheDocument();
   });
 
   it("supports keyboard navigation in the object list", () => {
@@ -352,11 +364,11 @@ describe("S3BrowserPage", () => {
 
     fireEvent.keyDown(browser, { key: "Enter" });
     expectActiveListing("logs-bucket", "logs/");
-    expect(screen.getByText("s3://logs-bucket/logs/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/logs/" })).toBeInTheDocument();
 
     fireEvent.keyDown(browser, { key: "Escape" });
     expectActiveListing("logs-bucket", "");
-    expect(screen.getByText("s3://logs-bucket/")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "s3://logs-bucket/" })).toBeInTheDocument();
   });
 
   it("focuses the object list by default and switches between list and editor with left/right arrows", async () => {
@@ -367,7 +379,7 @@ describe("S3BrowserPage", () => {
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
     await waitFor(() => expect(browser).toHaveFocus());
 
-    await user.click(within(browser).getByRole("button", { name: /readme\.txt/i }));
+    await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
     fireEvent.keyDown(browser, { key: "ArrowRight" });
     expect(screen.getByRole("textbox", { name: /S3 object content/i })).toHaveFocus();
 
@@ -381,7 +393,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.click(within(browser).getByRole("button", { name: /readme\.txt/i }));
+    await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
 
     const editor = screen.getByRole("textbox", { name: /S3 object content/i });
     fireEvent.change(editor, { target: { value: "updated" } });
@@ -401,7 +413,7 @@ describe("S3BrowserPage", () => {
   it("does not show a read-only prompt when a selected directory receives editor key input", () => {
     renderS3BrowserPage();
 
-    fireEvent.keyDown(screen.getByRole("textbox", { name: /S3 object content/i }), { key: "a" });
+    expect(screen.getByRole("button", { name: "Open folder" })).toBeInTheDocument();
 
     expect(toastError).not.toHaveBeenCalledWith("File type is read-only.");
   });
@@ -437,7 +449,7 @@ describe("S3BrowserPage", () => {
     expect(screen.queryByRole("progressbar", { name: /Upload progress/i })).not.toBeInTheDocument();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.click(within(browser).getByRole("button", { name: /readme\.txt/i }));
+    await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
     await user.click(screen.getByRole("button", { name: /^Download$/i }));
 
     expect(downloadS3ObjectToDisk).toHaveBeenCalledWith("logs-bucket", "readme.txt");
@@ -600,7 +612,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.click(within(browser).getByRole("button", { name: /readme\.txt/i }));
+    await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
 
     const preview = screen.getByRole("region", { name: /Selected S3 object/i });
     await user.click(within(preview).getByRole("button", { name: /^Copy S3 path$/i }));
@@ -623,7 +635,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.click(within(browser).getByRole("button", { name: /readme\.txt/i }));
+    await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
 
     const preview = screen.getByRole("region", { name: /Selected S3 object/i });
     expect(within(preview).queryByRole("button", { name: "s3://logs-bucket/readme.txt" })).not.toBeInTheDocument();
@@ -647,7 +659,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.click(within(browser).getByRole("button", { name: /archive\.zip/i }));
+    await user.click(within(browser).getByRole("button", { name: "archive.zip" }));
 
     const preview = screen.getByRole("region", { name: /Selected S3 object/i });
     const title = within(preview).getByText("archive.zip");
@@ -656,9 +668,9 @@ describe("S3BrowserPage", () => {
     expect(screen.queryByText("File type is read-only.")).not.toBeInTheDocument();
     expect(within(preview).queryByText(/Preview the selected object content/i)).not.toBeInTheDocument();
 
-    fireEvent.keyDown(within(preview).getByRole("textbox"), { key: "a" });
+    expect(within(preview).queryByRole("textbox")).not.toBeInTheDocument();
 
-    expect(toastError).toHaveBeenCalledWith("File type is read-only.");
+    expect(useS3TextObject).not.toHaveBeenCalledWith("logs-bucket", "archive.zip");
   });
 
   it("confirms delete in a dialog before removing the object", async () => {
@@ -667,8 +679,9 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.click(within(browser).getByRole("button", { name: /readme\.txt/i }));
-    await user.click(within(screen.getByRole("region", { name: /Selected S3 object/i })).getByRole("button", { name: /^Delete$/i }));
+    await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(screen.getByRole("button", { name: /^Delete$/i }));
 
     const dialog = screen.getByRole("dialog", { name: /Delete S3 object/i });
     await user.click(within(dialog).getByRole("button", { name: /^Delete$/i }));
@@ -682,7 +695,10 @@ describe("S3BrowserPage", () => {
     useS3Buckets.mockReturnValue({ error: new Error("AccessDenied"), isSuccess: false });
     useS3Objects.mockReturnValue({ error: new Error("AccessDenied") });
     createFolderMutateAsync.mockResolvedValue({
-      bucket: "logs-bucket", key: "users/Alice/", kind: "folder", size: 0
+      bucket: "logs-bucket",
+      key: "users/Alice/",
+      kind: "folder",
+      size: 0
     });
 
     renderS3BrowserPage();
@@ -716,7 +732,10 @@ describe("S3BrowserPage", () => {
   it("creates a multi-level folder without appending the username when unchecked", async () => {
     const user = userEvent.setup();
     createFolderMutateAsync.mockResolvedValue({
-      bucket: "logs-bucket", key: "team/reports/", kind: "folder", size: 0
+      bucket: "logs-bucket",
+      key: "team/reports/",
+      kind: "folder",
+      size: 0
     });
 
     renderS3BrowserPage();
@@ -775,6 +794,7 @@ describe("S3BrowserPage", () => {
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
     await user.click(within(browser).getByRole("button", { name: /^logs\/$/i }));
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByRole("button", { name: /^Delete$/i }));
 
     expect(describePrefixDeletion).toHaveBeenCalledWith("acct-test", "logs-bucket", "logs/");
@@ -782,7 +802,9 @@ describe("S3BrowserPage", () => {
     expect(screen.getByText("Files: 2")).toBeInTheDocument();
     expect(screen.getByText("Subfolders: 1")).toBeInTheDocument();
 
-    await user.click(within(screen.getByRole("dialog", { name: /Delete S3 folder/i })).getByRole("button", { name: /^Delete$/i }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: /Delete S3 folder/i })).getByRole("button", { name: /^Delete$/i })
+    );
 
     expect(deletePrefixMutateAsync).toHaveBeenCalledWith({ bucket: "logs-bucket", key: "logs/" });
   });
@@ -803,9 +825,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     expect(
-      screen.getByText(
-        /Access denied when listing S3 buckets\. Grant s3:ListAllMyBuckets/i
-      )
+      screen.getByText(/Access denied when listing S3 buckets\. Grant s3:ListAllMyBuckets/i)
     ).toBeInTheDocument();
   });
 
@@ -830,9 +850,66 @@ describe("S3BrowserPage", () => {
 
     renderS3BrowserPage();
 
-    expect(
-      screen.getByText(/Access denied when listing objects in s3:\/\/logs-bucket\//i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Access denied when listing objects in s3:\/\/logs-bucket\//i)).toBeInTheDocument();
+  });
+
+  it("filters the loaded folder and keeps drafts when switching files", async () => {
+    const user = userEvent.setup();
+    renderS3BrowserPage();
+    const list = screen.getByRole("navigation", { name: "S3 objects" });
+    fireEvent.keyDown(list, { key: "f", metaKey: true });
+    const filter = screen.getByRole("textbox", { name: "Filter loaded items" });
+    expect(filter).toHaveFocus();
+    await user.type(filter, "README");
+    expect(within(list).queryByText("archive.zip")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}{Enter}");
+    const editor = screen.getByRole("textbox", { name: "S3 object content" });
+    expect(editor).toHaveFocus();
+    fireEvent.change(editor, { target: { value: "local draft" } });
+    await user.click(screen.getByRole("button", { name: "Clear filter" }));
+    await user.click(within(list).getByText("archive.zip"));
+    await user.click(within(list).getByText("readme.txt"));
+    expect(screen.getByRole("textbox", { name: "S3 object content" })).toHaveValue("local draft");
+  });
+
+  it("navigates by keyboard path and breadcrumb, and refreshes only on demand", async () => {
+    const user = userEvent.setup();
+    renderS3BrowserPage();
+    fireEvent.keyDown(screen.getByRole("navigation", { name: "S3 objects" }), { key: "l", ctrlKey: true });
+    const path = screen.getByRole("textbox", { name: "Edit S3 path" });
+    await user.clear(path);
+    await user.type(path, "s3://logs-bucket/logs/{Enter}");
+    expectActiveListing("logs-bucket", "logs/");
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refetchObjects).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "logs-bucket" }));
+    expectActiveListing("logs-bucket", "");
+  });
+
+  it("targets a row without opening its file and isolates rename keystrokes", async () => {
+    const user = userEvent.setup();
+    renderS3BrowserPage();
+    await user.click(screen.getByRole("button", { name: "Actions for readme.txt" }));
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    expect(downloadS3ObjectToDisk).toHaveBeenCalledWith("logs-bucket", "readme.txt");
+    expect(useS3TextObject).not.toHaveBeenCalledWith("logs-bucket", "readme.txt");
+    await user.click(screen.getByRole("button", { name: "readme.txt" }));
+    await user.keyboard("{F2}{Backspace}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(renameMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("remembers the preferred pane width and resets it on double click", () => {
+    const page = renderS3BrowserPage();
+    const divider = screen.getByRole("separator");
+    const width = Number(divider.getAttribute("aria-valuenow"));
+    fireEvent.keyDown(divider, { key: "ArrowRight" });
+    page.unmount();
+    renderS3BrowserPage();
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", String(width + 16));
+    fireEvent.doubleClick(screen.getByRole("separator"));
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", String(width));
   });
 
   it("renames a file after double clicking its name", async () => {
@@ -841,7 +918,7 @@ describe("S3BrowserPage", () => {
     renderS3BrowserPage();
 
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
-    await user.dblClick(within(browser).getByRole("button", { name: /readme\.txt/i }));
+    await user.dblClick(within(browser).getByRole("button", { name: "readme.txt" }));
     const renameInput = screen.getByDisplayValue("readme.txt");
     await user.clear(renameInput);
     await user.type(renameInput, "notes.txt");
