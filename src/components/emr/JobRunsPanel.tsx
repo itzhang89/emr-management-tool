@@ -48,6 +48,10 @@ export function JobRunsPanel({
   controlNavigation,
   onOpenS3,
   title,
+  headerActions,
+  collapsed,
+  highlightId,
+  protectSource,
   className,
   autoRefresh = false,
   onAutoRefreshChange,
@@ -77,6 +81,10 @@ export function JobRunsPanel({
   controlNavigation?: boolean;
   onOpenS3?: (uri: string) => void;
   title?: string;
+  headerActions?: React.ReactNode;
+  collapsed?: boolean;
+  highlightId?: string;
+  protectSource?: boolean;
   className?: string;
   autoRefresh?: boolean;
   onAutoRefreshChange?: (enabled: boolean) => void;
@@ -169,7 +177,7 @@ export function JobRunsPanel({
     : allJobs.slice(pageStart, pageStart + pageSize);
   const drawerIndex = drawerJob ? visibleJobs.findIndex((job) => job.id === drawerJob.id &&
     job.virtualClusterId === drawerJob.virtualClusterId) : -1;
-  const rowShortcuts = historyActive && !drawerJob && visibleJobs.length > 0;
+  const rowShortcuts = !submittedOnly && historyActive && !drawerJob && visibleJobs.length > 0;
   const selectedRowIndex = visibleJobs.findIndex((job) => job.id === selectedRowId);
   const drawerNameColumn = "table-cell truncate";
   const drawerStateColumn = "hidden w-28 @[18rem]/job-runs:table-cell";
@@ -185,7 +193,11 @@ export function JobRunsPanel({
     setSelectedRowId(undefined);
   }, [accountId, filterKey, keyword, pageSize, pageStart, submittedOnly, virtualClusterId]);
 
-  const now = useJobRunClock(visibleJobs.some((job) => job.state === "RUNNING"));
+  useLayoutEffect(() => {
+    if (highlightId && viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [highlightId]);
+
+  const now = useJobRunClock(!collapsed && visibleJobs.some((job) => job.state === "RUNNING"));
   const averages = useMemo(() => getJobRunDurationAverages(historyJobs ?? []), [historyJobs]);
   const canFindInAws = Boolean(
     !submittedOnly && showFindInAws && searchedJobId && !jobs.isLoading && !jobs.error &&
@@ -321,10 +333,12 @@ export function JobRunsPanel({
       return;
     }
 
+    if (protectSource && !window.confirm(t("Discard unsaved changes?"))) return;
     setResubmitPending(true);
     try {
       if (detail) {
         const payload = liveDescribeToStartJobPayload(job, detail);
+        setDrawerSelection(undefined);
         setPendingSourceSubmit({ payload, virtualClusterId: job.virtualClusterId });
         onOpenSubmit?.();
         return;
@@ -352,45 +366,39 @@ export function JobRunsPanel({
       {title || showAutoRefreshControl ? (
         <div className="flex shrink-0 items-center justify-between gap-2">
           {title ? (
-            <div>
-              <h2 className="text-sm font-semibold">{title}</h2>
-              {submittedOnly ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("Latest {count} jobs submitted from this app for the selected virtual cluster.", {
-                    count: SUBMISSION_HISTORY_LIMIT
-                  })}
-                </p>
-              ) : null}
-            </div>
+            <h2 className="text-sm font-semibold">{title}</h2>
           ) : (
             <span className="text-sm text-muted-foreground">
               {t("{count} jobs", { count: allJobs.length })}
             </span>
           )}
-          {showAutoRefreshControl && onAutoRefreshChange ? (
-            <JobAutoRefreshToggle
-              id="submit-job-auto-refresh"
-              autoRefresh={autoRefresh}
-              onAutoRefreshChange={onAutoRefreshChange}
-              isFetching={jobs.isFetching}
-              refreshCountdown={refreshCountdown}
-            />
-          ) : null}
+          <div className="ml-auto flex items-center gap-1">
+            {showAutoRefreshControl && onAutoRefreshChange ? (
+              <JobAutoRefreshToggle
+                id="submit-job-auto-refresh"
+                autoRefresh={autoRefresh}
+                onAutoRefreshChange={onAutoRefreshChange}
+                isFetching={jobs.isFetching}
+                refreshCountdown={refreshCountdown}
+              />
+            ) : null}
+            {headerActions}
+          </div>
         </div>
       ) : null}
 
-      {jobs.isLoading && allJobs.length === 0 ? (
+      {!collapsed && jobs.isLoading && allJobs.length === 0 ? (
         <p className="shrink-0 text-sm text-muted-foreground">
           {submittedOnly ? t("Loading recent submissions...") : t("Loading job history...")}
         </p>
       ) : null}
-      {jobs.error ? (
+      {!collapsed && jobs.error ? (
         <p className="shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
           {formatJobHistoryError(jobs.error)}
         </p>
       ) : null}
 
-      <div className="@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border"
+      <div className={cn("@container/job-runs flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border", collapsed && "hidden")}
         style={drawerJob ? { width: `max(0px, calc(100% - ${drawerWidth}px))` } : undefined}>
         <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto [container-type:size]">
           <Table className="table-fixed bg-card text-table tabular-nums" containerClassName="overflow-visible" style={tableStyle}
@@ -426,6 +434,7 @@ export function JobRunsPanel({
                     }
                   } : undefined}
                   className={cn("h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
+                    job.id === highlightId && "bg-primary/10",
                     usesDrawer && "data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary",
                     rowShortcuts && "scroll-mt-(--job-header-height) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                     drawerJob && "h-[max(2rem,var(--job-row-height))]")}

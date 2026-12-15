@@ -1,11 +1,31 @@
-import { closeCompletion, completionStatus } from "@codemirror/autocomplete";
+import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
+import { ColumnDivider, TemplateActions, TemplateSearch } from "@/components/templates/WorkspaceControls";
+import { Table, TableHead, TableHeader, TableBody, TableRow, TableCell } from "@/components/ui/table";
+import { formatModShortcut, isImeComposing } from "@/lib/keyboardShortcut";
+import { BUILTIN_TEMPLATE_VARIABLES } from "@/services/templateEngine";
 import { EditorView } from "@codemirror/view";
-import { ArrowDown, ArrowUp, CircleHelp, Copy, Download, Edit2, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  Braces,
+  ChevronRight,
+  CornerDownLeft,
+  PanelRight,
+  ArrowDown,
+  ArrowUp,
+  CircleHelp,
+  Copy,
+  Download,
+  Edit2,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Upload
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+
 import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteVariableButton } from "@/components/templates/DeleteVariableButton";
 import { JsonTemplateEditor } from "@/components/templates/JsonTemplateEditor";
@@ -40,7 +60,7 @@ import { useTemplates } from "@/hooks/useTemplates";
 import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import { defaultExamplePayload } from "@/services/jobConfigExamples";
-import { buildKnownTemplateVariables } from "@/services/jsonTemplateVariables";
+import { buildKnownTemplateVariables, scanTemplateVariables } from "@/services/jsonTemplateVariables";
 import {
   buildImportedJobConfigTemplate,
   parseImportedJobConfigTemplate,
@@ -75,15 +95,33 @@ type TemplateEditorSnapshot = Pick<
   "name" | "description" | "payloadTemplate" | "customVariables" | "defaultResourceTemplateId" | "scope"
 >;
 
-export function ApplicationConfigTemplatesPage({ embedded = false }: { embedded?: boolean }) {
+type TemplatePanelProps = {
+  embedded?: boolean;
+  createInitially?: boolean;
+  onUse?: (id: string) => void;
+  onEditing?: (editing: boolean) => void;
+};
+
+export function ApplicationConfigTemplatesPage(props: TemplatePanelProps) {
   const accountId = useActiveAwsAccount().data?.id;
-  return <AccountTemplatesPanel key={accountId} accountId={accountId} embedded={embedded} />;
+  return <AccountTemplatesPanel key={accountId} accountId={accountId} {...props} />;
 }
 
-function AccountTemplatesPanel({ accountId, embedded }: { accountId?: string; embedded: boolean }) {
+function AccountTemplatesPanel({
+  accountId,
+  embedded,
+  createInitially,
+  onUse,
+  onEditing
+}: TemplatePanelProps & { accountId?: string }) {
   const t = useT();
   const templates = useJobConfigTemplates();
-  const [editing, setEditing] = useState<Editing>();
+  const resources = useTemplates().data?.resourceTemplates ?? [];
+  const [query, setQuery] = useState("");
+  const [selectedId, select] = useState<string>();
+  const table = useRef<HTMLTableElement>(null);
+  const [editing, setEditing] = useState<Editing>(createInitially ? {} : undefined);
+  useEffect(() => onEditing?.(Boolean(editing)), [editing, onEditing]);
   const [confirmUnshare, setConfirmUnshare] = useState<() => Promise<void>>();
   const createTemplate = useCreateJobConfigTemplate();
   const importJobConfigTemplate = useImportJobConfigTemplate();
@@ -94,10 +132,37 @@ function AccountTemplatesPanel({ accountId, embedded }: { accountId?: string; em
   const [filter, setFilter] = useState("all");
   const accountVariables = useAccountTemplateVariables(accountId).data;
   const items = (templates.data ?? []).filter((template) => {
+    if (![template.name, template.description].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase())))
+      return false;
     if (filter === "all") return true;
     if (template.builtIn) return filter === "builtIn";
     return (template.scope ?? "private") === filter;
   });
+
+  useEffect(() => {
+    if (!embedded || editing) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        isImeComposing(event) ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
+        event.target !== document.body ||
+        table.current?.closest("[hidden]") ||
+        document.querySelector('[role="dialog"]')
+      )
+        return;
+      const row = table.current?.querySelector<HTMLTableRowElement>('tbody tr[tabindex="0"]');
+      if (!row) return;
+      event.preventDefault();
+      row.focus();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [embedded, editing]);
 
   const importTemplate = async (raw: string) => {
     try {
@@ -132,164 +197,259 @@ function AccountTemplatesPanel({ accountId, embedded }: { accountId?: string; em
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      {!embedded ? (
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t("Application Config")}</h1>
-          <p className="text-sm text-muted-foreground">
-            {t("Manage full EMR submit JSON templates with variable substitution.")}
-          </p>
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className={editing ? "hidden" : "flex min-h-0 flex-1 flex-col gap-3"}>
+        {!embedded ? (
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">{t("Application Config")}</h1>
+            <p className="text-sm text-muted-foreground">{t("Manage full EMR submit JSON templates with variable substitution.")}</p>
+          </div>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <TemplateSearch value={query} onChange={setQuery} />
+          <Select value={filter} onValueChange={setFilter}>
+            <SelectTrigger className="h-9 w-fit" aria-label={t("Filter by template scope")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("All templates")}</SelectItem>
+              <SelectItem value="private">{t("Current account")}</SelectItem>
+              <SelectItem value="shared">{t("Shared across accounts")}</SelectItem>
+              <SelectItem value="builtIn">{t("Built-in")}</SelectItem>
+            </SelectContent>
+          </Select>
+          <div className="ml-auto flex gap-2 [&_svg]:size-4">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={importJobConfigTemplate.isPending}
+              onClick={async () => {
+                const content = await openTextFile();
+                if (!content) return;
+                await importTemplate(content);
+              }}
+            >
+              <Upload data-icon="inline-start" />
+              {t("Import")}
+            </Button>
+            <Button size="sm" onClick={() => setEditing({})}>
+              <Plus data-icon="inline-start" />
+              {t("New template")}
+            </Button>
+          </div>
         </div>
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Select value={filter} onValueChange={setFilter}>
-          <SelectTrigger className="w-fit" aria-label={t("Filter by template scope")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("All templates")}</SelectItem>
-            <SelectItem value="private">{t("Current account")}</SelectItem>
-            <SelectItem value="shared">{t("Shared across accounts")}</SelectItem>
-            <SelectItem value="builtIn">{t("Built-in")}</SelectItem>
-          </SelectContent>
-        </Select>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            disabled={importJobConfigTemplate.isPending}
-            onClick={async () => {
-              const content = await openTextFile();
-              if (!content) return;
-              await importTemplate(content);
-            }}
-          >
-            <Upload data-icon="inline-start" />
-            {t("Import")}
-          </Button>
-          <Button onClick={() => setEditing({})}>
-            <Plus data-icon="inline-start" />
-            {t("Template")}
-          </Button>
-        </div>
-      </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        {items.map((template) => (
-          <Card key={template.id}>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <CardTitle>{template.name}</CardTitle>
-                {template.builtIn ? <Badge variant="secondary">{t("Built-in")}</Badge> : (
-                  <Badge variant="secondary">
-                    {template.scope === "shared" ? t("Shared across accounts") : t("Current account")}
-                  </Badge>
-                )}
-              </div>
-              <CardDescription>{template.description ?? t("No description")}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="text-sm text-muted-foreground">
-                {(template.customVariables ?? []).length === 1
-                  ? t("{count} variable", { count: (template.customVariables ?? []).length })
-                  : t("{count} variables", { count: (template.customVariables ?? []).length })}
-                {template.defaultResourceTemplateId
-                  ? ` · ${t("default resource {id}", { id: template.defaultResourceTemplateId })}`
-                  : ""}
-              </div>
-              {!template.builtIn && (
-                <Label className="w-fit">
-                  <Switch
-                    checked={template.scope === "shared"}
-                    disabled={setTemplateScope.isPending}
-                    onCheckedChange={(shared) => {
-                      if (shared) {
-                        void changeTemplateSharing(template.id, "shared");
-                      } else {
-                        setConfirmUnshare(() => () => changeTemplateSharing(template.id, "private"));
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+          <Table
+            ref={table}
+            containerClassName="min-h-0 flex-1"
+            className="table-fixed text-table [&_th]:h-9 [&_td]:px-4 [&_td]:py-1.5"
+          >
+            <TableHeader className="sticky top-0 z-10 bg-muted text-xs">
+              <TableRow>
+                <TableHead>{t("Name")}</TableHead>
+                <TableHead className="w-44">{t("Scope")}</TableHead>
+                <TableHead className="w-32">{t("Variables")}</TableHead>
+                <TableHead className="w-44">{t("Default Resource Template")}</TableHead>
+                <TableHead className="w-40 text-right">{t("Actions")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((template, index) => {
+                const count = template.customVariables?.length ?? 0;
+                const shared = template.scope === "shared";
+                const resource = resources.find((item) => item.id === template.defaultResourceTemplateId);
+                const r = resource?.resources;
+                return (
+                  <TableRow
+                    key={template.id}
+                    tabIndex={(items.some((item) => item.id === selectedId) ? template.id === selectedId : index === 0) ? 0 : -1}
+                    className={cn(
+                      "scroll-mt-10 hover:bg-primary/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                      selectedId === template.id && "bg-primary/10"
+                    )}
+                    onFocus={() => select(template.id)}
+                    onClick={(event) => {
+                      if (!(event.target as Element).closest("button")) event.currentTarget.focus();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+                      if (event.key === "Enter") setEditing({ template });
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                      event.preventDefault();
+                      const row =
+                        event.key === "ArrowUp" ? event.currentTarget.previousElementSibling : event.currentTarget.nextElementSibling;
+                      if (row instanceof HTMLElement) {
+                        row.focus();
+                        row.scrollIntoView?.({ block: "nearest" });
                       }
                     }}
-                  />
-                  {t("Share with all accounts")}
-                </Label>
+                  >
+                    <TableCell>
+                      <button
+                        className="block min-h-7 max-w-full truncate text-left font-medium hover:text-primary"
+                        title={template.name}
+                        onClick={() => setEditing({ template })}
+                      >
+                        {template.name}
+                      </button>
+                      {template.description && (
+                        <p className="truncate text-xs text-muted-foreground" title={template.description}>
+                          {template.description}
+                        </p>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary" className={cn("font-normal", shared && "bg-primary/10 text-primary")}>
+                        {template.builtIn ? t("Built-in") : shared ? t("Shared across accounts") : t("Current account")}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {count === 1 ? t("{count} variable", { count }) : t("{count} variables", { count })}
+                    </TableCell>
+                    <TableCell
+                      className="truncate"
+                      title={
+                        r
+                          ? resource.name +
+                            " · Driver " +
+                            r.driverCores +
+                            "c / " +
+                            r.driverMemory +
+                            " · Executors " +
+                            r.executorInstances +
+                            " × " +
+                            r.executorCores +
+                            "c / " +
+                            r.executorMemory
+                          : undefined
+                      }
+                    >
+                      {resource?.name ?? template.defaultResourceTemplateId ?? "—"}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end text-muted-foreground">
+                        {onUse && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 px-2 text-table text-primary"
+                            onClick={() => onUse(template.id)}
+                          >
+                            {t("Use")}
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          title={t("Edit {name}", { name: template.name })}
+                          aria-label={t("Edit {name}", { name: template.name })}
+                          onClick={() => setEditing({ template })}
+                        >
+                          <Edit2 className="size-4" />
+                        </Button>
+                        <TemplateActions name={template.name}>
+                          <Button variant="ghost" onClick={() => duplicateTemplate.mutate(template.id)}>
+                            <Copy />
+                            {t("Duplicate")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            onClick={async () => {
+                              const saved = await saveTextFile(
+                                `${template.name.replace(/\s+/g, "-").toLowerCase()}.json`,
+                                serializeJobConfigTemplate({
+                                  name: template.name,
+                                  description: template.description,
+                                  payloadTemplate: template.payloadTemplate,
+                                  customVariables: template.customVariables ?? [],
+                                  defaultResourceTemplateId: template.defaultResourceTemplateId
+                                })
+                              );
+                              if (saved) toast.success(t("Template exported."));
+                            }}
+                          >
+                            <Download />
+                            {t("Export JSON")}
+                          </Button>
+                          {!template.builtIn && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                disabled={setTemplateScope.isPending}
+                                onClick={() => {
+                                  if (shared) setConfirmUnshare(() => () => changeTemplateSharing(template.id, "private"));
+                                  else void changeTemplateSharing(template.id, "shared");
+                                }}
+                              >
+                                {shared ? t("Stop sharing") : t("Share with all accounts")}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                className="text-destructive"
+                                onClick={async () => {
+                                  if (
+                                    !window.confirm(
+                                      shared
+                                        ? template.name + " · " + t("Delete this shared template from all accounts?")
+                                        : t("Delete {name}?", { name: template.name })
+                                    )
+                                  )
+                                    return;
+                                  try {
+                                    await deleteTemplate.mutateAsync(template.id);
+                                    toast.success(t("Application config template deleted."));
+                                  } catch (error) {
+                                    toast.error(formatAppError(error, "Failed to delete template."));
+                                  }
+                                }}
+                              >
+                                <Trash2 />
+                                {t("Delete")}
+                              </Button>
+                            </>
+                          )}
+                        </TemplateActions>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {!items.length && (
+                <TableRow>
+                  <TableCell colSpan={5} className="h-28 text-center text-muted-foreground">
+                    {templates.isLoading
+                      ? t("Loading…")
+                      : templates.isError
+                        ? t("Could not load templates")
+                        : t("No matching templates")}
+                  </TableCell>
+                </TableRow>
               )}
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Edit {name}", { name: template.name })}
-                  onClick={() => setEditing({ template })}
-                >
-                  <Edit2 />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Export {name}", { name: template.name })}
-                  onClick={async () => {
-                    const saved = await saveTextFile(
-                      `${template.name.replace(/\s+/g, "-").toLowerCase()}.json`,
-                      serializeJobConfigTemplate({
-                        name: template.name,
-                        description: template.description,
-                        payloadTemplate: template.payloadTemplate,
-                        customVariables: template.customVariables ?? [],
-                        defaultResourceTemplateId: template.defaultResourceTemplateId
-                      })
-                    );
-                    if (saved) toast.success(t("Template exported."));
-                  }}
-                >
-                  <Download />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Duplicate {name}", { name: template.name })}
-                  onClick={() => duplicateTemplate.mutate(template.id)}
-                >
-                  <Copy />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Delete {name}", { name: template.name })}
-                  onClick={async () => {
-                    if (template.builtIn) {
-                      toast.error("Built-in example templates are for reference and cannot be deleted.");
-                      return;
-                    }
-                    if (template.scope === "shared" && !window.confirm(t("Delete this shared template from all accounts?"))) {
-                      return;
-                    }
-                    try {
-                      await deleteTemplate.mutateAsync(template.id);
-                      toast.success(t("Application config template deleted."));
-                    } catch (error) {
-                      toast.error(formatAppError(error, "Failed to delete template."));
-                    }
-                  }}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+            </TableBody>
+          </Table>
+          <div className="flex justify-between border-t bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+            <span>{t("{count} templates", { count: items.length })}</span>
+            <span>{t("↑↓ Select · Enter Edit")}</span>
+          </div>
+        </div>
       </div>
-
-      <JobConfigTemplateDialog
-        editing={editing}
-        accountVariableNames={Object.keys(accountVariables ?? {})}
-        saving={createTemplate.isPending || updateTemplate.isPending}
-        onOpenChange={(open) => !open && setEditing(undefined)}
-        onSave={async (template) => {
-          if (editing?.template?.scope === "shared" && template.scope === "private") {
-            setConfirmUnshare(() => () => saveTemplate(template));
-            return;
-          }
-          await saveTemplate(template);
-        }}
-      />
+      {editing && (
+        <JobConfigTemplateEditor
+          editing={editing}
+          accountVariableNames={Object.keys(accountVariables ?? {})}
+          saving={createTemplate.isPending || updateTemplate.isPending}
+          onOpenChange={(open) => !open && setEditing(undefined)}
+          onSave={async (template) => {
+            if (editing?.template?.scope === "shared" && template.scope === "private") {
+              setConfirmUnshare(() => () => saveTemplate(template));
+              return;
+            }
+            await saveTemplate(template);
+          }}
+        />
+      )}
       <Dialog open={Boolean(confirmUnshare)} onOpenChange={(open) => !open && setConfirmUnshare(undefined)}>
         <DialogContent>
           <DialogHeader>
@@ -315,7 +475,7 @@ function AccountTemplatesPanel({ accountId, embedded }: { accountId?: string; em
   );
 }
 
-function JobConfigTemplateDialog({
+function JobConfigTemplateEditor({
   editing,
   accountVariableNames,
   saving,
@@ -332,13 +492,14 @@ function JobConfigTemplateDialog({
   const resourceTemplates = useTemplates();
   const template = editing?.template;
   const now = new Date().toISOString();
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState<NonNullable<JobConfigTemplate["scope"]>>("private");
-  const [description, setDescription] = useState("");
-  const [payloadTemplate, setPayloadTemplate] = useState(defaultExamplePayload());
-  const [customVariables, setCustomVariables] = useState<TemplateVariableDefinition[]>([]);
-  const [defaultResourceTemplateId, setDefaultResourceTemplateId] = useState<string>();
-  const [resetSnapshot, setResetSnapshot] = useState<TemplateEditorSnapshot>(() => createEditorSnapshot());
+  const [initial] = useState(() => createEditorSnapshot(template));
+  const [name, setName] = useState(initial.name);
+  const [scope, setScope] = useState<NonNullable<JobConfigTemplate["scope"]>>(initial.scope ?? "private");
+  const [description, setDescription] = useState(initial.description ?? "");
+  const [payloadTemplate, setPayloadTemplate] = useState(initial.payloadTemplate);
+  const [customVariables, setCustomVariables] = useState<TemplateVariableDefinition[]>(initial.customVariables);
+  const [defaultResourceTemplateId, setDefaultResourceTemplateId] = useState(initial.defaultResourceTemplateId);
+  const [resetSnapshot, setResetSnapshot] = useState(initial);
   const [variableEditorKey, setVariableEditorKey] = useState(0);
   const knownVariableNamesKey = [...customVariables.map((variable) => variable.name.trim()), ...accountVariableNames]
     .filter(Boolean)
@@ -347,13 +508,6 @@ function JobConfigTemplateDialog({
     () => buildKnownTemplateVariables(knownVariableNamesKey ? knownVariableNamesKey.split("\0") : []),
     [knownVariableNamesKey]
   );
-
-  useEffect(() => {
-    const snapshot = createEditorSnapshot(template);
-    applyEditorSnapshot(snapshot);
-    setResetSnapshot(snapshot);
-    setVariableEditorKey((key) => key + 1);
-  }, [template]);
 
   const applyEditorSnapshot = (snapshot: TemplateEditorSnapshot) => {
     setName(snapshot.name);
@@ -364,69 +518,143 @@ function JobConfigTemplateDialog({
     setDefaultResourceTemplateId(snapshot.defaultResourceTemplateId);
   };
 
-  if (!editing) return null;
-
+  const editor = useRef<EditorView | null>(null);
+  const [width, setWidth] = useState(364);
+  const [showVariables, setShowVariables] = useState(true);
+  const dirty =
+    JSON.stringify(createEditorSnapshot({ name, description, scope, payloadTemplate, customVariables, defaultResourceTemplateId })) !==
+    JSON.stringify(initial);
+  useWorkspaceDraft(dirty);
+  const referenced = useMemo(() => new Set(scanTemplateVariables(payloadTemplate).map((item) => item.name)), [payloadTemplate]);
+  const unknown = [...referenced].filter((key) => !knownVariables.includes(key));
+  const valid = useMemo(() => {
+    try {
+      JSON.parse(payloadTemplate);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [payloadTemplate]);
+  const cancel = () => {
+    if (!dirty || window.confirm(t("Discard unsaved changes?"))) onOpenChange(false);
+  };
+  const save = () => {
+    if (saving) return;
+    try {
+      JSON.parse(payloadTemplate);
+    } catch {
+      toast.error("Payload JSON is invalid.");
+      return;
+    }
+    if (customVariables.some((variable) => !variable.name.trim())) {
+      toast.error("Each variable needs a name.");
+      return;
+    }
+    void onSave({
+      scope,
+      id: template?.id ?? crypto.randomUUID(),
+      name,
+      description,
+      payloadTemplate,
+      customVariables,
+      defaultResourceTemplateId,
+      builtIn: template?.builtIn ?? false,
+      createdAt: template?.createdAt ?? now,
+      updatedAt: now
+    });
+  };
+  const insert = (key: string) => {
+    const view = editor.current;
+    if (!view) return;
+    view.dispatch(view.state.replaceSelection("${" + key + "}"), { scrollIntoView: true });
+    view.focus();
+  };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event) || document.querySelector('[role="dialog"],[role="listbox"]')) return;
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (!event.repeat) save();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  });
+  const referenceGroups = [
+    { title: t("Account Variables"), names: accountVariableNames },
+    { title: t("Built-in variables"), names: BUILTIN_TEMPLATE_VARIABLES }
+  ];
+  const title = template ? t("Edit application config template") : t("Create application config template");
   return (
-    <Dialog open={Boolean(editing)} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="flex max-h-[90vh] max-w-4xl flex-col overflow-hidden"
-        onEscapeKeyDown={(event) => {
-          const view = event.target instanceof HTMLElement ? EditorView.findFromDOM(event.target) : null;
-          if (view && completionStatus(view.state) === "active") {
-            event.preventDefault();
-            closeCompletion(view);
-          }
-        }}
-      >
-        <DialogHeader className="shrink-0">
-          <DialogTitle>
-            {template ? t("Edit application config template") : t("Create application config template")}
-          </DialogTitle>
-          <DialogDescription>
-            {t("Reset restores the editor to the state from when it was opened or first imported.")}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto">
-          <div className="grid grid-cols-2 gap-4">
-            <Field label={t("Name")}>
-              <Input value={name} onChange={(event) => setName(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
-            </Field>
-            <Field label={t("Default Resource Template")}>
-              <Select value={defaultResourceTemplateId ?? ""} onValueChange={setDefaultResourceTemplateId}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t("Optional default resource")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {(resourceTemplates.data?.resourceTemplates ?? []).map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+    <section
+      data-template-editor
+      aria-label={title}
+      className="relative flex min-h-0 flex-1 flex-col gap-3 [&_input.h-10]:h-[34px] [&_button.h-10]:h-[34px] [&_label]:text-table"
+    >
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={cancel}>
+          <ArrowLeft className="size-4" />
+          {t("Templates")}
+        </Button>
+        <span className="text-muted-foreground">/</span>
+        <h1 className="truncate text-sm font-semibold">{name || title}</h1>
+        {dirty && <span className="shrink-0 text-xs text-muted-foreground">· {t("Unsaved")}</span>}
+        <Button variant="outline" size="sm" className="ml-auto" onClick={cancel}>
+          {t("Cancel")}
+        </Button>
+        <Button size="sm" disabled={saving} title={formatModShortcut("S")} onClick={save}>
+          {t("Save")}
+        </Button>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] [&_button[role=combobox]>span]:truncate items-end gap-4 rounded-xl border bg-card p-4">
+        <Field label={t("Name")}>
+          <Input value={name} onChange={(event) => setName(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
+        </Field>
+        <Field label={t("Description")}>
+          <Input value={description} onChange={(event) => setDescription(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
+        </Field>
+        <Field label={t("Default Resource Template")}>
+          <Select value={defaultResourceTemplateId ?? ""} onValueChange={setDefaultResourceTemplateId}>
+            <SelectTrigger>
+              <SelectValue placeholder={t("Optional default resource")} />
+            </SelectTrigger>
+            <SelectContent>
+              {(resourceTemplates.data?.resourceTemplates ?? []).map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        {!template?.builtIn ? (
+          <div className="pb-1" title={t("All local accounts can use and edit a shared template.")}>
+            <div className="flex items-center gap-2">
+              <Switch
+                id="job-template-shared"
+                checked={scope === "shared"}
+                onCheckedChange={(checked) => setScope(checked ? "shared" : "private")}
+              />
+              <Label htmlFor="job-template-shared">{t("Share with all accounts")}</Label>
+            </div>
+            <span className="sr-only">{t("All local accounts can use and edit a shared template.")}</span>
           </div>
-          <Field label={t("Description")}>
-            <Input value={description} onChange={(event) => setDescription(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
-          </Field>
-          {!template?.builtIn ? (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Switch id="job-template-shared" checked={scope === "shared"}
-                  onCheckedChange={(checked) => setScope(checked ? "shared" : "private")} />
-                <Label htmlFor="job-template-shared">{t("Share with all accounts")}</Label>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                {t("All local accounts can use and edit a shared template.")}
-              </p>
-            </div>
-          ) : null}
-          <div className="flex items-center justify-between">
-            <div className="space-y-1">
-              <Label>{t("Payload JSON")}</Label>
-              <p className="text-xs text-muted-foreground">{t('Type "${" to see available variables.')}</p>
-            </div>
-            <div className="flex gap-2">
+        ) : null}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-2">
+            <Label title={t('Type "${" to see available variables.')}>{t("Payload JSON")}</Label>
+            <div className="flex items-center gap-1 [&_button]:h-8 [&_button]:px-2 [&_button]:text-table [&_svg]:size-3.5">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!valid}
+                onClick={() => setPayloadTemplate(JSON.stringify(JSON.parse(payloadTemplate), null, 2))}
+              >
+                <Braces />
+                {t("Format JSON")}
+              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -465,63 +693,86 @@ function JobConfigTemplateDialog({
                 <Upload data-icon="inline-start" />
                 {t("Import JSON")}
               </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-pressed={showVariables}
+                aria-label={t("Variables")}
+                onClick={() => setShowVariables((value) => !value)}
+              >
+                <PanelRight />
+              </Button>
             </div>
           </div>
-          <JsonTemplateEditor
-            value={payloadTemplate}
-            onChange={setPayloadTemplate}
-            knownVariables={knownVariables}
-            className="min-h-[280px]"
-          />
+          <div className="min-h-0 flex-1">
+            <JsonTemplateEditor
+              editorRef={editor}
+              value={payloadTemplate}
+              onChange={setPayloadTemplate}
+              knownVariables={knownVariables}
+              fillHeight
+              className="rounded-none border-0"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+            <span className={valid ? "text-job-success" : "text-destructive"}>{valid ? t("Valid JSON") : t("Invalid JSON.")}</span>
+            <span>
+              {formatModShortcut("S")} {t("Save")}
+            </span>
+          </div>
+        </div>
+        {showVariables && <ColumnDivider width={width} min={330} max={520} onChange={setWidth} />}
+        <div
+          hidden={!showVariables}
+          className="shrink-0 space-y-3 overflow-auto rounded-xl border bg-card p-3"
+          style={{ width: `min(${width}px, 48%)` }}
+        >
           <VariableEditor
-            key={`${template?.id ?? "new-template"}-${variableEditorKey}`}
+            key={variableEditorKey}
             variables={customVariables}
             onChange={setCustomVariables}
+            unknown={unknown}
+            referenced={referenced}
+            onInsert={insert}
           />
+          {referenceGroups.map(
+            ({ title: label, names }) =>
+              names.length > 0 && (
+                <details key={label} className="border-t pt-2 text-table">
+                  <summary className="cursor-pointer py-1 font-medium">
+                    {label} · {names.length}
+                  </summary>
+                  {names.map((key) => (
+                    <Button
+                      key={key}
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 w-full justify-between font-mono text-xs"
+                      onClick={() => insert(key)}
+                    >
+                      {key}
+                      <CornerDownLeft className="size-3.5" />
+                    </Button>
+                  ))}
+                </details>
+              )
+          )}
         </div>
-        <DialogFooter className="shrink-0">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t("Cancel")}
-          </Button>
-          <Button
-            disabled={saving}
-            onClick={() => {
-              try {
-                JSON.parse(payloadTemplate);
-              } catch {
-                toast.error("Payload JSON is invalid.");
-                return;
-              }
-              if (customVariables.some((variable) => !variable.name.trim())) {
-                toast.error("Each variable needs a name.");
-                return;
-              }
-              void onSave({
-                scope,
-                id: template?.id ?? crypto.randomUUID(),
-                name,
-                description,
-                payloadTemplate,
-                customVariables,
-                defaultResourceTemplateId,
-                builtIn: template?.builtIn ?? false,
-                createdAt: template?.createdAt ?? now,
-                updatedAt: now
-              });
-            }}
-          >
-            {t("Save")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
   );
 }
 
 function VariableEditor({
+  onInsert,
+  referenced,
+  unknown,
   variables,
   onChange
 }: {
+  onInsert: (key: string) => void;
+  referenced: Set<string>;
+  unknown: string[];
   variables: TemplateVariableDefinition[];
   onChange: (variables: TemplateVariableDefinition[]) => void;
 }) {
@@ -533,53 +784,131 @@ function VariableEditor({
     onChange(nextRows.map(stripEditorId));
   };
 
+  const [expanded, setExpanded] = useState<string | undefined>(rows[0]?.editorId);
+  const added = useRef<HTMLDivElement>(null);
+  const dragging = useRef<string | null>(null);
+  const add = (name: string) => {
+    const editorId = crypto.randomUUID();
+    commitRows([...rows, { editorId, name, type: "text", required: true }]);
+    setExpanded(editorId);
+    requestAnimationFrame(() => added.current?.querySelector("input")?.focus());
+  };
   return (
-    <div className="min-w-0 max-w-full space-y-3">
+    <div className="min-w-0 max-w-full space-y-2">
       <div className="flex items-center justify-between">
-        <Label>{t("Custom Variables")}</Label>
+        <Label>
+          {t("Custom Variables")} · {rows.length}
+        </Label>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          onClick={() =>
-            commitRows([
-              ...rows,
-              {
-                editorId: crypto.randomUUID(),
-                name: `VAR_${rows.length + 1}`,
-                type: "text",
-                required: true
-              }
-            ])
-          }
+          className="h-8 text-table"
+          onClick={() => {
+            let n = rows.length + 1;
+            while (rows.some((row) => row.name === "VAR_" + n)) n++;
+            add("VAR_" + n);
+          }}
         >
-          <Plus data-icon="inline-start" />
+          <Plus className="size-4" />
           {t("Add Variable")}
         </Button>
       </div>
+      {unknown.length > 0 && (
+        <div className="rounded-lg bg-muted p-2 text-xs text-muted-foreground">
+          {t("Undefined variables")}
+          {unknown.map((name) => (
+            <Button
+              key={name}
+              variant="ghost"
+              className="h-7 max-w-full px-1 font-mono text-xs text-primary"
+              onClick={() => add(name)}
+            >
+              <Plus className="size-3" />
+              <span className="truncate">{name}</span>
+            </Button>
+          ))}
+        </div>
+      )}
       {rows.map((variable, index) => (
-        <VariableRow
+        <div
+          ref={expanded === variable.editorId ? added : null}
           key={variable.editorId}
-          index={index}
-          total={rows.length}
-          variable={variable}
-          onChange={(patch) =>
-            commitRows(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))
-          }
-          onMoveUp={() => {
-            if (index === 0) return;
-            const nextRows = [...rows];
-            [nextRows[index - 1], nextRows[index]] = [nextRows[index], nextRows[index - 1]];
-            commitRows(nextRows);
+          className="rounded-lg border"
+          onDragOver={(event) => {
+            if (dragging.current) event.preventDefault();
           }}
-          onMoveDown={() => {
-            if (index === rows.length - 1) return;
-            const nextRows = [...rows];
-            [nextRows[index], nextRows[index + 1]] = [nextRows[index + 1], nextRows[index]];
-            commitRows(nextRows);
+          onDrop={(event) => {
+            const from = rows.findIndex((row) => row.editorId === dragging.current);
+            if (from < 0) return;
+            event.preventDefault();
+            const next = [...rows];
+            next.splice(index, 0, ...next.splice(from, 1));
+            commitRows(next);
+            dragging.current = null;
           }}
-          onRemove={() => commitRows(rows.filter((_, rowIndex) => rowIndex !== index))}
-        />
+        >
+          <div className="flex items-center gap-1 px-2 py-1 text-table">
+            <span
+              draggable
+              className="cursor-grab text-xs text-muted-foreground"
+              onDragStart={(event) => {
+                dragging.current = variable.editorId;
+                event.dataTransfer.setData("text/plain", variable.name);
+              }}
+              onDragEnd={() => {
+                dragging.current = null;
+              }}
+            >
+              #{index + 1}
+            </span>
+            <button
+              className="flex min-w-0 flex-1 items-center gap-1 py-1.5"
+              aria-expanded={expanded === variable.editorId}
+              onClick={() => setExpanded(expanded === variable.editorId ? undefined : variable.editorId)}
+            >
+              <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded === variable.editorId && "rotate-90")} />
+              <span className="truncate font-mono" title={variable.name}>
+                {variable.name || "—"}
+              </span>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {referenced.has(variable.name) ? variable.type : t("Unused")}
+              </span>
+            </button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 text-muted-foreground"
+              aria-label={t("Insert {name}", { name: variable.name })}
+              title={t("Insert {name}", { name: variable.name })}
+              onClick={() => onInsert(variable.name)}
+            >
+              <CornerDownLeft className="size-3.5" />
+            </Button>
+          </div>
+          <div hidden={expanded !== variable.editorId}>
+            <VariableRow
+              key={variable.editorId}
+              index={index}
+              total={rows.length}
+              variable={variable}
+              onChange={(patch) => commitRows(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))}
+              onMoveUp={() => {
+                if (index === 0) return;
+                const nextRows = [...rows];
+                [nextRows[index - 1], nextRows[index]] = [nextRows[index], nextRows[index - 1]];
+                commitRows(nextRows);
+              }}
+              onMoveDown={() => {
+                if (index === rows.length - 1) return;
+                const nextRows = [...rows];
+                [nextRows[index], nextRows[index + 1]] = [nextRows[index + 1], nextRows[index]];
+                commitRows(nextRows);
+              }}
+              onRemove={() => commitRows(rows.filter((_, rowIndex) => rowIndex !== index))}
+            />
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -610,11 +939,8 @@ function VariableRow({
   }, [variable.editorId, variable.options]);
 
   return (
-    <div className="min-w-0 space-y-3 overflow-hidden rounded-lg border p-3">
-      <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_9.5rem_minmax(0,1fr)_auto] items-center gap-2">
-        <div className="rounded-md bg-muted px-2 py-2 text-center text-sm font-medium text-muted-foreground">
-          #{index + 1}
-        </div>
+    <div className="min-w-0 space-y-2 border-t p-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2">
         <Input
           className="min-w-0"
           placeholder={t("Variable name")}
@@ -655,15 +981,12 @@ function VariableRow({
             ))}
           </SelectContent>
         </Select>
-        <div className="min-w-0">
+        <div className="col-span-2 min-w-0">
           <DefaultValueField variable={variable} onChange={onChange} />
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="col-span-2 flex shrink-0 flex-wrap items-center gap-1">
           <label className="flex items-center gap-1.5 whitespace-nowrap text-sm">
-            <Checkbox
-              checked={Boolean(variable.required)}
-              onCheckedChange={(checked) => onChange({ required: Boolean(checked) })}
-            />
+            <Checkbox checked={Boolean(variable.required)} onCheckedChange={(checked) => onChange({ required: Boolean(checked) })} />
             {t("Required")}
           </label>
           <VariableDescriptionControl
@@ -766,7 +1089,7 @@ function VariableRow({
       )}
 
       {variable.type === "boolean" && (
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
+        <div className="flex min-w-0 flex-col gap-2">
           <Select
             value={variable.format ?? defaultBooleanOutputStyle()}
             onValueChange={(value) =>
@@ -787,9 +1110,7 @@ function VariableRow({
               ))}
             </SelectContent>
           </Select>
-          <p className="min-w-0 max-w-md text-xs leading-relaxed text-muted-foreground sm:pt-2">
-            {variable.description}
-          </p>
+          <p className="min-w-0 max-w-md text-xs leading-relaxed text-muted-foreground sm:pt-2">{variable.description}</p>
         </div>
       )}
     </div>
@@ -904,9 +1225,7 @@ function DefaultValueField({
         type="number"
         placeholder={t("Default")}
         value={variable.defaultValue === undefined ? "" : String(variable.defaultValue)}
-        onChange={(event) =>
-          onChange({ defaultValue: event.target.value === "" ? undefined : Number(event.target.value) })
-        }
+        onChange={(event) => onChange({ defaultValue: event.target.value === "" ? undefined : Number(event.target.value) })}
       />
     );
   }
@@ -1019,7 +1338,7 @@ function createEditorSnapshot(template?: Partial<TemplateEditorSnapshot>): Templ
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-1.5">
       <Label>{label}</Label>
       {children}
     </div>

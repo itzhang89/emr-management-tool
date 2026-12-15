@@ -22,7 +22,7 @@ describe("TemplateVariableFields", () => {
     expect(input).toHaveAttribute("spellcheck", "false");
   });
 
-  it("renders boolean variables as a checkbox", async () => {
+  it("renders boolean variables as a switch", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
 
@@ -36,7 +36,7 @@ describe("TemplateVariableFields", () => {
       </TooltipProvider>
     );
 
-    const checkbox = screen.getByRole("checkbox");
+    const checkbox = screen.getByRole("switch");
     expect(checkbox).not.toBeChecked();
     expect(screen.getByText("Adaptive enabled")).toBeInTheDocument();
 

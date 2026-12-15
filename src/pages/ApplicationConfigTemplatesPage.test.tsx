@@ -77,12 +77,12 @@ describe("ApplicationConfigTemplatesPage", () => {
     listTemplates.mockReturnValue([example]);
   });
 
-  function renderPage() {
+  function renderPage(onUse?: (id: string) => void) {
     const queryClient = new QueryClient();
     render(
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
-          <ApplicationConfigTemplatesPage />
+          <ApplicationConfigTemplatesPage onUse={onUse} />
         </TooltipProvider>
       </QueryClientProvider>
     );
@@ -95,6 +95,30 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(screen.getByText("example")).toBeInTheDocument();
     expect(screen.getByText(/1 variable/i)).toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Share with all accounts" })).not.toBeInTheDocument();
+  });
+
+  it("filters the list by description and opens the chosen template for submission", async () => {
+    const user = userEvent.setup();
+    const onUse = vi.fn();
+    listTemplates.mockReturnValue([example, { ...example, id: "other", name: "Other", description: "Billing" }]);
+    renderPage(onUse);
+    await user.type(screen.getByRole("searchbox"), "billing");
+    expect(screen.queryByText("example")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use" }));
+    expect(onUse).toHaveBeenCalledWith("other");
+  });
+
+  it("inserts a variable at the JSON cursor and saves the edit with the workspace shortcut", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
+    if (!view) throw new Error("Missing editor");
+    act(() => view.dispatch({ changes: { from: 0, to: 2, insert: '{"name":""}' }, selection: { anchor: 9 } }));
+    await user.click(screen.getByRole("button", { name: "Insert ENV" }));
+    expect(view.state.doc.toString()).toBe('{"name":"${ENV}"}');
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(updateTemplate).toHaveBeenCalledWith(expect.objectContaining({ payloadTemplate: '{"name":"${ENV}"}' }));
   });
 
   it("passes the original name to the import mutation for conflict resolution", async () => {
@@ -111,7 +135,7 @@ describe("ApplicationConfigTemplatesPage", () => {
   it.each([
     { scope: "private", nextScope: "shared" },
     { scope: "shared", nextScope: "private" }
-  ] as const)("can change a $scope template to $nextScope from its card", async ({ scope, nextScope }) => {
+  ] as const)("can change a $scope template to $nextScope from its actions menu", async ({ scope, nextScope }) => {
     const user = userEvent.setup();
     const customTemplate = { ...example, id: "custom", builtIn: false, name: "Daily ETL", scope };
     listTemplates.mockReturnValue([example, customTemplate]);
@@ -120,20 +144,21 @@ describe("ApplicationConfigTemplatesPage", () => {
     });
     renderPage();
 
-    const share = screen.getByRole("switch", { name: "Share with all accounts" });
-    expect(share).toHaveAttribute("aria-checked", String(scope === "shared"));
-    await user.click(share);
+    const changeSharing = async () => {
+      await user.click(screen.getByRole("button", { name: "More actions for Daily ETL" }));
+      await user.click(screen.getByRole("button", { name: scope === "shared" ? "Stop sharing" : "Share with all accounts" }));
+    };
+    await changeSharing();
     if (scope === "shared") {
       let confirmation = within(screen.getByRole("dialog", { name: "Stop sharing?" }));
       expect(confirmation.getByText("This template will belong to the current account.")).toBeInTheDocument();
       await user.click(confirmation.getByRole("button", { name: "Cancel" }));
       expect(setTemplateScope).not.toHaveBeenCalled();
-      expect(share).toBeChecked();
+      expect(screen.getByText("Shared across accounts")).toBeInTheDocument();
 
-      await user.click(share);
+      await changeSharing();
       confirmation = within(screen.getByRole("dialog", { name: "Stop sharing?" }));
       await user.click(confirmation.getByRole("button", { name: "Stop sharing" }));
-      expect(share).not.toBeChecked();
       expect(screen.getByText("Current account")).toBeInTheDocument();
     }
 
@@ -150,7 +175,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     renderPage();
 
     await user.click(screen.getByRole("button", { name: "Edit Daily ETL" }));
-    const editor = within(screen.getByRole("dialog", { name: "Edit application config template" }));
+    const editor = within(screen.getByRole("region", { name: "Edit application config template" }));
     await user.click(editor.getByRole("switch", { name: "Share with all accounts" }));
     const description = editor.getByDisplayValue("Starter template");
     await user.clear(description);
@@ -172,14 +197,14 @@ describe("ApplicationConfigTemplatesPage", () => {
       description: "Updated details"
     }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Share with all accounts" })).not.toBeChecked();
+    expect(screen.getByText("Current account")).toBeInTheDocument();
   });
 
   it("can create a job config template shared with all accounts", async () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByRole("button", { name: "Template" }));
+    await user.click(screen.getByRole("button", { name: "New template" }));
     const share = screen.getByRole("switch", { name: "Share with all accounts" });
     expect(share).not.toBeChecked();
     await user.click(share);
@@ -210,11 +235,11 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(screen.getByRole("textbox", { name: "Payload JSON" })).toHaveClass("json-template-editor");
   });
 
-  it("completes built-in, current-account, and draft variables inside the editor dialog", async () => {
+  it("completes built-in, current-account, and draft variables inside the editor workspace", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole("button", { name: "Template" }));
-    const dialog = screen.getByRole("dialog");
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    const dialog = screen.getByRole("region", { name: "Create application config template" });
     await user.click(within(dialog).getByRole("button", { name: "Add Variable" }));
     const variableName = within(dialog).getByPlaceholderText("Variable name");
     await user.clear(variableName);
@@ -318,7 +343,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect((await screen.findAllByText("Used in job arguments")).length).toBeGreaterThan(0);
   });
 
-  it("keeps variable row controls inside the dialog width once the payload editor is contained", async () => {
+  it("keeps variable row controls inside the variables panel once the payload editor is contained", async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -330,7 +355,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     const nameRow = nameInput.closest("div.grid");
 
     expect(payloadEditor).toHaveClass("min-w-0", "max-w-full", "overflow-hidden");
-    expect(nameRow).toHaveClass("grid-cols-[2.75rem_minmax(0,1fr)_9.5rem_minmax(0,1fr)_auto]");
+    expect(nameRow).toHaveClass("grid-cols-[minmax(0,1fr)_7rem]");
     expect(screen.getByRole("button", { name: /Remove VAR_1/i })).toHaveClass("size-8");
     expect(screen.getByText("Required").closest("label")?.parentElement).toHaveClass("shrink-0");
 
@@ -378,13 +403,14 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(screen.getByText("combobox")).toBeInTheDocument();
   });
 
-  it("shows a helpful message instead of deleting built-in example templates", async () => {
+  it("keeps delete unavailable for built-in templates", async () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByRole("button", { name: /Delete example/i }));
+    await user.click(screen.getByRole("button", { name: "More actions for example" }));
+    expect(screen.queryByRole("button", { name: /Delete/i })).not.toBeInTheDocument();
 
     expect(deleteTemplate).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith("Built-in example templates are for reference and cannot be deleted.");
+
   });
 });

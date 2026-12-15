@@ -62,8 +62,21 @@ export function readSubmitJobLastTemplate(accountId: string) {
 export function writeSubmitJobLastTemplate(accountId: string, templateId: string) {
   if (typeof window === "undefined") return;
   try {
+    const ids = recentTemplateIds(accountId);
     window.localStorage.setItem(submitJobLastTemplateStorageKey(accountId), templateId);
+    if (ids[0] !== templateId) {
+      localStorage.setItem(`emr-eks:recent-templates:${accountId}`, JSON.stringify([templateId, ...ids.filter(id => id !== templateId)].slice(0, 5)));
+    }
   } catch {
     // Local storage can be unavailable in hardened browser contexts.
+  }
+}
+
+export function recentTemplateIds(accountId: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(`emr-eks:recent-templates:${accountId}`) ?? "[]");
+    return Array.isArray(ids) ? ids.filter(id => typeof id === "string").slice(0, 5) : [];
+  } catch {
+    return [];
   }
 }

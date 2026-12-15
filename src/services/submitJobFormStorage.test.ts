@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  recentTemplateIds,
   readSubmitJobFormCache,
   readSubmitJobLastTemplate,
   submitJobFormStorageKey,
@@ -29,6 +30,13 @@ describe("submitJobFormStorage", () => {
       customVariables: { ENV: "prod", TAGS: ["a", "b"], ENABLED: true, RETRIES: 2 }
     });
     expect(readSubmitJobFormCache("acct-a", "other-template")).toBeUndefined();
+  });
+
+  it("keeps the five most recent distinct templates per account", () => {
+    for (const id of ["a", "b", "c", "d", "e", "f", "c"]) writeSubmitJobLastTemplate("first", id);
+    writeSubmitJobLastTemplate("second", "x");
+    expect(recentTemplateIds("first")).toEqual(["c", "f", "e", "d", "b"]);
+    expect(recentTemplateIds("second")).toEqual(["x"]);
   });
 
   it("stores and reads the last selected template per account", () => {

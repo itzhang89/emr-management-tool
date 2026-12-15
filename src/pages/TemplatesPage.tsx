@@ -6,14 +6,10 @@ import { AccountTemplateVariablesEditor } from "@/components/templates/AccountTe
 import { BuiltinTemplateVariables } from "@/components/templates/BuiltinTemplateVariables";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TemplateActions, TemplateSearch } from "@/components/templates/WorkspaceControls";
+import type { TemplateDestination } from "@/components/templates/JobTemplatePicker";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -25,24 +21,53 @@ import type { ResourceTemplate, SparkResourceConfig } from "@/types/domain";
 
 type Editing = { template?: ResourceTemplate } | undefined;
 
-export function TemplatesPage() {
-  const t = useT();
-  const [tab, setTab] = useState("appConfig");
+export function TemplatesPage({ initial = "appConfig", onUse }: { initial?: TemplateDestination; onUse?: (id: string) => void }) {
+  const accountId = useActiveAwsAccount().data?.id;
+  return <TemplateTabs key={accountId} initial={initial} onUse={onUse} />;
+}
 
+function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?: (id: string) => void }) {
+  const t = useT();
+  const [tab, setTab] = useState(initial === "resources" ? "resources" : "appConfig");
+  const [editing, setEditing] = useState(initial === "create");
   return (
-    <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-      <TabsList aria-label={t("Templates")}>
-        <TabsTrigger value="appConfig">{t("Application Config")}</TabsTrigger>
-        <TabsTrigger value="resources">{t("Resource Templates")}</TabsTrigger>
-        <TabsTrigger value="accountVariables">{t("Account Variables")}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="appConfig">
-        <ApplicationConfigTemplatesPage embedded />
+    <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+      {!editing && (
+        <TabsList
+          aria-label={t("Templates")}
+          className="h-10 w-full shrink-0 justify-start gap-6 rounded-none border-b bg-transparent p-0"
+        >
+          {[
+            ["appConfig", t("Application Config")],
+            ["resources", t("Resource Templates")],
+            ["accountVariables", t("Account Variables")]
+          ].map(([value, label]) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="h-full rounded-none border-b-2 border-b-transparent! px-0 data-[state=active]:border-b-primary! data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
+            >
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      )}
+      <TabsContent value="appConfig" forceMount hidden={tab !== "appConfig"} className="mt-0 min-h-0 flex-1">
+        <PersistMount visible={tab === "appConfig"} className="h-full">
+          <ApplicationConfigTemplatesPage embedded onUse={onUse} createInitially={initial === "create"} onEditing={setEditing} />
+        </PersistMount>
       </TabsContent>
-      <TabsContent value="resources">
-        <ResourceTemplatesPanel />
+      <TabsContent value="resources" forceMount hidden={tab !== "resources"} className="mt-0 min-h-0 flex-1">
+        <PersistMount visible={tab === "resources"} className="h-full">
+          <ResourceTemplatesPanel />
+        </PersistMount>
       </TabsContent>
-      <TabsContent value="accountVariables" forceMount hidden={tab !== "accountVariables"}>
+      <TabsContent
+        value="accountVariables"
+        forceMount
+        hidden={tab !== "accountVariables"}
+        className="mt-0 min-h-0 flex-1 overflow-auto"
+      >
         <PersistMount visible={tab === "accountVariables"}>
           <AccountVariablesPanel />
         </PersistMount>
@@ -54,24 +79,42 @@ export function TemplatesPage() {
 function AccountVariablesPanel() {
   const t = useT();
   const activeAccount = useActiveAwsAccount();
+  const [expanded, setExpanded] = useState(false);
   const account = activeAccount.data;
 
   if (activeAccount.isLoading) {
-    return <p role="status" className="text-sm text-muted-foreground">{t("Loading…")}</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t("Loading…")}
+      </p>
+    );
   }
   if (activeAccount.isError) {
-    return <p role="alert" className="text-sm text-destructive">{t("Could not load AWS accounts.")}</p>;
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {t("Could not load AWS accounts.")}
+      </p>
+    );
   }
   if (!account) {
     return <p className="text-sm text-muted-foreground">{t("Activate an AWS account to manage its template variables.")}</p>;
   }
   return (
-    <div key={account.id} className="max-w-3xl space-y-6">
+    <div key={account.id} className="space-y-4">
       <p className="text-sm text-muted-foreground">
         {t("Current account: {name}", { name: account.name })} · {account.region}
       </p>
-      <BuiltinTemplateVariables account={account} />
-      <AccountTemplateVariablesEditor accountId={account.id} />
+      <section className="rounded-xl border bg-card p-4">
+        <AccountTemplateVariablesEditor accountId={account.id} />
+      </section>
+      <details onToggle={(event) => setExpanded(event.currentTarget.open)} className="rounded-xl border bg-card p-4">
+        <summary className="cursor-pointer text-sm font-medium">{t("Built-in variables")}</summary>
+        {expanded && (
+          <div className="mt-3 [&_h2]:hidden">
+            <BuiltinTemplateVariables account={account} />
+          </div>
+        )}
+      </details>
     </div>
   );
 }
@@ -84,87 +127,124 @@ function ResourceTemplatesPanel() {
   const deleteTemplate = useDeleteTemplate();
   const duplicate = useDuplicateTemplate();
   const [editing, setEditing] = useState<Editing>();
-  const resources = templates.data?.resourceTemplates ?? [];
+  const [query, setQuery] = useState("");
+  const resources = (templates.data?.resourceTemplates ?? []).filter((item) =>
+    item.name.toLowerCase().includes(query.trim().toLowerCase())
+  );
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex justify-end">
-        <Button onClick={() => setEditing({})}>
-          <Plus data-icon="inline-start" />
+    <div className="flex h-full flex-col gap-3">
+      <div className="flex justify-between gap-2">
+        <TemplateSearch value={query} onChange={setQuery} />
+        <Button size="sm" onClick={() => setEditing({})}>
+          <Plus className="size-4" />
           {t("Resource Template")}
         </Button>
       </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        {resources.map((template) => (
-          <Card key={template.id}>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <CardTitle>{template.name}</CardTitle>
-                {template.builtIn ? <Badge variant="secondary">{t("Built-in")}</Badge> : null}
-              </div>
-              <CardDescription>{template.id}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="text-sm text-muted-foreground">
-                {t("Driver: {cores} cores / {memory}", {
-                  cores: template.resources.driverCores,
-                  memory: template.resources.driverMemory
-                })}
-              </div>
-              <div className="text-sm text-muted-foreground">
-                {t("Executors: {instances} x {cores} cores / {memory}", {
-                  instances: template.resources.executorInstances,
-                  cores: template.resources.executorCores,
-                  memory: template.resources.executorMemory
-                })}
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Edit {name}", { name: template.name })}
-                  onClick={() => setEditing({ template })}
-                >
-                  <Edit2 />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Duplicate {name}", { name: template.name })}
-                  onClick={() => duplicate.mutate({ id: template.id, type: "resource" })}
-                >
-                  <Copy />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("Delete {name}", { name: template.name })}
-                  onClick={async () => {
-                    try {
-                      await deleteTemplate.mutateAsync({ id: template.id, type: "resource" });
-                      toast.success(t("Resource template deleted."));
-                    } catch (error) {
-                      toast.error(error instanceof Error ? error.message : "Failed to delete resource template.");
-                    }
-                  }}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-        {resources.length === 0 ? (
-          <Card className="col-span-2">
-            <CardHeader>
-              <CardTitle>{t("No resource templates")}</CardTitle>
-              <CardDescription>{t("Create a custom resource preset for Submit Job.")}</CardDescription>
-            </CardHeader>
-          </Card>
-        ) : null}
-      </div>
-
+      <Table
+        containerClassName="min-h-0 rounded-xl border bg-card"
+        className="table-fixed text-table tabular-nums [&_th]:h-9 [&_td]:px-4 [&_td]:py-1.5"
+      >
+        <TableHeader className="sticky top-0 bg-muted text-xs">
+          <TableRow>
+            <TableHead rowSpan={2} className="w-[27%]">
+              {t("Name")}
+            </TableHead>
+            <TableHead colSpan={2} className="border-x text-center">
+              Driver
+            </TableHead>
+            <TableHead colSpan={3} className="border-r text-center">
+              Executor
+            </TableHead>
+            <TableHead rowSpan={2} className="w-28 text-right">
+              {t("Actions")}
+            </TableHead>
+          </TableRow>
+          <TableRow>
+            <TableHead className="border-l">CPU</TableHead>
+            <TableHead>{t("Memory")}</TableHead>
+            <TableHead className="border-l">{t("Instances")}</TableHead>
+            <TableHead>CPU</TableHead>
+            <TableHead className="border-r">{t("Memory")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {resources.map((template) => {
+            const r = template.resources;
+            return (
+              <TableRow key={template.id} className="hover:bg-primary/5">
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <button
+                      className="truncate py-1 font-medium hover:text-primary"
+                      title={template.name}
+                      onClick={() => setEditing({ template })}
+                    >
+                      {template.name}
+                    </button>
+                    {template.builtIn && <Badge variant="secondary">{t("Built-in")}</Badge>}
+                  </div>
+                </TableCell>
+                <TableCell className="border-l">{r.driverCores}</TableCell>
+                <TableCell>{r.driverMemory}</TableCell>
+                <TableCell className="border-l">{r.executorInstances}</TableCell>
+                <TableCell>{r.executorCores}</TableCell>
+                <TableCell className="border-r">{r.executorMemory}</TableCell>
+                <TableCell>
+                  <div className="flex justify-end text-muted-foreground">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      aria-label={t("Edit {name}", { name: template.name })}
+                      onClick={() => setEditing({ template })}
+                    >
+                      <Edit2 className="size-4" />
+                    </Button>
+                    <TemplateActions name={template.name}>
+                      <Button variant="ghost" onClick={() => duplicate.mutate({ id: template.id, type: "resource" })}>
+                        <Copy />
+                        {t("Duplicate")}
+                      </Button>
+                      {!template.builtIn && (
+                        <Button
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={async () => {
+                            if (!window.confirm(t("Delete {name}?", { name: template.name }))) return;
+                            try {
+                              await deleteTemplate.mutateAsync({ id: template.id, type: "resource" });
+                              toast.success(t("Resource template deleted."));
+                            } catch (error) {
+                              toast.error(error instanceof Error ? error.message : "Failed to delete resource template.");
+                            }
+                          }}
+                        >
+                          <Trash2 />
+                          {t("Delete")}
+                        </Button>
+                      )}
+                    </TemplateActions>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+          {!resources.length && (
+            <TableRow>
+              <TableCell colSpan={7} className="h-28 text-center text-muted-foreground">
+                {templates.isLoading
+                  ? t("Loading…")
+                  : templates.isError
+                    ? t("Could not load templates")
+                    : query
+                      ? t("No matching templates")
+                      : t("No resource templates")}
+              </TableCell>
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
       <ResourceTemplateDialog
         editing={editing}
         onOpenChange={(open) => !open && setEditing(undefined)}
@@ -207,6 +287,12 @@ function ResourceTemplateDialog({
   }, [template]);
 
   if (!editing) return null;
+  const totalCores = resources.driverCores + resources.executorInstances * resources.executorCores;
+  const memory = (value: string) => {
+    const match = /^(\d+(?:\.\d+)?)\s*([gm])b?$/i.exec(value.trim());
+    return match ? Number(match[1]) / (match[2].toLowerCase() === "m" ? 1024 : 1) : NaN;
+  };
+  const totalMemory = memory(resources.driverMemory) + resources.executorInstances * memory(resources.executorMemory);
 
   return (
     <Dialog open={Boolean(editing)} onOpenChange={onOpenChange}>
@@ -232,6 +318,8 @@ function ResourceTemplateDialog({
                 onChange={(event) => setResources((current) => ({ ...current, driverMemory: event.target.value }))}
               />
             </Field>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
             <Field label={t("Executor Cores")}>
               <Input
                 type="number"
@@ -249,12 +337,13 @@ function ResourceTemplateDialog({
               <Input
                 type="number"
                 value={resources.executorInstances}
-                onChange={(event) =>
-                  setResources((current) => ({ ...current, executorInstances: Number(event.target.value) }))
-                }
+                onChange={(event) => setResources((current) => ({ ...current, executorInstances: Number(event.target.value) }))}
               />
             </Field>
           </div>
+        </div>
+        <div className="rounded-lg bg-muted px-3 py-2 text-table tabular-nums">
+          {t("Configured total")} · {totalCores} CPU {Number.isFinite(totalMemory) && <>· {Number(totalMemory.toFixed(3))} GB</>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

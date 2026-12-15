@@ -197,6 +197,47 @@ describe("SubmitJobPage", () => {
     expect(screen.queryByRole("button", { name: /Save Template/i })).not.toBeInTheDocument();
   });
 
+  it("keeps the live preview identical to the submitted request and clears stale JSON on validation errors", async () => {
+    const user = userEvent.setup();
+    const template = mocks.jobConfigTemplates[0];
+    template.payloadTemplate = template.payloadTemplate.replace('"entryPointArguments": []', '"entryPointArguments": ["${ENV}"]');
+    template.customVariables = [{ ...template.customVariables[0], required: true }];
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Preview JSON" }));
+    const input = screen.getByRole("textbox", { name: "ENV" });
+    await user.type(input, "dev");
+    const readPreview = () => JSON.parse((screen.getByLabelText("payload json") as HTMLTextAreaElement).value);
+    expect(readPreview().arguments).toEqual(["dev"]);
+    await user.click(screen.getByRole("button", { name: /Restore ENV to default/ }));
+    expect(screen.queryByLabelText("payload json")).not.toBeInTheDocument();
+    await user.type(input, "prod");
+    const request = readPreview();
+    expect(request.arguments).toEqual(["prod"]);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(mocks.startJobRun).toHaveBeenCalledWith(request);
+  });
+
+  it("protects edits made to JSON generated from a template", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Source" }));
+    const editor = screen.getByLabelText("payload json");
+    fireEvent.change(editor, { target: { value: '{"draft":true}' } });
+    await user.click(screen.getByRole("tab", { name: "Template" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(editor).toHaveValue('{"draft":true}');
+  });
+
+  it("keeps parameter values when resizing the recent submissions panel", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByRole("textbox", { name: "ENV" }), "stage");
+    for (const name of ["Collapse panel", "Maximize panel", "Restore panel"]) {
+      await user.click(screen.getByRole("button", { name }));
+    }
+    expect(screen.getByRole("textbox", { name: "ENV" })).toHaveValue("stage");
+  });
+
   it("shows custom variable descriptions as label tooltips", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient();

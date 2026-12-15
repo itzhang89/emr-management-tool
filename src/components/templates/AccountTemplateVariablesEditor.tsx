@@ -1,5 +1,6 @@
+import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
 import { useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Copy, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { DeleteVariableButton } from "@/components/templates/DeleteVariableButton";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export function AccountTemplateVariablesEditor({ accountId }: { accountId: strin
 
   return (
     <section className="space-y-3">
-      <h2 className="text-base font-medium">{t("Custom variables")}</h2>
+      <h2 className="text-sm font-semibold">{t("Custom variables")}</h2>
       {variables.data ? (
         <AccountTemplateVariablesForm key={accountId} accountId={accountId} initialValues={variables.data} />
       ) : variables.isError ? (
@@ -67,6 +68,8 @@ function AccountTemplateVariablesForm({
       row.description !== savedRows[index].description
   );
   const dirty = mode === "env" ? envDraft !== savedEnv : rowsDirty;
+
+  useWorkspaceDraft(dirty);
 
   const readForm = () => {
     const variables: AccountTemplateVariables = Object.create(null);
@@ -132,7 +135,7 @@ function AccountTemplateVariablesForm({
   };
 
   return (
-    <form className="space-y-4" onSubmit={saveVariables}>
+    <form className="space-y-3 [&_button.h-10]:h-[34px] [&_button_svg]:size-4" onSubmit={saveVariables}>
       <fieldset disabled={save.isPending} className="space-y-4">
         <div className="flex gap-2" role="group" aria-label={t("Variable editor mode")}>
           <Button type="button" variant={mode === "form" ? "secondary" : "ghost"}
@@ -170,9 +173,9 @@ function AccountTemplateVariablesForm({
             {rows.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("No template variables for this account.")}</p>
             ) : null}
-            <div className="max-h-[50vh] space-y-2 overflow-auto">
+            <div className="max-h-[44vh] divide-y overflow-auto rounded-lg border [&_input]:h-[34px] [&_textarea]:font-mono [&_input:first-child]:font-mono">
               {rows.map((row, index) => (
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_auto] gap-2" key={row.id}>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_auto_auto] items-center gap-2 p-1.5" key={row.id}>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Input
@@ -211,6 +214,11 @@ function AccountTemplateVariablesForm({
                       setRows((current) => current.map((item) => item.id === row.id ? { ...item, description } : item));
                     }}
                   />
+                  <Button type="button" size="icon" variant="ghost" className="size-8 text-muted-foreground"
+                    disabled={!row.name.trim()} aria-label={t("Copy reference for {name}", { name: row.name })}
+                    onClick={() => navigator.clipboard.writeText("${" + row.name.trim() + "}").then(() => toast.success(t("Copied")), () => toast.error(t("Copy failed")))}>
+                    <Copy className="size-3.5" />
+                  </Button>
                   <DeleteVariableButton
                     name={row.name}
                     label={t("Remove variable {index}", { index: index + 1 })}

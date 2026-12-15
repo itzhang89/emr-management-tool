@@ -1,3 +1,6 @@
+import { foldGutter, foldKeymap, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+import { searchKeymap } from "@codemirror/search";
 import { autocompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { json, jsonParseLinter } from "@codemirror/lang-json";
@@ -13,9 +16,15 @@ import {
   scanTemplateVariables
 } from "@/services/jsonTemplateVariables";
 
+const jsonHighlight = HighlightStyle.define([
+  { tag: tags.propertyName, color: "var(--color-job-running)" },
+  { tag: tags.string, color: "var(--color-job-success)" },
+  { tag: [tags.number, tags.bool, tags.null], color: "var(--color-primary)" }
+]);
+
 const editorTheme = EditorView.theme({
   "&.cm-editor": {
-    fontSize: "11px",
+    fontSize: "13px",
     fontFamily: "var(--font-mono)",
     backgroundColor: "var(--color-background)",
     color: "var(--color-foreground)",
@@ -148,6 +157,7 @@ function createVariableExtensions(getKnown: () => string[]): Extension {
 
 export function JsonTemplateEditor({
   value,
+  editorRef,
   onChange,
   knownVariables = noVariables,
   className,
@@ -156,6 +166,7 @@ export function JsonTemplateEditor({
   fillHeight = false
 }: {
   value: string;
+  editorRef?: React.RefObject<EditorView | null>;
   onChange: (value: string) => void;
   knownVariables?: string[];
   className?: string;
@@ -167,6 +178,7 @@ export function JsonTemplateEditor({
   const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const syncing = useRef(false);
   const onChangeRef = useRef(onChange);
   const knownRef = useRef(knownVariables);
 
@@ -184,7 +196,7 @@ export function JsonTemplateEditor({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const dialog = container.closest<HTMLElement>('[role="dialog"]');
+    const dialog = container.closest<HTMLElement>('[role="dialog"], [data-template-editor]');
     const tooltipHost = dialog ? document.createElement("div") : null;
     if (tooltipHost) {
       tooltipHost.className = "pointer-events-none absolute inset-0 [&_.cm-tooltip]:pointer-events-auto";
@@ -192,17 +204,19 @@ export function JsonTemplateEditor({
     }
 
     const updateListener = EditorView.updateListener.of((update) => {
-      if (update.docChanged) {
+      if (update.docChanged && !syncing.current && !update.state.readOnly) {
         onChangeRef.current(update.state.doc.toString());
       }
     });
 
     const extensions: Extension[] = [
       lineNumbers(),
+      foldGutter(),
+      syntaxHighlighting(jsonHighlight),
       drawSelection(),
       highlightActiveLine(),
       history(),
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       json(),
       linter(jsonParseLinter()),
@@ -226,20 +240,25 @@ export function JsonTemplateEditor({
       parent: container
     });
     viewRef.current = view;
+    if (editorRef) editorRef.current = view;
 
     return () => {
+      if (editorRef) editorRef.current = null;
       view.destroy();
       tooltipHost?.remove();
       viewRef.current = null;
     };
-  }, [compartments, fillHeight]);
+  }, [compartments, editorRef, fillHeight]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value) {
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: value }
-      });
+      syncing.current = true;
+      try {
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+      } finally {
+        syncing.current = false;
+      }
     }
   }, [value]);
 

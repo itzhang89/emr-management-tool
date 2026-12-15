@@ -1,19 +1,18 @@
-import { Eye, Send } from "lucide-react";
+import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
+import { ColumnDivider } from "@/components/templates/WorkspaceControls";
+import { JobTemplatePicker, type TemplateDestination } from "@/components/templates/JobTemplatePicker";
+import { isImeComposing } from "@/lib/keyboardShortcut";
+import { CopyJsonButton } from "@/components/ui/CopyJsonButton";
+import { JobStateLabel } from "@/components/emr/JobStateLabel";
+import { Eye, Send, Cpu, Maximize2, Minimize2, ChevronDown, ChevronUp, X, RotateCcw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { toast } from "sonner";
 import { JobRunsPanel } from "@/components/emr/JobRunsPanel";
 import { JsonTemplateEditor } from "@/components/templates/JsonTemplateEditor";
 import { TemplateVariableFields } from "@/components/templates/TemplateVariableFields";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
+
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useEffectiveVirtualClusterId, VirtualClusterSelect } from "@/components/emr/VirtualClusterSelect";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -26,19 +25,11 @@ import { useAccountTemplateVariables } from "@/hooks/useAccountTemplateVariables
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useStartJobRun } from "@/hooks/useEmr";
 import { useSubmitJobSubmissionHistory } from "@/hooks/useSubmitJobAutoRefresh";
-import {
-  useCreateJobConfigTemplate,
-  useJobConfigTemplates,
-  useSubmitUser
-} from "@/hooks/useJobConfigTemplates";
+import { useCreateJobConfigTemplate, useJobConfigTemplates, useSubmitUser } from "@/hooks/useJobConfigTemplates";
 import { useTemplates } from "@/hooks/useTemplates";
 import { getShortcutPrimaryKey, SHORTCUT_IDS } from "@/data/keyboardShortcuts";
 import { applyResourceOverride } from "@/services/resourceOverride";
-import {
-  applyRuntimeToSourcePayload,
-  formatSourceJobPayload,
-  parseSourceJobPayload
-} from "@/services/startJobPayload";
+import { applyRuntimeToSourcePayload, formatSourceJobPayload, parseSourceJobPayload } from "@/services/startJobPayload";
 import { parameterizeSourcePayloadForTemplate } from "@/services/parameterizeEntryPointArguments";
 import {
   getDefaultCustomVariableValues,
@@ -55,16 +46,24 @@ import {
   writeSubmitJobLastTemplate
 } from "@/services/submitJobFormStorage";
 import { useSessionStore } from "@/stores/sessionStore";
-import type { AwsAccountSummary, JobConfigTemplate, JobRunSummary, ResolvedJobPayload, SparkResourceConfig, StartJobRunRequest, TemplateVariableDefinition } from "@/types/domain";
+import type {
+  AwsAccountSummary,
+  JobRunSummary,
+  SparkResourceConfig,
+  StartJobRunRequest,
+  TemplateVariableDefinition
+} from "@/types/domain";
 
 const SUBMIT_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.SUBMIT_JOB);
 const PREVIEW_JSON_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.SUBMIT_PREVIEW_JSON);
 const TOGGLE_MODE_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.SUBMIT_TOGGLE_MODE);
 const FORM_PANE_MIN_PX = 220;
 const HISTORY_PANE_MIN_PX = 140;
-const SPLITTER_PX = 8;
+const SPLITTER_PX = 12;
 
 type SubmitJobPageProps = {
+  onManage?: (destination: TemplateDestination) => void;
+  onOpenS3?: (uri: string) => void;
   onOpenLogs?: (job: JobRunSummary) => void;
   onOpenAiAssistant?: () => void;
 };
@@ -76,6 +75,8 @@ export function SubmitJobPage(props: SubmitJobPageProps) {
 
 function AccountSubmitJobPage({
   account,
+  onManage,
+  onOpenS3,
   onOpenLogs,
   onOpenAiAssistant
 }: SubmitJobPageProps & { account?: AwsAccountSummary }) {
@@ -115,7 +116,39 @@ function AccountSubmitJobPage({
   const [createTemplateDialogOpen, setCreateTemplateDialogOpen] = useState(false);
   const [createTemplateName, setCreateTemplateName] = useState("");
   const [createTemplateDescription, setCreateTemplateDescription] = useState("");
-  const [formPaneHeight, setFormPaneHeight] = useState<number | null>(null);
+  useWorkspaceDraft(mode === "source" && sourceOrigin === "external");
+  const [panel, setPanel] = useState<"normal" | "collapsed" | "max">("normal");
+  const [previewWidth, setPreviewWidth] = useState(480);
+  const [fullPreview, setFullPreview] = useState(false);
+  const [lastJob, setLastJob] = useState<JobRunSummary>();
+  const [highlightId, setHighlightId] = useState<string>();
+  const [formPaneHeight, setFormPaneHeight] = useState<number | null>(() => {
+    try {
+      return Number(localStorage.getItem("emr-eks:submit-form-height")) || null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    if (!formPaneHeight) return;
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("emr-eks:submit-form-height", String(formPaneHeight));
+      } catch {
+        /* optional preference */
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [formPaneHeight]);
+  useEffect(() => {
+    if (!highlightId) return;
+    const timer = setTimeout(() => setHighlightId(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [highlightId]);
+  const closePreview = useCallback(() => {
+    setPreviewOpen(false);
+    setFullPreview(false);
+  }, []);
   const previewOpenRef = useRef(previewOpen);
   const modeRef = useRef(mode);
   const runtimeSyncRef = useRef<{ virtualClusterId: string; resourceTemplateId: string } | null>(null);
@@ -171,9 +204,7 @@ function AccountSubmitJobPage({
     }
     setCustomVariables(defaults);
     setRestoredTemplateId(selectedTemplate.id);
-    setResourceTemplateId(
-      cached?.resourceTemplateId ?? selectedTemplate.defaultResourceTemplateId ?? "tiny"
-    );
+    setResourceTemplateId(cached?.resourceTemplateId ?? selectedTemplate.defaultResourceTemplateId ?? "tiny");
   }, [accountId, selectedTemplate?.id, selectedTemplate?.updatedAt]);
 
   useEffect(() => {
@@ -198,6 +229,8 @@ function AccountSubmitJobPage({
 
   useEffect(() => {
     if (!pendingSourceSubmit) return;
+    setPanel("normal");
+    closePreview();
     setMode("source");
     setSourceOrigin("external");
     setSourceJson(formatSourceJobPayload(pendingSourceSubmit.payload));
@@ -208,7 +241,7 @@ function AccountSubmitJobPage({
     };
     setPendingSourceSubmit(undefined);
     toast.success(t("Loaded job configuration into Source submit."));
-  }, [pendingSourceSubmit, resourceTemplateId, setPendingSourceSubmit, setSelectedVirtualClusterId]);
+  }, [closePreview, pendingSourceSubmit, resourceTemplateId, setPendingSourceSubmit, setSelectedVirtualClusterId]);
 
   useEffect(() => {
     if (mode !== "source" || !virtualClusterId) return;
@@ -265,33 +298,72 @@ function AccountSubmitJobPage({
       const custom = error.variables.filter((name) => !isBuiltinTemplateVariable(name));
       const messages = [];
       if (builtins.length) {
-        messages.push(t("Built-in template variables unavailable for the current account: {names}.", {
-          names: builtins.join(", ")
-        }));
+        messages.push(
+          t("Built-in template variables unavailable for the current account: {names}.", {
+            names: builtins.join(", ")
+          })
+        );
       }
       if (custom.length) {
-        messages.push(t("Missing template variables: {names}. Set them in Templates → Account Variables or provide template values.", {
-          names: custom.join(", ")
-        }));
+        messages.push(
+          t("Missing template variables: {names}. Set them in Templates → Account Variables or provide template values.", {
+            names: custom.join(", ")
+          })
+        );
       }
       return { error: messages.join(" ") };
     }
   }, [
-    account, accountVariables, accountVariablesQuery.isError, cloneRequest, customVariables, restoredTemplateId,
-    selectedTemplate, submitUserQuery.data, t, virtualClusterId
+    account,
+    accountVariables,
+    accountVariablesQuery.isError,
+    cloneRequest,
+    customVariables,
+    restoredTemplateId,
+    selectedTemplate,
+    submitUserQuery.data,
+    t,
+    virtualClusterId
   ]);
   const { payload: resolvedPayload, error: resolutionError } = resolution;
 
-  const previewPayload = useMemo(() => {
-    if (cloneRequest) return cloneRequest;
-    if (!resolvedPayload) return undefined;
+  const defaults = useMemo(() => (selectedTemplate ? getDefaultCustomVariableValues(selectedTemplate) : {}), [selectedTemplate]);
+  // Keep the editable EMR payload distinct from the exact request sent to Tauri.
+  const { previewPayload, templateRequest, previewErrors } = useMemo(() => {
+    if (cloneRequest)
+      return {
+        previewPayload: cloneRequest,
+        templateRequest: { ...cloneRequest, accountId: cloneRequest.accountId ?? accountId },
+        previewErrors: []
+      };
+    if (!resolvedPayload || !selectedTemplate) return { previewErrors: [resolutionError ?? t("Select a template and cluster")] };
     try {
-      return applyResourceOverride(resolvedPayload, selectedResources);
+      const previewPayload = applyResourceOverride(resolvedPayload, selectedResources);
+      const validation = validateSubmitPayload(previewPayload, formVariables, customVariables);
+      if (!validation.ok) return { previewPayload, previewErrors: validation.errors };
+      return {
+        previewPayload,
+        templateRequest: {
+          ...toStartJobRunRequest(resolvedPayload, selectedResources),
+          templateName: selectedTemplate.name,
+          accountId
+        },
+        previewErrors: []
+      };
     } catch {
-      return undefined;
+      return { previewErrors: [t("Could not resolve template JSON.")] };
     }
-  }, [cloneRequest, resolvedPayload, selectedResources]);
-
+  }, [
+    accountId,
+    cloneRequest,
+    selectedTemplate,
+    resolutionError,
+    resolvedPayload,
+    selectedResources,
+    formVariables,
+    customVariables,
+    t
+  ]);
   const submit = useCallback(async () => {
     try {
       let request: StartJobRunRequest | undefined;
@@ -302,86 +374,32 @@ function AccountSubmitJobPage({
           return;
         }
         const overridden = applyResourceOverride(parsed.payload, selectedResources);
-        request = toStartJobRunRequest(overridden, selectedResources);
+        const validation = validateSubmitPayload(overridden);
+        if (!validation.ok) {
+          validation.errors.forEach((message) => toast.error(message));
+          return;
+        }
+        request = toStartJobRunRequest(parsed.payload, selectedResources);
       } else {
-        request = buildSubmitRequest({
-          cloneRequest,
-          selectedTemplate,
-          resolvedPayload,
-          selectedResources,
-          formVariables,
-          customVariables
-        });
+        request = templateRequest;
       }
       if (!request) {
-        toast.error("Complete the template selections before submitting.");
+        previewErrors.forEach((message) => toast.error(message));
         return;
       }
       const job = await startJobRun.mutateAsync({ ...request, accountId: request.accountId ?? accountId });
+      setLastJob(job);
+      setHighlightId(job.id);
       toast.success(t("Submitted {name}", { name: job.name }));
       setCloneRequest(undefined);
       enableAfterSubmit();
     } catch (error) {
       toast.error(errorMessage(error, "Failed to submit job."));
     }
-  }, [
-    accountId,
-    cloneRequest,
-    customVariables,
-    enableAfterSubmit,
-    formVariables,
-    mode,
-    resolvedPayload,
-    selectedResources,
-    selectedTemplate,
-    sourceJson,
-    startJobRun,
-    t
-  ]);
-
-  const validateAndSubmit = useCallback(() => {
-    if (mode === "source") {
-      const parsed = parseSourceJobPayload(sourceJson);
-      if (!parsed.ok) {
-        toast.error(parsed.error);
-        return;
-      }
-      const overridden = applyResourceOverride(parsed.payload, selectedResources);
-      const validation = validateSubmitPayload(overridden);
-      if (!validation.ok) {
-        toast.error(validation.errors[0] ?? "Submit payload validation failed.");
-        if (validation.errors.length > 1) {
-          validation.errors.slice(1).forEach((error) => toast.error(error));
-        }
-        return;
-      }
-      void submit();
-      return;
-    }
-    if (cloneRequest) {
-      void submit();
-      return;
-    }
-    if (!selectedTemplate || !resolvedPayload) {
-      toast.error(resolutionError ?? "Select a job config template and virtual cluster.");
-      return;
-    }
-    const validation = validateSubmitPayload(
-      applyResourceOverride(resolvedPayload, selectedResources),
-      formVariables,
-      customVariables
-    );
-    if (!validation.ok) {
-      toast.error(validation.errors[0] ?? "Submit payload validation failed.");
-      if (validation.errors.length > 1) {
-        validation.errors.slice(1).forEach((error) => toast.error(error));
-      }
-      return;
-    }
-    void submit();
-  }, [cloneRequest, customVariables, formVariables, mode, resolutionError, resolvedPayload, selectedResources, selectedTemplate, sourceJson, submit]);
+  }, [templateRequest, previewErrors, accountId, enableAfterSubmit, mode, selectedResources, sourceJson, startJobRun, t]);
 
   const enterSourceMode = useCallback(() => {
+    closePreview();
     if (previewPayload) {
       setSourceJson(formatSourceJobPayload(previewPayload));
       setSourceOrigin(cloneRequest ? "external" : "template");
@@ -389,11 +407,9 @@ function AccountSubmitJobPage({
       setSourceJson("{}");
       setSourceOrigin("external");
     }
-    runtimeSyncRef.current = virtualClusterId
-      ? { virtualClusterId, resourceTemplateId }
-      : null;
+    runtimeSyncRef.current = virtualClusterId ? { virtualClusterId, resourceTemplateId } : null;
     setMode("source");
-  }, [cloneRequest, previewPayload, resourceTemplateId, virtualClusterId]);
+  }, [cloneRequest, closePreview, previewPayload, resourceTemplateId, virtualClusterId]);
 
   const enterTemplateMode = useCallback(() => {
     if (sourceOrigin === "template") {
@@ -471,13 +487,7 @@ function AccountSubmitJobPage({
     } catch (error) {
       toast.error(errorMessage(error, "Failed to create template."));
     }
-  }, [
-    createTemplate,
-    createTemplateDescription,
-    createTemplateName,
-    resourceTemplateId,
-    sourceJson
-  ]);
+  }, [createTemplate, createTemplateDescription, createTemplateName, resourceTemplateId, sourceJson]);
 
   const beginFormPaneResize = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -486,15 +496,11 @@ function AccountSubmitJobPage({
 
     const formPane = container.querySelector<HTMLElement>("[data-submit-form-pane]");
     const startY = event.clientY;
-    const startHeight =
-      formPaneHeight ?? formPane?.getBoundingClientRect().height ?? container.clientHeight * 0.7;
+    const startHeight = formPane?.getBoundingClientRect().height ?? container.clientHeight * 0.7;
 
     const handleMove = (moveEvent: MouseEvent) => {
       const maxHeight = container.clientHeight - HISTORY_PANE_MIN_PX - SPLITTER_PX;
-      const nextHeight = Math.min(
-        maxHeight,
-        Math.max(FORM_PANE_MIN_PX, startHeight + moveEvent.clientY - startY)
-      );
+      const nextHeight = Math.min(maxHeight, Math.max(FORM_PANE_MIN_PX, startHeight + moveEvent.clientY - startY));
       setFormPaneHeight(nextHeight);
     };
     const handleUp = () => {
@@ -508,7 +514,7 @@ function AccountSubmitJobPage({
     document.addEventListener("mouseup", handleUp);
     document.body.style.cursor = "row-resize";
     document.body.style.userSelect = "none";
-  }, [formPaneHeight]);
+  }, []);
 
   const toggleSubmitMode = useCallback(() => {
     if (modeRef.current === "template") {
@@ -519,13 +525,24 @@ function AccountSubmitJobPage({
   }, [enterSourceMode, enterTemplateMode]);
 
   const openPreview = useCallback(() => {
-    if (!previewPayload) return;
     setPreviewOpen(true);
-  }, [previewPayload]);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (previewOpenRef.current || sourceSwitchConfirmOpen || createTemplateDialogOpen) return;
+      if (
+        event.defaultPrevented ||
+        isImeComposing(event) ||
+        sourceSwitchConfirmOpen ||
+        createTemplateDialogOpen ||
+        document.querySelector('[role="dialog"], [role="listbox"]')
+      )
+        return;
+      if (previewOpenRef.current && event.key === "Escape") {
+        closePreview();
+        return;
+      }
+      if (panel === "max" || startJobRun.isPending || event.repeat) return;
 
       if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const target = event.target as HTMLElement | null;
@@ -549,7 +566,7 @@ function AccountSubmitJobPage({
 
       if (!event.shiftKey && event.key === "Enter") {
         event.preventDefault();
-        validateAndSubmit();
+        void submit();
       }
     };
 
@@ -557,217 +574,335 @@ function AccountSubmitJobPage({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     createTemplateDialogOpen,
+    panel,
+    startJobRun.isPending,
+    closePreview,
     openPreview,
     sourceSwitchConfirmOpen,
     toggleSubmitMode,
-    validateAndSubmit
+    submit
   ]);
 
+  const latest = submissionJobs.data?.find((item) => item.id === lastJob?.id) ?? lastJob;
+  const showPreview = previewOpen && mode === "template";
+  const resource = selectedResources;
   return (
-    <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-4 overflow-hidden">
-      {/* No PageHeader here: the sidebar entry and the workspace tab already
-          name this page, and the description was the only thing a header
-          added. Its actions moved down onto the Template/Source row. */}
-      <div ref={splitContainerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {cloneRequest ? (
-          <Card className="shrink-0">
-            <CardHeader>
-              <CardTitle>{t("Cloned Job Configuration")}</CardTitle>
-              <CardDescription>
-                {t("Submitting a cloned request from Job History. Clear it by choosing a template again.")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Button variant="outline" onClick={() => setCloneRequest(undefined)}>
-                {t("Use Template Instead")}
-              </Button>
-            </CardContent>
-          </Card>
-        ) : null}
-
-        <div
-          data-submit-form-pane
-          className="grid min-h-0 grid-cols-[1fr_320px] gap-4 overflow-hidden"
-          style={
-            formPaneHeight != null
-              ? { height: formPaneHeight, flex: "none" }
+    <div ref={splitContainerRef} className="flex h-[calc(100vh-3rem)] min-h-0 flex-col overflow-hidden">
+      <div
+        data-submit-form-pane
+        className={panel === "max" ? "hidden" : "flex min-h-0 flex-col gap-3"}
+        style={
+          panel === "collapsed" || (fullPreview && showPreview)
+            ? { flex: 1 }
+            : formPaneHeight
+              ? { height: `clamp(${FORM_PANE_MIN_PX}px, ${formPaneHeight}px, calc(100% - ${HISTORY_PANE_MIN_PX + SPLITTER_PX}px))` }
               : { flex: "7 1 0%" }
-          }
-        >
-          <Card className="flex min-h-0 flex-col overflow-hidden">
-            <CardContent className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-6">
-              <div className="flex shrink-0 items-center justify-between gap-2">
-                <Tabs value={mode} onValueChange={handleModeChange}>
-                  <TabsList title={`${t("Toggle mode")} · ${TOGGLE_MODE_SHORTCUT}`}>
-                    <TabsTrigger value="template">{t("Template")}</TabsTrigger>
-                    <TabsTrigger value="source">{t("Source")}</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-                <div className="flex items-center gap-2">
-                  {mode === "template" ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          aria-label={t("Preview JSON")}
-                          disabled={!previewPayload}
-                          onClick={openPreview}
-                        >
-                          <Eye className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {t("Preview JSON")} · {PREVIEW_JSON_SHORTCUT}
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : null}
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button type="button" disabled={startJobRun.isPending} onClick={validateAndSubmit}>
-                        <Send data-icon="inline-start" />
-                        {startJobRun.isPending ? t("Submitting...") : t("Submit")}
+        }
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <Tabs value={mode} onValueChange={handleModeChange}>
+            <TabsList className="h-9 border bg-muted p-0.5" title={t("Toggle mode") + " · " + TOGGLE_MODE_SHORTCUT}>
+              <TabsTrigger value="template">{t("Template")}</TabsTrigger>
+              <TabsTrigger value="source">{t("Source")}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div className="flex items-center gap-2">
+            {mode === "template" && (
+              <Button
+                variant={showPreview ? "secondary" : "outline"}
+                size="sm"
+                aria-pressed={showPreview}
+                title={PREVIEW_JSON_SHORTCUT}
+                onClick={showPreview ? closePreview : openPreview}
+              >
+                <Eye className="size-4" />
+                {t("Preview JSON")}
+              </Button>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button size="sm" disabled={startJobRun.isPending} onClick={submit}>
+                  <Send className="size-4" />
+                  {startJobRun.isPending ? t("Submitting...") : t("Submit")}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("Submit job")} · {SUBMIT_SHORTCUT}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <div
+            className={
+              showPreview && fullPreview
+                ? "hidden"
+                : "@container/form flex min-w-0 flex-1 flex-col overflow-auto rounded-xl border bg-card p-4"
+            }
+          >
+            {cloneRequest && mode === "template" ? (
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold">{t("Cloned Job Configuration")}</h2>
+                  <div className="truncate font-mono text-table">
+                    {cloneRequest.name} · {cloneRequest.virtualClusterId}
+                  </div>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setCloneRequest(undefined)}>
+                  {t("Use Template Instead")}
+                </Button>
+              </div>
+            ) : (
+              <>
+                <fieldset className="min-w-0 shrink-0">
+                  <legend className="sr-only">{t("Runtime Selection")}</legend>
+                  <div
+                    className={
+                      "grid grid-cols-2 gap-x-4 gap-y-2 " + (mode === "template" ? "@[620px]/form:grid-cols-[1.6fr_1fr_1fr]" : "")
+                    }
+                  >
+                    {mode === "template" && (
+                      <div className="col-span-2 min-w-0 @[620px]/form:col-span-1">
+                        <Field label={t("Template")}>
+                          <JobTemplatePicker
+                            accountId={accountId}
+                            templates={templates}
+                            selected={selectedTemplate}
+                            onSelect={setSelectedTemplateId}
+                            onManage={onManage}
+                          />
+                        </Field>
+                      </div>
+                    )}
+                    <Field label={t("Virtual Cluster")}>
+                      <VirtualClusterSelect className="h-[34px] w-full [&>span]:truncate" />
+                    </Field>
+                    <Field label={t("Resource Template")}>
+                      <div className="flex min-w-0 items-center gap-1">
+                        <Select value={resourceTemplateId} onValueChange={setResourceTemplateId}>
+                          <SelectTrigger className="h-[34px] min-w-0 flex-1 [&>span]:truncate" aria-label={t("Resource Template")}>
+                            <SelectValue placeholder={t("Select resources")}>
+                              {resources.find((item) => item.id === resourceTemplateId)?.name}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              {resources.map(({ id, name, resources: r }) => (
+                                <SelectItem key={id} value={id} textValue={name}>
+                                  <span className="block">{name}</span>
+                                  <span className="block text-xs text-muted-foreground">
+                                    Driver {r.driverCores}c / {r.driverMemory} · Executors {r.executorInstances} × {r.executorCores}c /{" "}
+                                    {r.executorMemory}
+                                  </span>
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                        {onManage && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-8 shrink-0 text-muted-foreground"
+                            title={t("Resource Templates")}
+                            aria-label={t("Resource Templates")}
+                            onClick={() => onManage("resources")}
+                          >
+                            <Settings2 className="size-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </Field>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                    <span className="flex items-center gap-1.5">
+                      <Cpu className="size-3.5" />
+                      Driver {resource.driverCores}c / {resource.driverMemory}
+                    </span>
+                    <span>
+                      Executors {resource.executorInstances} × {resource.executorCores}c / {resource.executorMemory}
+                    </span>
+                    <span className="ml-auto truncate">
+                      {account?.name} · {account?.region}
+                    </span>
+                  </div>
+                </fieldset>
+                {mode === "template" ? (
+                  <div className="mt-3 border-t pt-2">
+                    <div className="mb-2 flex items-center justify-between">
+                      <h2 className="text-sm font-semibold">
+                        {t("Job parameters")}{" "}
+                        <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+                          {formVariables.length}
+                        </span>
+                      </h2>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 text-xs text-muted-foreground"
+                        disabled={
+                          !formVariables.some(({ name }) => JSON.stringify(customVariables[name]) !== JSON.stringify(defaults[name]))
+                        }
+                        onClick={() => setCustomVariables(defaults)}
+                      >
+                        <RotateCcw className="size-3.5" />
+                        {t("Restore defaults")}
                       </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {t("Submit job")} · {SUBMIT_SHORTCUT}
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-              </div>
-              {mode === "template" ? (
-                <div className="min-h-0 flex-1 space-y-4 overflow-auto">
-                  <Field label={t("Template")}>
-                    <Select
-                      value={selectedTemplateId}
-                      onValueChange={(value) => {
-                        setCloneRequest(undefined);
-                        setSelectedTemplateId(value);
+                    </div>
+                    {jobConfigTemplates.isError ? <p role="alert">{t("Could not load templates")}</p> : null}
+                    {selectedTemplate && (formVariables.length > 0 || accountVariableNames.length === 0) && (
+                      <TemplateVariableFields
+                        variables={formVariables}
+                        values={customVariables}
+                        defaults={defaults}
+                        onChange={setCustomVariables}
+                      />
+                    )}
+                    {accountVariableNames.length > 0 && (
+                      <details className="mt-3 text-xs text-muted-foreground">
+                        <summary className="cursor-pointer py-2">
+                          {t("Account Variables")} · {accountVariableNames.length}
+                        </summary>
+                        {t("Using account values for {names}.", { names: accountVariableNames.join(", ") })}
+                      </details>
+                    )}
+                    {resolutionError && (
+                      <p role="status" className="mt-2 text-table text-muted-foreground">
+                        {resolutionError}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 min-h-36 flex-1">
+                    <JsonTemplateEditor
+                      value={sourceJson}
+                      onChange={(value) => {
+                        setSourceJson(value);
+                        setSourceOrigin("external");
                       }}
-                      disabled={Boolean(cloneRequest)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder={t("Select template")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {templates.map((template) => (
-                            <SelectItem key={template.id} value={template.id}>
-                              {template.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  {selectedTemplate && (formVariables.length > 0 || accountVariableNames.length === 0) ? (
-                    <TemplateVariableFields
-                      variables={formVariables}
-                      values={customVariables}
-                      onChange={setCustomVariables}
+                      enableTemplateVariables={false}
+                      fillHeight
                     />
-                  ) : null}
-                  {accountVariableNames.length > 0 ? (
-                    <p className="text-sm text-muted-foreground">
-                      {t("Using account values for {names}.", { names: accountVariableNames.join(", ") })}
-                    </p>
-                  ) : null}
-                  {resolutionError ? <p role="status" className="text-sm text-muted-foreground">{resolutionError}</p> : null}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {showPreview && (
+            <>
+              {!fullPreview && <ColumnDivider width={previewWidth} min={320} max={680} onChange={setPreviewWidth} />}
+              <section
+                aria-label={t("Resolved Submit Payload")}
+                className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card"
+                style={{ width: fullPreview ? "100%" : `min(${previewWidth}px, 55%)` }}
+              >
+                <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
+                  <h2 className="mr-auto text-table font-semibold">{t("Resolved Submit Payload")}</h2>
+                  {templateRequest && <CopyJsonButton label="JSON" value={templateRequest} />}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7"
+                    aria-label={fullPreview ? t("Restore panel") : t("Maximize panel")}
+                    onClick={() => setFullPreview((v) => !v)}
+                  >
+                    {fullPreview ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+                  </Button>
+                  <Button size="icon" variant="ghost" className="size-7" aria-label={t("Close")} onClick={closePreview}>
+                    <X className="size-4" />
+                  </Button>
                 </div>
-              ) : (
-                <div className="min-h-0 flex-1 overflow-hidden">
+                {templateRequest ? (
                   <JsonTemplateEditor
-                    value={sourceJson}
-                    onChange={setSourceJson}
-                    enableTemplateVariables={false}
                     fillHeight
-                    className="h-full"
+                    readOnly
+                    enableTemplateVariables={false}
+                    className="rounded-none border-0"
+                    value={JSON.stringify(templateRequest, null, 2)}
+                    onChange={() => {}}
                   />
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="flex min-h-0 flex-col overflow-hidden">
-            <CardHeader className="shrink-0">
-              <CardTitle>{t("Runtime Selection")}</CardTitle>
-              <CardDescription>
-                {t("Choose where the job runs and which resource preset to apply.")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
-              <Field label={t("Virtual Cluster")}>
-                <VirtualClusterSelect className="w-full" />
-              </Field>
-              <Field label={t("Resource Template")}>
-                <Select value={resourceTemplateId} onValueChange={setResourceTemplateId} disabled={Boolean(cloneRequest)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t("Select resources")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {resources.map((template) => (
-                        <SelectItem key={template.id} value={template.id}>
-                          {template.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <div className="rounded-lg border p-3 text-sm text-muted-foreground">
-                Driver {selectedResources.driverCores}c / {selectedResources.driverMemory}
-                <br />
-                Executors {selectedResources.executorInstances} x {selectedResources.executorCores}c /{" "}
-                {selectedResources.executorMemory}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label={t("Resize editor and recent submissions")}
-          aria-valuenow={formPaneHeight ?? undefined}
-          className="group relative h-2 shrink-0 cursor-row-resize touch-none"
-          onMouseDown={beginFormPaneResize}
-        >
-          <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border group-hover:bg-primary/50" />
-        </div>
-
-        <div
-          className="flex min-h-0 flex-col overflow-hidden"
-          style={formPaneHeight != null ? { flex: "1 1 0%" } : { flex: "3 1 0%" }}
-        >
-          <JobRunsPanel
-            virtualClusterId={virtualClusterId}
-            title={t("Recent Submissions")}
-            showAutoRefreshControl
-            submittedOnly
-            autoRefresh={submissionAutoRefresh}
-            onAutoRefreshChange={setSubmissionAutoRefresh}
-            refreshCountdown={submissionRefreshCountdown}
-            submissionJobsQuery={submissionJobs}
-            onOpenLogs={onOpenLogs}
-            onOpenAiAssistant={onOpenAiAssistant}
-            onSubmissionStarted={enableAfterSubmit}
-            className="min-h-0 flex-1"
-          />
+                ) : (
+                  <ul role="status" className="space-y-2 overflow-y-auto p-4 text-table text-destructive">
+                    {previewErrors.map((message, i) => (
+                      <li key={i}>{message}</li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          )}
         </div>
       </div>
-
-      <PreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} payload={previewPayload} />
+      {!(fullPreview && showPreview) &&
+        (panel === "normal" ? (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t("Resize editor and recent submissions")}
+            aria-valuenow={formPaneHeight ?? undefined}
+            className="group flex h-3 shrink-0 cursor-row-resize items-center justify-center"
+            onMouseDown={beginFormPaneResize}
+          >
+            <div className="h-1 w-10 rounded-full bg-border group-hover:bg-primary/50" />
+          </div>
+        ) : panel === "collapsed" ? (
+          <div className="h-3" />
+        ) : null)}
+      <div
+        className={fullPreview && showPreview ? "hidden" : "flex min-h-0 flex-col overflow-hidden"}
+        style={{ flex: panel === "collapsed" ? "none" : formPaneHeight || panel === "max" ? "1 1 0%" : "3 1 0%" }}
+      >
+        <JobRunsPanel
+          virtualClusterId={virtualClusterId}
+          title={t("Recent Submissions")}
+          submittedOnly
+          showAutoRefreshControl
+          autoRefresh={submissionAutoRefresh}
+          onAutoRefreshChange={setSubmissionAutoRefresh}
+          refreshCountdown={submissionRefreshCountdown}
+          submissionJobsQuery={submissionJobs}
+          onOpenLogs={onOpenLogs}
+          onOpenAiAssistant={onOpenAiAssistant}
+          onSubmissionStarted={enableAfterSubmit}
+          onOpenS3={onOpenS3}
+          historyActive={panel !== "collapsed"}
+          onOpenSubmit={() => setPanel("normal")}
+          protectSource={mode === "source" && sourceOrigin === "external"}
+          collapsed={panel === "collapsed"}
+          highlightId={highlightId}
+          headerActions={
+            <>
+              {panel === "collapsed" && latest && latest.virtualClusterId === virtualClusterId && (
+                <JobStateLabel state={latest.state} />
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                aria-label={panel === "collapsed" ? t("Restore panel") : t("Collapse panel")}
+                onClick={() => setPanel(panel === "collapsed" ? "normal" : "collapsed")}
+              >
+                {panel === "collapsed" ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                aria-label={panel === "max" ? t("Restore panel") : t("Maximize panel")}
+                onClick={() => setPanel(panel === "max" ? "normal" : "max")}
+              >
+                {panel === "max" ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+              </Button>
+            </>
+          }
+          className="min-h-0 flex-1"
+        />
+      </div>
       <Dialog open={sourceSwitchConfirmOpen} onOpenChange={setSourceSwitchConfirmOpen}>
         <DialogContent className="max-w-md sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t("Switch to Template submit?")}</DialogTitle>
-            <DialogDescription>
-              {t(
-                "Current source JSON was not loaded from a template. Switching discards the editor contents unless you save it as a template."
-              )}
-            </DialogDescription>
+            <DialogDescription>{t("Switching discards your source JSON unless you save it as a template.")}</DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
             <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setSourceSwitchConfirmOpen(false)}>
@@ -825,68 +960,10 @@ function AccountSubmitJobPage({
   );
 }
 
-function PreviewDialog({
-  open,
-  onOpenChange,
-  payload
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  payload?: ResolvedJobPayload | StartJobRunRequest;
-}) {
-  const t = useT();
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t("Resolved Submit Payload")}</DialogTitle>
-        </DialogHeader>
-        <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-xs">{JSON.stringify(payload ?? {}, null, 2)}</pre>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function buildSubmitRequest({
-  cloneRequest,
-  selectedTemplate,
-  resolvedPayload,
-  selectedResources,
-  formVariables,
-  customVariables
-}: {
-  cloneRequest?: StartJobRunRequest;
-  selectedTemplate?: JobConfigTemplate;
-  resolvedPayload?: ResolvedJobPayload;
-  selectedResources: SparkResourceConfig;
-  formVariables: TemplateVariableDefinition[];
-  customVariables: Record<string, string | number | boolean | string[]>;
-}) {
-  if (cloneRequest) {
-    return cloneRequest;
-  }
-  if (!selectedTemplate || !resolvedPayload) {
-    return undefined;
-  }
-  const validation = validateSubmitPayload(
-    applyResourceOverride(resolvedPayload, selectedResources),
-    formVariables,
-    customVariables
-  );
-  if (!validation.ok) {
-    return undefined;
-  }
-  return {
-    ...toStartJobRunRequest(resolvedPayload, selectedResources),
-    templateName: selectedTemplate.name
-  };
-}
-
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-2">
-      <Label>{label}</Label>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label className="text-table text-muted-foreground">{label}</Label>
       {children}
     </div>
   );

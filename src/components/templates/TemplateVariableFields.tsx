@@ -1,17 +1,11 @@
 import { format } from "date-fns";
 import { CalendarIcon, Check, ChevronsUpDown } from "lucide-react";
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
+import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -40,11 +34,15 @@ import type { TemplateVariableDefinition } from "@/types/domain";
 import { defaultFormatForVariableType, formatWithPattern, parseDateValue } from "@/services/dateFormat";
 import { parseEnumDisplayFormat } from "@/services/enumVariable";
 
+const FieldStatus = createContext<{ required?: boolean; missing?: boolean; reset?: () => void; original?: string }>({});
+
 export function TemplateVariableFields({
+  defaults,
   variables,
   values,
   onChange
 }: {
+  defaults?: Record<string, string | number | boolean | string[]>;
   variables: TemplateVariableDefinition[];
   values: Record<string, string | number | boolean | string[]>;
   onChange: (next: Record<string, string | number | boolean | string[]>) => void;
@@ -56,17 +54,38 @@ export function TemplateVariableFields({
   }
 
   return (
-    <div className={VARIABLE_FIELDS_CONTAINER_CLASS}>
-      {variables.map((definition) => (
-        <VariableField
-          key={definition.name}
-          className={getVariableFieldLayoutClass(definition)}
-          style={getVariableFieldLayoutStyle(definition, values[definition.name])}
-          definition={definition}
-          value={values[definition.name]}
-          onChange={(value) => onChange({ ...values, [definition.name]: value })}
-        />
-      ))}
+    <div className={cn(VARIABLE_FIELDS_CONTAINER_CLASS, "[&_input]:h-[34px] [&_label]:text-table [&_button.h-10]:h-[34px]")}>
+      {variables.map((definition) => {
+        const current = values[definition.name];
+        const original = defaults?.[definition.name];
+        const missing = definition.required && (current == null || current === "" || (Array.isArray(current) && !current.length));
+        return (
+          <FieldStatus.Provider
+            key={definition.name}
+            value={{
+              required: definition.required,
+              missing,
+              original: String(original ?? ""),
+              reset:
+                original !== undefined && JSON.stringify(original) !== JSON.stringify(current)
+                  ? () => onChange({ ...values, [definition.name]: original })
+                  : undefined
+            }}
+          >
+            <VariableField
+              className={
+                definition.type === "text" && String(values[definition.name] ?? "").length > 48
+                  ? "w-full"
+                  : getVariableFieldLayoutClass(definition)
+              }
+              style={getVariableFieldLayoutStyle(definition, values[definition.name])}
+              definition={definition}
+              value={values[definition.name]}
+              onChange={(value) => onChange({ ...values, [definition.name]: value })}
+            />
+          </FieldStatus.Provider>
+        );
+      })}
     </div>
   );
 }
@@ -97,11 +116,12 @@ function VariableField({
         description={definition.description}
         className={className}
         style={style}
-        shellStyle={getBooleanShellStyle(definition)}
+        shellStyle={{ ...getBooleanShellStyle(definition), minWidth: "8rem" }}
       >
-        <div className={COMPACT_BOOLEAN_CONTROL_CLASS}>
+        <div className={cn(COMPACT_BOOLEAN_CONTROL_CLASS, "h-[34px] gap-2")}>
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{output}</span>
-          <Checkbox
+          <Switch
+            aria-label={label}
             id={definition.name}
             className="shrink-0"
             checked={checked}
@@ -121,10 +141,11 @@ function VariableField({
         description={definition.description}
         className={className}
         style={style}
-        shellStyle={getNumberShellStyle(definition)}
+        shellStyle={{ ...getNumberShellStyle(definition), minWidth: "7rem" }}
       >
         <Input
           type="number"
+          aria-label={label}
           className={COMPACT_NUMBER_INPUT_CLASS}
           value={numberValue}
           onChange={(event) => onChange(Number(event.target.value))}
@@ -146,7 +167,12 @@ function VariableField({
           style={style}
           shellStyle={getRadioEnumShellStyle(options)}
         >
-          <RadioGroup value={String(value ?? "")} onValueChange={onChange} className="flex w-full flex-nowrap gap-x-4">
+          <RadioGroup
+            value={String(value ?? "")}
+            onValueChange={onChange}
+            className="flex min-h-[34px] w-full flex-wrap items-center gap-x-4"
+            aria-label={label}
+          >
             {options.map((option) => (
               <div key={option} className="flex items-center gap-2">
                 <RadioGroupItem value={option} id={`${definition.name}-${option}`} />
@@ -240,6 +266,7 @@ function VariableField({
   return (
     <Field label={label} description={definition.description} className={className} style={style}>
       <Input
+        aria-label={label}
         value={String(value ?? "")}
         autoCapitalize="none"
         autoCorrect="off"
@@ -274,20 +301,10 @@ function EnumCombobox({
   const displayText = value || t("Select {name}", { name: label });
 
   return (
-    <CompactFieldShell
-      label={label}
-      description={description}
-      className={className}
-      style={style}
-      shellStyle={shellStyle}
-    >
+    <CompactFieldShell label={label} description={description} className={className} style={style} shellStyle={shellStyle}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            role="combobox"
-            className={COMPACT_COMBOBOX_BUTTON_CLASS}
-          >
+          <Button variant="outline" role="combobox" className={COMPACT_COMBOBOX_BUTTON_CLASS}>
             <span>{displayText}</span>
             <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
           </Button>
@@ -360,10 +377,7 @@ function DateTimeField({
     >
       <Popover>
         <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            className={cn("w-full !justify-start gap-2 px-3 font-normal", COMPACT_SELECT_TRIGGER_CLASS)}
-          >
+          <Button variant="outline" className={cn("w-full !justify-start gap-2 px-3 font-normal", COMPACT_SELECT_TRIGGER_CLASS)}>
             <CalendarIcon className="size-4 shrink-0" />
             <span className="min-w-0 truncate">{display}</span>
           </Button>
@@ -420,10 +434,11 @@ function CompactFieldShell({
 }) {
   return (
     <div className={cn(COMPACT_FIELD_WRAPPER_CLASS, className)} style={{ ...style, ...shellStyle }}>
-      <Label className="w-full min-w-0 truncate" title={label}>
+      <div className="flex w-full min-w-0 items-center gap-1 text-table font-medium" title={label}>
         <VariableLabel label={label} description={description} />
-      </Label>
+      </div>
       {children}
+      <FieldError />
     </div>
   );
 }
@@ -443,25 +458,45 @@ function Field({
 }) {
   return (
     <div className={cn("min-w-0 space-y-2", className)} style={style}>
-      <Label className="whitespace-nowrap">
+      <div className="flex min-w-0 items-center gap-1 text-table font-medium">
         <VariableLabel label={label} description={description} />
-      </Label>
+      </div>
       {children}
+      <FieldError />
     </div>
   );
 }
 
-function VariableLabel({ label, description }: { label: string; description?: string }) {
-  if (!description) {
-    return <>{label}</>;
-  }
+function FieldError() {
+  const { missing } = useContext(FieldStatus);
+  const t = useT();
+  return missing ? <span className="text-xs text-destructive">{t("Required")}</span> : null;
+}
 
+function VariableLabel({ label, description }: { label: string; description?: string }) {
+  const { required, reset, original } = useContext(FieldStatus);
+  const t = useT();
+  const hint = t("Restore {name} to default", { name: label }) + " · " + (original || "—");
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="cursor-help underline decoration-dotted underline-offset-4">{label}</span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{description}</TooltipContent>
-    </Tooltip>
+    <>
+      {description ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="cursor-help truncate underline decoration-dotted underline-offset-4">{label}</span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs">{description}</TooltipContent>
+        </Tooltip>
+      ) : (
+        <span className="truncate" title={label}>
+          {label}
+        </span>
+      )}
+      {required && <span className="text-destructive">*</span>}
+      {reset && (
+        <Button variant="ghost" size="icon" className="-my-1 -ml-1 size-7 shrink-0" title={hint} aria-label={hint} onClick={reset}>
+          <span className="size-1.5 rounded-full bg-primary" />
+        </Button>
+      )}
+    </>
   );
 }

@@ -1,3 +1,6 @@
+import { WorkspaceDraft } from "@/components/layout/WorkspaceDraft";
+import type { TemplateDestination } from "@/components/templates/JobTemplatePicker";
+import { writeSubmitJobLastTemplate } from "@/services/submitJobFormStorage";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { Check, Cloud, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { toast } from "sonner";
@@ -100,8 +103,22 @@ export function AppShell() {
   const activeAccount = accountList.find((account) => account.isActive);
   const selectedAccount = accountList.find((account) => account.id === selectedAccountId) ?? activeAccount ?? accountList[0];
   const { activateAccount: requestAccountActivation, authenticationDialog, isActivating } = useAwsAccountActivation();
+  const draft = useRef(0);
+  const canLeave = useCallback(() => !draft.current || window.confirm(t("Discard unsaved changes?")), [t]);
+  const [destination, setDestination] = useState<TemplateDestination>("appConfig");
+  const manageTemplates = useCallback((next: TemplateDestination) => {
+    if (!canLeave()) return;
+    setDestination(next);
+    startPageTransition(() => setActivePage("templates"));
+  }, [canLeave]);
+  const applyTemplate = useCallback((id: string) => {
+    if (!activeAccount || !canLeave()) return;
+    writeSubmitJobLastTemplate(activeAccount.id, id);
+    startPageTransition(() => setActivePage("submit"));
+  }, [activeAccount, canLeave]);
   // Logs live inside Job History now: go there and ask for a tab.
   const openLogsPage = useCallback((job: JobRunSummary) => {
+    if (!canLeave()) return;
     setFailureHistoryIntent(undefined);
     setLogTabIntent((current) => ({
       jobId: job.id,
@@ -109,18 +126,19 @@ export function AppShell() {
       nonce: (current?.nonce ?? 0) + 1
     }));
     startPageTransition(() => setActivePage("history"));
-  }, []);
+  }, [canLeave]);
   const openSubmitPage = useCallback(() => {
     startPageTransition(() => setActivePage("submit"));
   }, []);
   const openS3Object = useCallback((uri: string) => {
+    if (!canLeave()) return;
     const object = parseS3ObjectUri(uri);
     if (!activeAccount || !object) return;
     startPageTransition(() => {
       setS3ObjectIntent({ ...object, accountId: activeAccount.id });
       setActivePage("s3");
     });
-  }, [activeAccount]);
+  }, [activeAccount, canLeave]);
   const consumeS3ObjectIntent = useCallback((intent: S3ObjectIntent) => {
     setS3ObjectIntent((current) => current === intent ? undefined : current);
   }, []);
@@ -134,22 +152,29 @@ export function AppShell() {
     });
   }, [activeAccount]);
   const openAiAssistantPage = useCallback(() => {
+    if (!canLeave()) {
+      useSessionStore.getState().setPendingAiAnalyze(undefined);
+      return;
+    }
     startPageTransition(() => setActivePage("ai"));
-  }, []);
+  }, [canLeave]);
   const navigateToPage = useCallback((page: PageId) => {
+    if (page === activePage || !canLeave()) return;
+    setDestination("appConfig");
     startPageTransition(() => {
       setFailureHistoryIntent(undefined);
       setActivePage(page);
     });
-  }, []);
+  }, [activePage, canLeave]);
   // Sidebar sub-navigation: jump straight into a DBHub tab (Glue Catalog or a
   // pinned connection's workspace).
   const openDbHubTab = useCallback((tabValue: string) => {
+    if (!canLeave()) return;
     startPageTransition(() => {
       setDbHubTabIntent(tabValue);
       setActivePage("glue");
     });
-  }, []);
+  }, [canLeave]);
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((collapsed) => !collapsed);
   }, []);
@@ -175,7 +200,7 @@ export function AppShell() {
   const activateAccount = useCallback(
     (accountId: string) => {
       const account = accounts.data?.find((item) => item.id === accountId);
-      if (isActivating || !account) return;
+      if (isActivating || !account || !canLeave()) return;
       if (!canActivateAwsAccount(account)) {
         handleAccountDialogOpenChange(false);
         return;
@@ -186,7 +211,7 @@ export function AppShell() {
         onAuthRequired: () => handleAccountDialogOpenChange(false)
       });
     },
-    [accounts.data, handleAccountDialogOpenChange, isActivating, requestAccountActivation]
+    [accounts.data, canLeave, handleAccountDialogOpenChange, isActivating, requestAccountActivation]
   );
   const cycleAccountSelection = useCallback((direction: 1 | -1 = 1) => {
     if (accountList.length === 0) return;
@@ -325,7 +350,7 @@ export function AppShell() {
       case "dashboard":
         return <DashboardPage onOpenFailedJob={openFailedJobHistory} />;
       case "submit":
-        return <SubmitJobPage onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
+        return <SubmitJobPage onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
       case "history":
         return (
           <JobHistoryPage
@@ -337,7 +362,7 @@ export function AppShell() {
           />
         );
       case "templates":
-        return <TemplatesPage />;
+        return <TemplatesPage initial={destination} onUse={applyTemplate} />;
       case "clusters":
         return <VirtualClustersPage />;
       case "s3":
@@ -353,9 +378,9 @@ export function AppShell() {
       case "settings":
         return <SettingsPage />;
       default:
-        return <SubmitJobPage onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
+        return <SubmitJobPage onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [activePage, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
+  }, [activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
     s3ObjectIntent, openS3Object, consumeS3ObjectIntent]);
 
   return (
@@ -510,7 +535,7 @@ export function AppShell() {
             they never trigger it. */}
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-6">
           <Suspense fallback={<PageLoader />}>
-            <div className="flex min-h-0 flex-1 flex-col">{activePageContent}</div>
+            <div className="flex min-h-0 flex-1 flex-col"><WorkspaceDraft.Provider value={draft}>{activePageContent}</WorkspaceDraft.Provider></div>
           </Suspense>
         </main>
       </div>

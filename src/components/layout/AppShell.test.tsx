@@ -363,8 +363,9 @@ describe("AppShell", () => {
     const panel = within(screen.getByRole("tabpanel", { name: "Account Variables" }));
     expect(panel.getByText(/Current account: Test/)).toBeInTheDocument();
     expect(panel.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(panel.getByRole("heading", { name: "Built-in variables" })).toBeInTheDocument();
-    expect(panel.getByText(/template_name uses the actual name/)).toBeInTheDocument();
+    expect(panel.queryByText(/template_name uses the actual name/)).not.toBeInTheDocument();
+    await user.click(panel.getByText("Built-in variables"));
+    expect(await panel.findByText(/template_name uses the actual name/)).toBeInTheDocument();
     expect(panel.getByText("Daily ETL Jar")).toBeInTheDocument();
     expect(panel.getByText("123456789012")).toBeInTheDocument();
     await user.click(panel.getByRole("button", { name: "Copy value of submitUser" }));
