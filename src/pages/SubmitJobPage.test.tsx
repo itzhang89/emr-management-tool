@@ -306,7 +306,7 @@ describe("SubmitJobPage", () => {
     expect(mocks.startJobRun).not.toHaveBeenCalled();
   });
 
-  it("keeps submit job auto refresh off by default and enables it after a successful submit", async () => {
+  it("expands recent submissions on success without changing history refresh preferences", async () => {
     const user = userEvent.setup();
     localStorage.setItem("emr-eks:job-history-auto-refresh", "false");
     const queryClient = new QueryClient();
@@ -318,14 +318,12 @@ describe("SubmitJobPage", () => {
       </QueryClientProvider>
     );
 
-    expect(mocks.useSubmissionHistory).toHaveBeenCalledWith("vc-1", false, true);
-    expect(screen.getByRole("switch", { name: /Auto refresh job history/i })).not.toBeChecked();
-
+    expect(screen.queryByRole("switch", { name: /Auto refresh job history/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh recent submissions" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Collapse panel" }));
+    expect(screen.getByRole("button", { name: "Restore panel" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Submit$/i }));
-
-    await waitFor(() => {
-      expect(mocks.useSubmissionHistory).toHaveBeenCalledWith("vc-1", true, true);
-    });
+    expect(await screen.findByRole("button", { name: "Collapse panel" })).toBeInTheDocument();
     expect(window.localStorage.getItem("emr-eks:job-history-auto-refresh")).toBe("false");
   });
 

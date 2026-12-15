@@ -1,6 +1,7 @@
+import { isInFlightJobState } from "@/services/jobRunState";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { skipToken, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { AwsDescribedJobRun, JobHistoryFilter, JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
@@ -8,6 +9,7 @@ import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { formatAppError, isAwsThrottleError } from "@/services/appErrorMessage";
 import { emrService } from "@/services/emrService";
 import {
+  SUBMISSION_HISTORY_LIMIT,
   AWS_THROTTLE_PAUSE_MS,
   JOB_HISTORY_REFRESH_INTERVAL_MS
 } from "@/services/jobHistoryConstants";
@@ -221,35 +223,36 @@ function useJobRunSync(
   return backgroundSyncing;
 }
 
-export function useSubmissionHistory(virtualClusterId?: string, autoRefresh = false, enabled = true) {
-  const accountId = useActiveAccountId();
-  const normalizedVirtualClusterId = virtualClusterId?.trim() || undefined;
-  const throttleUntilRef = useRef(0);
+function submissionKey(accountId?: string, region?: string, cluster?: string) {
+  return ["submission-history", accountId, region, cluster];
+}
 
+export function useSubmissionHistory(virtualClusterId?: string, enabled = true) {
+  const { data: account } = useActiveAwsAccount();
+  const cluster = virtualClusterId?.trim();
   return useQuery({
-    queryKey: ["submission-history", accountId, normalizedVirtualClusterId],
-    queryFn: async () => {
-      try {
-        return await emrService.listSubmissionHistory(normalizedVirtualClusterId, accountId);
-      } catch (error) {
-        noteThrottlePause(
-          throttleUntilRef,
-          error,
-          `submission-history-throttle:${accountId}:${normalizedVirtualClusterId}`
-        );
-        throw error;
-      }
-    },
-    enabled: enabled && Boolean(accountId && normalizedVirtualClusterId),
-    staleTime: autoRefresh ? 0 : undefined,
-    structuralSharing: !autoRefresh,
-    refetchInterval: () => {
-      if (!autoRefresh || !enabled) return false;
-      const throttleWait = throttleUntilRef.current - Date.now();
-      if (throttleWait > 0) return throttleWait;
-      return JOB_HISTORY_REFRESH_INTERVAL_MS;
-    }
+    queryKey: submissionKey(account?.id, account?.region, cluster),
+    queryFn: () => emrService.listSubmissionHistory(cluster, account?.id),
+    enabled: enabled && Boolean(account && cluster),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false
   });
+}
+
+// All three commands persist before returning. A concurrent SQLite snapshot may predate that write.
+export function updateSubmission(client: QueryClient, job: JobRunSummary, insert = false) {
+  const key = submissionKey(job.accountId, job.region, job.virtualClusterId);
+  const reading = client.isFetching({ queryKey: key }) > 0;
+  if (reading) void client.cancelQueries({ queryKey: key });
+  client.setQueryData<JobRunSummary[]>(key, (rows) => {
+    const current = rows?.find((row) => row.id === job.id);
+    if (!current && !insert) return undefined;
+    if (current && (!isInFlightJobState(current.state) ||
+      (current.state === "CANCEL_PENDING" && isInFlightJobState(job.state) && job.state !== current.state))) return rows;
+    if (insert) return [job, ...(rows ?? []).filter((row) => row.id !== job.id)].slice(0, SUBMISSION_HISTORY_LIMIT);
+    return rows?.map((row) => row.id === job.id ? job : row);
+  });
+  if (reading) void client.invalidateQueries({ queryKey: key });
 }
 
 export function useDescribeJobRun(id?: string, virtualClusterId?: string) {
@@ -299,9 +302,9 @@ export function useStartJobRun() {
   return useMutation({
     mutationFn: (request: StartJobRunRequest) =>
       emrService.startJobRun({ ...request, accountId: request.accountId ?? accountId }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["job-runs", accountId] });
-      queryClient.invalidateQueries({ queryKey: ["submission-history", accountId] });
+    onSuccess: (job) => {
+      updateSubmission(queryClient, job, true);
+      void queryClient.invalidateQueries({ queryKey: ["job-runs", job.accountId] });
     }
   });
 }
@@ -313,9 +316,9 @@ export function useCancelJobRun() {
   return useMutation({
     mutationFn: ({ id, virtualClusterId }: { id: string; virtualClusterId: string }) =>
       emrService.cancelJobRun(id, virtualClusterId, accountId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["job-runs", accountId] });
-      queryClient.invalidateQueries({ queryKey: ["submission-history", accountId] });
+    onSuccess: (job) => {
+      updateSubmission(queryClient, job);
+      void queryClient.invalidateQueries({ queryKey: ["job-runs", job.accountId] });
     }
   });
 }

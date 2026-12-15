@@ -690,14 +690,15 @@ pub async fn record_job_run_coverage(
 
 pub async fn list_submission_history(
     pool: &SqlitePool,
-    account_id: Option<&str>,
+    account_id: &str,
+    region: &str,
     virtual_cluster_id: Option<&str>,
     limit: i64,
 ) -> AppResult<Vec<JobRunSummary>> {
     let cutoff = job_history_cutoff();
     let rows = sqlx::query(
         "select payload from job_history
-         where (?1 is null or account_id = ?1)
+         where account_id = ?1 and region = ?5
            and (?2 is null or virtual_cluster_id = ?2)
            and unixepoch(created_at) >= unixepoch(?3)
            and json_extract(payload, '$.sourceRequest') is not null
@@ -708,6 +709,7 @@ pub async fn list_submission_history(
     .bind(virtual_cluster_id)
     .bind(cutoff)
     .bind(limit)
+    .bind(region)
     .fetch_all(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
@@ -1913,7 +1915,12 @@ mod tests {
         .await
         .expect("insert synced job");
 
-        let submissions = list_submission_history(&pool, Some("acct-1"), Some("vc-1"), 20)
+        let other_region = list_submission_history(&pool, "acct-1", "us-west-2", Some("vc-1"), 20)
+            .await
+            .expect("list other region");
+        assert!(other_region.is_empty());
+
+        let submissions = list_submission_history(&pool, "acct-1", "us-east-1", Some("vc-1"), 20)
             .await
             .expect("list submissions");
 

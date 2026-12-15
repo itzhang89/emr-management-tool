@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
 import { JobDetailAction } from "@/components/emr/JobDetailAction";
 import { JobDetailsDrawer } from "@/components/emr/JobDetailsDrawer";
 import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
@@ -64,9 +63,6 @@ export function JobRunsPanel({
   protectSource,
   className,
   autoRefresh = false,
-  onAutoRefreshChange,
-  refreshCountdown = 0,
-  showAutoRefreshControl = false,
   showFindInAws = false,
   searchedJobId,
   findInAwsSignal,
@@ -100,9 +96,6 @@ export function JobRunsPanel({
   protectSource?: boolean;
   className?: string;
   autoRefresh?: boolean;
-  onAutoRefreshChange?: (enabled: boolean) => void;
-  refreshCountdown?: number;
-  showAutoRefreshControl?: boolean;
   showFindInAws?: boolean;
   searchedJobId?: string;
   findInAwsSignal?: number;
@@ -114,7 +107,7 @@ export function JobRunsPanel({
   clusterJobsQuery?: JobRunsQuery;
   historyJobs?: readonly JobRunSummary[];
   submissionJobsQuery?: JobRunsQuery;
-  onSubmissionStarted?: () => void;
+  onSubmissionStarted?: (job: JobRunSummary) => void;
   onOpenSubmit?: () => void;
   /** When provided, FAILED rows gain an "Analyze" action that sends the job to
       the AI assistant for failure analysis. Optional so the panel's other
@@ -163,7 +156,6 @@ export function JobRunsPanel({
   );
   const internalSubmissionJobs = useSubmissionHistory(
     virtualClusterId,
-    autoRefresh,
     submittedOnly && !useExternalSubmissionQuery
   );
   const jobs = submittedOnly
@@ -369,9 +361,9 @@ export function JobRunsPanel({
     if (job.sourceRequest) {
       const templateLabel = job.sourceRequest.templateName?.trim() || job.name;
       startJob.mutate(job.sourceRequest, {
-        onSuccess: () => {
+        onSuccess: (submitted) => {
           toast.success(t("Rerun · {name}", { name: templateLabel }));
-          onSubmissionStarted?.();
+          onSubmissionStarted?.(submitted);
         },
         onError: (error) => toast.error(errorMessage(error))
       });
@@ -408,7 +400,7 @@ export function JobRunsPanel({
 
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-col gap-2", className)}>
-      {title || showAutoRefreshControl ? (
+      {title || headerActions ? (
         <div className="flex shrink-0 items-center justify-between gap-2">
           {title ? (
             <h2 className="text-sm font-semibold">{title}</h2>
@@ -418,15 +410,6 @@ export function JobRunsPanel({
             </span>
           )}
           <div className="ml-auto flex items-center gap-1">
-            {showAutoRefreshControl && onAutoRefreshChange ? (
-              <JobAutoRefreshToggle
-                id="submit-job-auto-refresh"
-                autoRefresh={autoRefresh}
-                onAutoRefreshChange={onAutoRefreshChange}
-                isFetching={jobs.isFetching}
-                refreshCountdown={refreshCountdown}
-              />
-            ) : null}
             {headerActions}
           </div>
         </div>
@@ -479,6 +462,7 @@ export function JobRunsPanel({
                     }
                   } : undefined}
                   className={cn("group/run h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
+                    submittedOnly && "motion-safe:transition-colors motion-safe:duration-300",
                     job.id === highlightId && "bg-primary/10",
                     usesDrawer && "data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary",
                     rowShortcuts && "scroll-mt-(--job-header-height) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
@@ -740,9 +724,7 @@ function emptyJobsMessage({
       : t("Select a virtual cluster to sync job runs from AWS.");
   }
   if (submittedOnly) {
-    return autoRefresh
-      ? t("No jobs submitted from this app yet. Auto refresh is enabled.")
-      : t("No jobs submitted from this app for the selected virtual cluster.");
+    return t("No jobs submitted from this app for the selected virtual cluster.");
   }
   if (submittedKeyword || emptyFilterMessage) {
     return emptyFilterMessage ?? t("No jobs match the current filters.");

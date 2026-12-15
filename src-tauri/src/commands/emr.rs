@@ -165,41 +165,24 @@ pub async fn list_dashboard_job_runs(
 }
 
 #[tauri::command]
-pub async fn list_submission_history(
-    app: AppHandle,
-    _request: JobRunRequest,
-) -> AppResult<Vec<JobRunSummary>> {
-    let request = _request;
-    let runtime = runtime_for_context(
-        &app,
-        AwsCommandContext {
-            account_id: request.account_id.clone(),
-        },
-    )
-    .await?;
+pub async fn list_submission_history(request: JobRunRequest) -> AppResult<Vec<JobRunSummary>> {
     let pool = repository::pool().await?;
+    let account = match request.account_id.as_deref() {
+        Some(id) => repository::get_aws_account(&pool, id).await?,
+        None => repository::active_aws_account(&pool).await?,
+    };
+    let Some(account) = account else {
+        return Ok(Vec::new());
+    };
     let virtual_cluster_id = normalized_virtual_cluster_id(request.virtual_cluster_id);
-    let mut jobs = repository::list_submission_history(
+    repository::list_submission_history(
         &pool,
-        Some(&runtime.account.id),
+        &account.id,
+        &account.region,
         virtual_cluster_id.as_deref(),
         repository::SUBMISSION_HISTORY_LIMIT,
     )
-    .await?;
-
-    if virtual_cluster_id.is_some() {
-        let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
-        refresh_active_submission_jobs(
-            &client,
-            &pool,
-            &runtime.account.id,
-            &runtime.account.region,
-            &mut jobs,
-        )
-        .await?;
-    }
-
-    Ok(jobs)
+    .await
 }
 
 #[tauri::command]
@@ -858,13 +841,6 @@ fn map_job_driver(
     None
 }
 
-fn is_active_job_state(state: &str) -> bool {
-    matches!(
-        state,
-        "PENDING" | "SUBMITTED" | "RUNNING" | "CANCEL_PENDING"
-    )
-}
-
 fn is_terminal_job_state(state: &str) -> bool {
     matches!(state, "COMPLETED" | "FAILED" | "CANCELLED")
 }
@@ -939,46 +915,6 @@ async fn store_and_read_job_run(
     Ok(repository::get_job_history(pool, &job.id)
         .await?
         .unwrap_or(job))
-}
-
-async fn refresh_active_submission_jobs(
-    client: &aws_sdk_emrcontainers::Client,
-    pool: &sqlx::SqlitePool,
-    account_id: &str,
-    region: &str,
-    jobs: &mut [JobRunSummary],
-) -> AppResult<()> {
-    const MAX_DESCRIBE_JOB_RUN_CONCURRENCY: usize = 3;
-    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(
-        MAX_DESCRIBE_JOB_RUN_CONCURRENCY,
-    ));
-    let mut join_set = tokio::task::JoinSet::new();
-    for (index, job) in jobs.iter().enumerate() {
-        if !is_active_job_state(&job.state) {
-            continue;
-        }
-        let client = client.clone();
-        let id = job.id.clone();
-        let virtual_cluster_id = job.virtual_cluster_id.clone();
-        let account_id = account_id.to_string();
-        let region = region.to_string();
-        let semaphore = semaphore.clone();
-        join_set.spawn(async move {
-            let _permit = semaphore.acquire().await.ok();
-            let refreshed =
-                fetch_job_run(&client, &id, &virtual_cluster_id, &account_id, &region).await;
-            (index, refreshed)
-        });
-    }
-
-    while let Some(result) = join_set.join_next().await {
-        let Ok((index, Ok(refreshed))) = result else {
-            continue;
-        };
-        jobs[index] = store_and_read_job_run(pool, refreshed).await?;
-    }
-
-    Ok(())
 }
 
 fn duration_seconds(started_at: &str, finished_at: Option<&str>) -> Option<i64> {

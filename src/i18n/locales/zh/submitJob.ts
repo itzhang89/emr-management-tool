@@ -17,6 +17,11 @@ const submitJob: TranslationDictionary = {
   "Resource Template": "资源配置模板",
   "Select resources": "选择资源配置",
 
+  "Refresh recent submissions": "刷新最近提交",
+  "Tracking {count} jobs": "正在跟踪 {count} 个作业",
+  "Updated {time}": "已更新 {time}",
+  "Update delayed · retrying": "更新延迟 · 重试中",
+  "Active jobs update individually. Tracking stops when they finish.": "按作业状态自动调整刷新频率，作业结束后停止跟踪。",
   "Recent Submissions": "最近提交",
   "Resize editor and recent submissions": "调整编辑器与最近提交区域的大小",
 

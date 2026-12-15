@@ -4,7 +4,7 @@ import { JobTemplatePicker, type TemplateDestination } from "@/components/templa
 import { isImeComposing } from "@/lib/keyboardShortcut";
 import { CopyJsonButton } from "@/components/ui/CopyJsonButton";
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
-import { Eye, Send, Cpu, Maximize2, Minimize2, ChevronDown, ChevronUp, X, RotateCcw, Settings2 } from "lucide-react";
+import { RefreshCw, Eye, Send, Cpu, Maximize2, Minimize2, ChevronDown, ChevronUp, X, RotateCcw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { toast } from "sonner";
 import { JobRunsPanel } from "@/components/emr/JobRunsPanel";
@@ -91,13 +91,8 @@ function AccountSubmitJobPage({
   const accountVariablesQuery = useAccountTemplateVariables(accountId);
   const accountVariables = accountVariablesQuery.data;
   const startJobRun = useStartJobRun();
-  const {
-    autoRefresh: submissionAutoRefresh,
-    setAutoRefresh: setSubmissionAutoRefresh,
-    enableAfterSubmit,
-    refreshCountdown: submissionRefreshCountdown,
-    submissionJobs
-  } = useSubmitJobSubmissionHistory(virtualClusterId);
+  const { submissionJobs, trackingCount, delayed, refreshing, refresh } =
+    useSubmitJobSubmissionHistory(virtualClusterId);
   const jobConfigTemplates = useJobConfigTemplates();
   const createTemplate = useCreateJobConfigTemplate();
   const resourceTemplates = useTemplates();
@@ -120,7 +115,6 @@ function AccountSubmitJobPage({
   const [panel, setPanel] = useState<"normal" | "collapsed" | "max">("normal");
   const [previewWidth, setPreviewWidth] = useState(480);
   const [fullPreview, setFullPreview] = useState(false);
-  const [lastJob, setLastJob] = useState<JobRunSummary>();
   const [highlightId, setHighlightId] = useState<string>();
   const [formPaneHeight, setFormPaneHeight] = useState<number | null>(() => {
     try {
@@ -142,9 +136,14 @@ function AccountSubmitJobPage({
   }, [formPaneHeight]);
   useEffect(() => {
     if (!highlightId) return;
-    const timer = setTimeout(() => setHighlightId(undefined), 3000);
+    const timer = setTimeout(() => setHighlightId(undefined), 2000);
     return () => clearTimeout(timer);
   }, [highlightId]);
+  const showSubmission = useCallback((job: JobRunSummary) => {
+    setHighlightId(job.id);
+    setPanel((current) => current === "collapsed" ? "normal" : current);
+    setFullPreview(false);
+  }, []);
   const closePreview = useCallback(() => {
     setPreviewOpen(false);
     setFullPreview(false);
@@ -388,15 +387,13 @@ function AccountSubmitJobPage({
         return;
       }
       const job = await startJobRun.mutateAsync({ ...request, accountId: request.accountId ?? accountId });
-      setLastJob(job);
-      setHighlightId(job.id);
+      showSubmission(job);
       toast.success(t("Submitted {name}", { name: job.name }));
       setCloneRequest(undefined);
-      enableAfterSubmit();
     } catch (error) {
       toast.error(errorMessage(error, "Failed to submit job."));
     }
-  }, [templateRequest, previewErrors, accountId, enableAfterSubmit, mode, selectedResources, sourceJson, startJobRun, t]);
+  }, [templateRequest, previewErrors, accountId, showSubmission, mode, selectedResources, sourceJson, startJobRun, t]);
 
   const enterSourceMode = useCallback(() => {
     closePreview();
@@ -583,7 +580,7 @@ function AccountSubmitJobPage({
     submit
   ]);
 
-  const latest = submissionJobs.data?.find((item) => item.id === lastJob?.id) ?? lastJob;
+  const latest = submissionJobs.data?.[0];
   const showPreview = previewOpen && mode === "template";
   const resource = selectedResources;
   return (
@@ -856,14 +853,10 @@ function AccountSubmitJobPage({
           virtualClusterId={virtualClusterId}
           title={t("Recent Submissions")}
           submittedOnly
-          showAutoRefreshControl
-          autoRefresh={submissionAutoRefresh}
-          onAutoRefreshChange={setSubmissionAutoRefresh}
-          refreshCountdown={submissionRefreshCountdown}
           submissionJobsQuery={submissionJobs}
           onOpenLogs={onOpenLogs}
           onOpenAiAssistant={onOpenAiAssistant}
-          onSubmissionStarted={enableAfterSubmit}
+          onSubmissionStarted={showSubmission}
           onOpenS3={onOpenS3}
           historyActive={panel !== "collapsed"}
           onOpenSubmit={() => setPanel("normal")}
@@ -875,6 +868,31 @@ function AccountSubmitJobPage({
               {panel === "collapsed" && latest && latest.virtualClusterId === virtualClusterId && (
                 <JobStateLabel state={latest.state} />
               )}
+              {trackingCount > 0 ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className={delayed ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                      {delayed ? t("Update delayed · retrying") : t("Tracking {count} jobs", { count: trackingCount })}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("Active jobs update individually. Tracking stops when they finish.")}</TooltipContent>
+                </Tooltip>
+              ) : submissionJobs.dataUpdatedAt > 0 && !submissionJobs.error ? (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {t("Updated {time}", { time: new Date(submissionJobs.dataUpdatedAt).toTimeString().slice(0, 8) })}
+                </span>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                aria-label={t("Refresh recent submissions")}
+                title={t("Refresh recent submissions")}
+                disabled={!virtualClusterId || refreshing || submissionJobs.isFetching}
+                onClick={() => void refresh()}
+              >
+                <RefreshCw className={refreshing || submissionJobs.isFetching ? "size-4 motion-safe:animate-spin" : "size-4"} />
+              </Button>
               <Button
                 variant="ghost"
                 size="icon"
