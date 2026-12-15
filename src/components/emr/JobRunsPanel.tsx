@@ -298,6 +298,16 @@ export function JobRunsPanel({
     onOpenLogs?.(job, preferredLog);
   };
 
+  const analyzeJob = (job: JobRunSummary) => {
+    if (!onOpenAiAssistant) return;
+    setPendingAiAnalyze({
+      jobId: job.id,
+      jobName: job.name,
+      virtualClusterId: job.virtualClusterId
+    });
+    onOpenAiAssistant();
+  };
+
   async function handleResubmit(job: JobRunSummary, detail?: AwsDescribedJobRun) {
     if (job.sourceRequest) {
       const templateLabel = job.sourceRequest.templateName?.trim() || job.name;
@@ -450,14 +460,7 @@ export function JobRunsPanel({
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => {
-                            setPendingAiAnalyze({
-                              jobId: job.id,
-                              jobName: job.name,
-                              virtualClusterId: job.virtualClusterId
-                            });
-                            onOpenAiAssistant();
-                          }}
+                          onClick={() => analyzeJob(job)}
                         >
                           <Sparkles data-icon="inline-start" />
                           {t("Analyze")}
@@ -606,6 +609,7 @@ export function JobRunsPanel({
             if (job) setDrawerSelection({ key: drawerKey, job });
           }}
           onOpenLogs={onOpenLogs ? openLogs : undefined}
+          onAnalyze={onOpenAiAssistant ? analyzeJob : undefined}
           onRerun={onOpenSubmit ? (job, detail) => { void handleResubmit(job, detail); } : undefined}
           rerunPending={startJob.isPending || resubmitPending}
           onOpenS3={onOpenS3}

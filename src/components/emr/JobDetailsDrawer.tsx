@@ -1,7 +1,7 @@
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import {
   ArrowRight, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, ExternalLink,
-  FileText, Maximize, Minimize, Play, TriangleAlert, X
+  FileText, Maximize, Minimize, Play, Sparkles, TriangleAlert, X
 } from "lucide-react";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -36,6 +36,7 @@ const actionIcon = "size-4 shrink-0 stroke-[1.75]";
 const inlineIcon = "size-3.5 shrink-0 stroke-[1.75]";
 const iconButton = "shrink-0 text-muted-foreground hover:text-foreground";
 const detailCard = "rounded-[10px] border bg-muted/50 p-4";
+const failureAction = "h-7 px-0 text-red-800";
 
 interface DrawerProps {
   job: JobRunSummary;
@@ -47,13 +48,14 @@ interface DrawerProps {
   count: number;
   onStep: (direction: -1 | 1) => void;
   onOpenLogs?: (job: JobRunSummary, preferredLog?: "driver") => void;
+  onAnalyze?: (job: JobRunSummary) => void;
   onRerun?: (job: JobRunSummary, detail: AwsDescribedJobRun) => void;
   rerunPending: boolean;
   onOpenS3?: (uri: string) => void;
 }
 
 export function JobDetailsDrawer({
-  job, width, onResize, onClose, onRestoreFocus, index, count, onStep, onOpenLogs, onRerun, rerunPending, onOpenS3
+  job, width, onResize, onClose, onRestoreFocus, index, count, onStep, onOpenLogs, onAnalyze, onRerun, rerunPending, onOpenS3
 }: DrawerProps) {
   const t = useT();
   const locale = localeTag(useLocale());
@@ -65,6 +67,7 @@ export function JobDetailsDrawer({
   const [tab, setTab] = useState<string>("overview");
   const [full, setFull] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const drag = useRef<{ start: number; width: number } | undefined>(undefined);
   const scroll = useRef<HTMLDivElement>(null);
@@ -178,7 +181,7 @@ export function JobDetailsDrawer({
         onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus(); }}
         onKeyDown={(event) => {
           const target = event.target as HTMLElement;
-          if (confirm || event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey ||
+          if (confirm || moreOpen || event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey ||
               event.altKey || target.closest("input, textarea, select, [contenteditable], [role=dialog] [role=dialog]")) return;
           const shortcut = event.key.toLowerCase();
           if (shortcut === "j" || shortcut === "k") {
@@ -249,14 +252,16 @@ export function JobDetailsDrawer({
               <Button size="sm" variant="outline" className="h-8" disabled={rerunPending || (!job.sourceRequest && !spark)}
                 onClick={() => onRerun(job, detail)}><Play className={cn(actionIcon, "text-muted-foreground")} />{t("Rerun")}</Button>
             ) : null}
-            <Button size="sm" variant="outline" className="h-8" aria-label={t("Copy Job ID")}
-              onClick={() => void copy(job.id, "Job ID copied.")}><Copy className={cn(actionIcon, "text-muted-foreground")} />{t("Copy ID")}</Button>
-            <Popover>
+            <Popover open={moreOpen} onOpenChange={setMoreOpen}>
               <PopoverTrigger asChild>
                 <Button size="icon" variant="outline" className={cn("size-8", iconButton)} aria-label={t("More actions")}><Ellipsis className={actionIcon} /></Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-auto p-1">
-                <Button variant="ghost" size="sm" className="min-h-7" disabled={!account || downloading}
+              <PopoverContent align="end" aria-label={t("More actions")} className="flex w-auto flex-col p-1">
+                <Button variant="ghost" size="sm" className="min-h-7 justify-start" onClick={() => {
+                  setMoreOpen(false);
+                  void copy(job.id, "Job ID copied.");
+                }}><Copy className={cn(actionIcon, "text-muted-foreground")} />{t("Copy ID")}</Button>
+                <Button variant="ghost" size="sm" className="min-h-7 justify-start" disabled={!account || downloading}
                   onClick={() => void download()}><Download className={cn(actionIcon, "text-muted-foreground")} />{t("Download JSON")}</Button>
               </PopoverContent>
             </Popover>
@@ -265,7 +270,7 @@ export function JobDetailsDrawer({
                 disabled={cancel.isPending} onClick={() => setConfirm(true)}>{t("Kill")}</Button>
             ) : null}
           </div>
-          {state === "FAILED" ? (
+          {(state ?? job.state) === "FAILED" ? (
             <section aria-label={t("Failure Reason")} className="flex gap-2.5 rounded-[10px] border border-red-200! bg-red-50 p-3">
               <TriangleAlert className={cn(actionIcon, "mt-0.5 text-red-800")} />
               <div className="min-w-0 space-y-1">
@@ -273,11 +278,20 @@ export function JobDetailsDrawer({
                   {detail?.failureReason ? <code>{detail.failureReason}</code> : null}
                   <span>{t("Failure Reason")}</span>
                 </div>
-                <p className="text-sm break-words">{detail?.stateDetails ?? t("AWS did not return failure details.")}</p>
-                {onOpenLogs ? (
-                  <Button variant="link" size="sm" className="h-7 p-0 text-red-800" onClick={() => onOpenLogs(job, "driver")}>
-                    {t("View driver logs")}<ArrowRight className={inlineIcon} />
-                  </Button>
+                {detail ? <p className="text-sm wrap-anywhere">{detail.stateDetails ?? t("AWS did not return failure details.")}</p> : null}
+                {onOpenLogs || onAnalyze ? (
+                  <div className="flex flex-wrap items-center gap-x-4">
+                    {onOpenLogs ? (
+                      <Button variant="link" size="sm" className={failureAction} onClick={() => onOpenLogs(job, "driver")}>
+                        {t("View driver logs")}<ArrowRight className={inlineIcon} />
+                      </Button>
+                    ) : null}
+                    {onAnalyze ? (
+                      <Button variant="link" size="sm" className={failureAction} onClick={() => onAnalyze(job)}>
+                        <Sparkles className={inlineIcon} />{t("AI analysis")}
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             </section>

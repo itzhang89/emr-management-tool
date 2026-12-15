@@ -40,6 +40,7 @@ const jobHistory: TranslationDictionary = {
   // Row actions.
   Detail: "详情",
   Analyze: "分析",
+  "AI analysis": "AI 分析",
   Kill: "终止",
   Rerun: "重新运行",
   "Kill requested.": "已请求终止。",

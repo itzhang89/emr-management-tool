@@ -117,7 +117,8 @@ describe("JobHistoryPage", () => {
       selectedJobId: undefined,
       selectedJobVirtualClusterId: undefined,
       selectedS3Bucket: undefined,
-      selectedS3Prefix: undefined
+      selectedS3Prefix: undefined,
+      pendingAiAnalyze: undefined
     });
     window.localStorage.removeItem("emr-eks:job-history-search-recent:acct-test");
   });
@@ -336,12 +337,41 @@ describe("JobHistoryPage", () => {
     expect(screen.getByRole("dialog", { name: /Job run details/i })).toBeInTheDocument();
     expect(describeJob).toHaveBeenCalledWith("job-running", "vc-1");
 
-    await user.click(screen.getByRole("button", { name: /Copy Job ID/i }));
+    expect(screen.queryByRole("button", { name: "Copy ID" })).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "More actions" });
+    await user.click(more);
+    await user.click(within(screen.getByRole("dialog", { name: "More actions" })).getByRole("button", { name: "Copy ID" }));
     expect(writeText).toHaveBeenCalledWith("job-running");
+    expect(more).toHaveFocus();
     expect(screen.getByRole("dialog", { name: /Job run details/i })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i })).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
+  });
+
+  it("uses the latest AWS state and hands the selected job to the existing AI analysis flow", async () => {
+    const user = userEvent.setup();
+    const onOpenAiAssistant = vi.fn();
+    renderJobHistoryPage({ onOpenAiAssistant });
+
+    const row = screen.getByRole("row", { name: /running-etl RUNNING/i });
+    const trigger = within(row).getByRole("button", { name: /Detail/i });
+    await user.click(trigger);
+    const drawer = screen.getByRole("dialog", { name: /Job run details/i });
+    expect(within(drawer).queryByRole("button", { name: "AI analysis" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    describedJob = { name: "running-etl", state: "FAILED", stateDetails: "Driver container exited." };
+    await user.click(trigger);
+    const failure = within(screen.getByRole("region", { name: "Failure Reason" }));
+    expect(failure.getByRole("button", { name: "View driver logs" })).toBeInTheDocument();
+    await user.click(failure.getByRole("button", { name: "AI analysis" }));
+    expect(useSessionStore.getState().pendingAiAnalyze).toEqual({
+      jobId: "job-running",
+      jobName: "running-etl",
+      virtualClusterId: "vc-1"
+    });
+    expect(onOpenAiAssistant).toHaveBeenCalledTimes(1);
   });
 
   it("requests a fresh AWS response for each JSON download", async () => {
@@ -395,7 +425,7 @@ describe("JobHistoryPage", () => {
     await user.click(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i }));
 
     const dialog = screen.getByRole("dialog", { name: /Job run details/i });
-    expect(within(dialog).getByRole("button", { name: /Copy Job ID/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Copy Job Run ID" })).toBeInTheDocument();
     expect(within(dialog).getByText("emr-7.2.0-latest")).toBeInTheDocument();
     expect(within(dialog).getByText("Job is running")).toBeInTheDocument();
     expect(within(dialog).getByText("0")).toBeInTheDocument();
