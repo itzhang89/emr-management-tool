@@ -46,7 +46,7 @@ export function JobAutoRefreshToggle({
             className="flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-muted-foreground"
           >
             <RefreshCw className={cn("size-3.5", autoRefresh && isFetching ? "animate-spin" : undefined)} />
-            {autoRefresh ? <span className="tabular-nums">{refreshCountdown}s</span> : null}
+            <span className="w-6 text-right tabular-nums">{autoRefresh ? `${refreshCountdown}s` : "—"}</span>
           </label>
         </div>
       </TooltipTrigger>

@@ -141,3 +141,48 @@ body {
   color: var(--color-accent-foreground);
 }
 
+.history-calendar.rdp-root {
+  --rdp-accent-color: var(--color-primary);
+  --rdp-range_middle-background-color: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  --rdp-day-width: 44px;
+  --rdp-day-height: 32px;
+  --rdp-day_button-width: 36px;
+  --rdp-day_button-height: 32px;
+  --rdp-day_button-border-radius: var(--radius-md);
+  --rdp-selected-border: none;
+  --rdp-nav-height: 36px;
+  --rdp-weekday-padding: 6px 0;
+}
+
+.history-calendar.is-preview {
+  --rdp-range_middle-background-color: color-mix(in srgb, var(--color-primary) 7%, transparent);
+}
+
+.history-calendar .rdp-month_caption {
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.history-calendar .rdp-selected {
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.history-calendar .rdp-day_button {
+  margin-inline: auto;
+}
+
+.history-calendar .rdp-today:not(.rdp-selected) .rdp-day_button {
+  border: 1px solid var(--color-primary);
+}
+
+.history-calendar .rdp-day:not(.rdp-selected) .rdp-day_button:enabled:hover {
+  background-color: var(--color-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .history-calendar .rdp-day {
+    transition: background-color 120ms ease;
+  }
+}

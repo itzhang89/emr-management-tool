@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { endOfDay, format, startOfDay, startOfMonth, subDays } from "date-fns";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { JobHistoryPage, type LogTabIntent } from "./JobHistoryPage";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -1153,9 +1154,9 @@ describe("JobHistoryPage", () => {
     const statuses = screen.getByRole("group", { name: "Job state" });
     await user.click(within(statuses).getByRole("button", { name: "Running" }));
     await user.click(screen.getByRole("button", { name: "Creation time: Last 24 hours" }));
-    await user.click(screen.getByRole("button", { name: "Last 6 hours" }));
+    await user.click(screen.getByRole("button", { name: "Last 30 days" }));
     expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
-      createdWithinHours: 6
+      createdWithinHours: 720
     });
     expect(screen.queryByText("failed-etl")).not.toBeInTheDocument();
 
@@ -1168,7 +1169,7 @@ describe("JobHistoryPage", () => {
     await user.clear(input);
     expect(screen.queryByText("failed-etl")).not.toBeInTheDocument();
     expect(within(statuses).getByRole("button", { name: "Running" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Creation time: Last 6 hours" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Creation time: Last 30 days" })).toBeInTheDocument();
   });
 
   it("expands an empty failure filter and applies a complete custom date range", async () => {
@@ -1182,13 +1183,56 @@ describe("JobHistoryPage", () => {
       createdWithinHours: 168
     });
     await user.click(screen.getByRole("button", { name: "Creation time: Last 7 days" }));
-    await user.click(screen.getByRole("button", { name: "Custom range" }));
-    const from = "2026-06-09T15:30";
-    const to = "2026-06-10T15:30";
-    fireEvent.change(screen.getByLabelText("From"), { target: { value: from } });
-    fireEvent.change(screen.getByLabelText("To"), { target: { value: to } });
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
-      createdAfter: new Date(from).toISOString(), createdBefore: new Date(to).toISOString()
+    expect(screen.queryByRole("button", { name: /Last (hour|6 hours)/ })).not.toBeInTheDocument();
+    const first = startOfMonth(new Date());
+    const previous = subDays(first, 1);
+    const day = (date: Date) => screen.getByRole("button", { name: new RegExp(format(date, "PPPP")) });
+    await user.click(day(first));
+    expect(screen.getByText("Select an end date")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /previous month/i }));
+    await user.hover(day(previous));
+    expect(screen.getByText("2 days selected")).toBeInTheDocument();
+    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+      createdWithinHours: 168
+    });
+    await user.click(day(previous));
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+      createdAfter: previous.toISOString(), createdBefore: endOfDay(first).toISOString()
+    });
+
+    await user.click(screen.getByRole("button", { name: /Creation time:/ }));
+    await user.click(screen.getByRole("button", { name: /Start date/ }));
+    const earlier = subDays(previous, 1);
+    await user.click(day(earlier));
+    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+      createdAfter: earlier.toISOString(), createdBefore: endOfDay(first).toISOString()
+    });
+  });
+
+  it("discards an incomplete range and supports today and single-day selection", async () => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+    const trigger = screen.getByRole("button", { name: "Creation time: Last 24 hours" });
+    const today = startOfDay(new Date());
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: /Today,/ }));
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveTextContent("Last 24 hours");
+    await user.click(trigger);
+    expect(screen.getByText("Select a start date")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Today" }));
+    expect(trigger).toHaveTextContent(format(today, "MM/dd"));
+    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+      createdAfter: today.toISOString(), createdBefore: endOfDay(today).toISOString()
+    });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: /previous month/i }));
+    const lastDay = subDays(startOfMonth(today), 1);
+    await user.click(screen.getByRole("button", { name: new RegExp(format(lastDay, "PPPP")) }));
+    await user.keyboard("{Enter}");
+    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+      createdAfter: lastDay.toISOString(), createdBefore: endOfDay(lastDay).toISOString()
     });
   });
 
