@@ -35,9 +35,13 @@ export interface FailedJobHistoryQuery {
   virtualClusterId: string;
   name: string;
   window: JobStatsWindow;
+  /** Name links include every state and at least the most recent ranked failure. */
+  allStatesSince?: number;
 }
 
 interface FailedJobCount {
+  latest: DashboardJobRun;
+  lastFailure: number;
   name: string;
   count: number;
 }
@@ -130,24 +134,34 @@ export function aggregateHourlyJobCounts(
 
 export function rankFailedJobs(
   jobs: DashboardJobRun[],
-  { from, to }: JobStatsWindow
+  { from, to }: JobStatsWindow,
+  now = Date.now()
 ): FailedJobCount[] {
-  const countsByName = new Map<string, FailedJobCount>();
-
+  // A later retry can be outside the selected day. Track it without counting it.
+  const groups = new Map<string, FailedJobCount>();
   for (const job of jobs) {
-    if (job.state !== "FAILED") continue;
     const created = Date.parse(job.createdAt);
-    if (!Number.isFinite(created) || created < from || created > to) continue;
-
-    // Match the AI analysis tabs: strip run suffixes and compare titles without case.
+    if (!Number.isFinite(created) || created < from || created > now) continue;
     const name = jobGroupName(job.name, job.id);
     const key = jobTitleKey(name);
-    const entry = countsByName.get(key);
-    if (entry) entry.count += 1;
-    else countsByName.set(key, { name, count: 1 });
+    let entry = groups.get(key);
+    if (!entry) {
+      entry = { name, count: 0, latest: job, lastFailure: -Infinity };
+      groups.set(key, entry);
+    } else if (created > Date.parse(entry.latest.createdAt)) {
+      entry.latest = job;
+    }
+    if (job.state === "FAILED" && created <= to) {
+      if (created > entry.lastFailure) {
+        entry.name = name;
+        entry.lastFailure = created;
+      }
+      entry.count++;
+    }
   }
 
-  return [...countsByName.values()]
+  return [...groups.values()]
+    .filter(({ count }) => count > 0)
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
     .slice(0, FAILED_JOB_RANKING_LIMIT);
 }

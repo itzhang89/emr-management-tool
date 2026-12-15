@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components/emr/VirtualClusterSelect";
+import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
@@ -74,7 +75,7 @@ export function DashboardPage({ onOpenFailedJob }: {
     [dayStart, now, selectedDay]
   );
   const hourly = useMemo(() => aggregateHourlyJobCounts(jobs, recentWindow), [jobs, recentWindow]);
-  const failedJobs = useMemo(() => rankFailedJobs(jobs, recentWindow), [jobs, recentWindow]);
+  const failedJobs = useMemo(() => rankFailedJobs(jobs, recentWindow, now.getTime()), [jobs, recentWindow, now]);
   const successRate = successRatePercent(daily);
   const running = useMemo(() => countRunningJobs(jobs), [jobs]);
   const recentFailures = useMemo(() => countFailedInLast24Hours(jobs, now), [jobs, now]);
@@ -200,26 +201,43 @@ export function DashboardPage({ onOpenFailedJob }: {
                     <TableHeader className="sticky top-0 z-10 bg-card">
                       <TableRow>
                         <TableHead scope="col" className="h-7 px-2 text-xs">{t("Job Name")}</TableHead>
-                        <TableHead scope="col" className="h-7 w-24 px-2 text-right text-xs">{t("Failed runs")}</TableHead>
+                        <TableHead scope="col" className="h-7 w-24 px-2 text-xs" title={t("Latest run across all synced dates")}>
+                          {t("Latest status")}
+                        </TableHead>
+                        <TableHead scope="col" className="h-7 w-20 px-2 text-right text-xs">{t("Failed runs")}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {failedJobs.map(({ name, count }) => (
+                      {failedJobs.map(({ name, count, latest, lastFailure }) => (
                         <TableRow key={name}>
                           <TableCell className="h-7 px-2 py-0">
                             <Button
                               type="button"
                               variant="link"
-                              title={name}
+                              title={t("View run history for {name}", { name })}
                               disabled={!onOpenFailedJob}
-                              className="block h-auto w-full truncate rounded-sm p-0 text-left text-sm"
-                              onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow })}
+                              className="block h-7 w-full truncate rounded-sm p-0 text-left text-sm"
+                              onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow, allStatesSince: lastFailure })}
                             >
                               {name}
                             </Button>
                           </TableCell>
-                          <TableCell className="h-7 px-2 py-0 text-right font-medium text-destructive tabular-nums">
-                            {count}
+                          <TableCell className="h-7 px-2 py-0">
+                            <JobStateLabel state={latest.state} title={t("Latest run: {name} · {time}", {
+                              name: latest.name || latest.id, time: new Date(latest.createdAt).toLocaleString(locale)
+                            })} />
+                          </TableCell>
+                          <TableCell className="h-7 px-2 py-0 text-right">
+                            <Button
+                              type="button"
+                              variant="link"
+                              className="h-7 min-w-7 justify-end p-0 text-destructive tabular-nums"
+                              title={t("View failures for {name}", { name })}
+                              disabled={!onOpenFailedJob}
+                              onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow })}
+                            >
+                              {count}
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))}

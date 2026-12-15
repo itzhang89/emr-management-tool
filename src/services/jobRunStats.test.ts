@@ -74,13 +74,25 @@ describe("jobRunStats", () => {
     ];
 
     const window = { from: new Date(2026, 6, 28).getTime(), to: now.getTime() };
-    expect(rankFailedJobs(jobs, window)).toEqual([
+    expect(rankFailedJobs(jobs, window, now.getTime())).toMatchObject([
       { name: "etl", count: 3 },
       { name: "10", count: 1 },
       { name: "reports-123", count: 1 }
     ]);
-    expect(rankFailedJobs(jobs, { ...window, from: new Date(2026, 6, 25).getTime() })[0])
-      .toEqual({ name: "etl", count: 4 });
+    expect(rankFailedJobs(jobs, { ...window, from: new Date(2026, 6, 25).getTime() }, now.getTime())[0])
+      .toMatchObject({ name: "etl", count: 4 });
+  });
+
+  it("shows the latest retry outside the selected day without counting later failures", () => {
+    const window = recentJobStatsWindow(now);
+    const failed = job({ id: "f", name: "etl_260803", state: "FAILED", createdAt: now.toISOString() });
+    const retry = { ...failed, name: "ETL_260804", id: "r", state: "RUNNING" as const,
+      createdAt: new Date(window.to + 2000).toISOString() };
+    const jobs = [retry, failed, { ...failed, id: "later", createdAt: new Date(window.to + 1000).toISOString() },
+      { ...failed, id: "future", createdAt: new Date(window.to + 3000).toISOString() }];
+    expect(rankFailedJobs(jobs, window, window.to + 2000)).toEqual([
+      { name: "etl", count: 1, lastFailure: window.to, latest: retry }
+    ]);
   });
 
   it("sorts after aggregating and limits the ranking to 20 names", () => {
@@ -90,10 +102,10 @@ describe("jobRunStats", () => {
     });
     jobs.push(job({ ...jobs[24], id: "retry-24", name: "job-24_260803" }));
 
-    const ranked = rankFailedJobs(jobs, recentJobStatsWindow(now));
+    const ranked = rankFailedJobs(jobs, recentJobStatsWindow(now), now.getTime());
     expect(ranked).toHaveLength(20);
-    expect(ranked[0]).toEqual({ name: "job-24", count: 2 });
-    expect(ranked[19]).toEqual({ name: "job-18", count: 1 });
+    expect(ranked[0]).toMatchObject({ name: "job-24", count: 2 });
+    expect(ranked[19]).toMatchObject({ name: "job-18", count: 1 });
   });
 
   it("computes success rate and returns null when there are no terminal jobs", () => {
@@ -126,6 +138,6 @@ describe("jobRunStats", () => {
     expect(hourly[0]).toMatchObject({ start: window.from, failed: 1 });
     expect(hourly[23]).toMatchObject({ failed: 1 });
     expect(countFailedInLast24Hours(jobs, now)).toBe(2);
-    expect(rankFailedJobs(jobs, window)).toEqual([{ name: "etl", count: 2 }]);
+    expect(rankFailedJobs(jobs, window, now.getTime())).toMatchObject([{ name: "etl", count: 2 }]);
   });
 });

@@ -7,6 +7,12 @@ import type { TranslationDictionary } from "@/i18n/types";
  */
 const jobHistory: TranslationDictionary = {
   // Job History page chrome.
+  "View run history for {name}": "查看 {name} 的运行历史",
+  "Since {date}": "自 {date} 至今",
+  "Clear search": "清空搜索",
+  "Previous search": "返回上次查询",
+  "Back to previous search (Backspace outside text fields)": "返回之前的查询（输入框外按 Backspace 退格键）",
+  "Back to previous search": "返回之前的查询",
   "Search job names or IDs": "搜索作业名称或 ID",
   "Exact ID search includes all states and creation times.": "精确 ID 查找已忽略状态和创建时间。",
   All: "全部",

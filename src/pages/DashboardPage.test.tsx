@@ -86,7 +86,7 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("combobox", { name: "Recent activity range" })).toHaveTextContent("Last 24 hours");
     const ranking = screen.getByRole("table", { name: "Most frequent job failures" });
     expect(within(ranking).getAllByRole("row")).toHaveLength(2);
-    expect(within(ranking).getByRole("row", { name: "bad 1" })).toBeInTheDocument();
+    expect(within(ranking).getByRole("row", { name: "bad Failed 1" })).toBeInTheDocument();
     expect(screen.queryByText("Recent Jobs")).not.toBeInTheDocument();
     const oldestDay = new Date();
     oldestDay.setDate(oldestDay.getDate() - 6);
@@ -106,9 +106,13 @@ describe("DashboardPage", () => {
     expect(screen.getByTestId("hourly-chart")).toHaveTextContent("1 failures");
     expect(screen.getByText("Success Rate (15d)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Select earliest day with failures" }));
-    expect(screen.getByRole("row", { name: "BAD 1" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "BAD Failed 1" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "BAD" }));
 
+    expect(onOpenFailedJob).toHaveBeenCalledWith(expect.objectContaining({
+      name: "BAD", allStatesSince: expect.any(Number)
+    }));
+    await user.click(screen.getByRole("button", { name: "1" }));
     const olderDay = new Date(Date.now() - 9 * 24 * 60 * 60 * 1000);
     olderDay.setHours(0, 0, 0, 0);
     expect(onOpenFailedJob).toHaveBeenCalledWith({
@@ -118,7 +122,7 @@ describe("DashboardPage", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Back to last 24 hours" }));
-    expect(screen.getByRole("row", { name: "bad 1" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "bad Failed 1" })).toBeInTheDocument();
   });
 
   it("distinguishes an empty ranking from a sync in progress", () => {

@@ -71,7 +71,7 @@ const presets = [
   { hours: 24, label: "Last 24 hours" },
   { hours: 168, label: "Last 7 days" }
 ] as const;
-export type HistoryTimeRange = { hours: typeof presets[number]["hours"] } | { from: string; to: string };
+export type HistoryTimeRange = { hours: typeof presets[number]["hours"] } | { from: string; to?: string };
 
 function dateTimeInputValue(value: string): string {
   return format(new Date(value), "yyyy-MM-dd'T'HH:mm:ss.SSS");
@@ -84,7 +84,9 @@ export function JobHistoryTimeFilter({ range, onChange }: { range: HistoryTimeRa
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const preset = "hours" in range ? presets.find(({ hours }) => hours === range.hours) : undefined;
-  const label = t(preset?.label ?? "Custom range");
+  const label = "from" in range && !range.to
+    ? t("Since {date}", { date: format(new Date(range.from), "yyyy-MM-dd") })
+    : t(preset?.label ?? "Custom range");
   const invalidRange = Boolean(from && to && Date.parse(from) >= Date.parse(to));
 
   function updateRange(start: string, end: string) {
@@ -99,7 +101,7 @@ export function JobHistoryTimeFilter({ range, onChange }: { range: HistoryTimeRa
       if (next) {
         setEditingCustom("from" in range);
         setFrom("from" in range ? dateTimeInputValue(range.from) : "");
-        setTo("to" in range ? dateTimeInputValue(range.to) : "");
+        setTo("from" in range ? dateTimeInputValue(range.to ?? new Date().toISOString()) : "");
       }
     }}>
       <PopoverTrigger asChild>

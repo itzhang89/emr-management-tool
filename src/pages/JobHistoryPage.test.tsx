@@ -150,6 +150,69 @@ describe("JobHistoryPage", () => {
     });
   });
 
+  it("opens all states from a ranking name and expands to include an older failure", () => {
+    const from = Date.now() - 10 * 86400000;
+    const old = { ...jobs[0], name: "etl_260601", createdAt: new Date(from).toISOString(), state: "FAILED" as const };
+    jobs = [old, { ...old, id: "retry", name: "ETL", state: "COMPLETED", createdAt: new Date().toISOString() }];
+    renderJobHistoryPage({ initialFailureQuery: { accountId: "acct-test", virtualClusterId: "vc-1",
+      name: "etl", window: { from, to: from + 86400000 }, allStatesSince: from } });
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", expect.any(Boolean), undefined, true, undefined, {
+      createdAfter: new Date(new Date(from).setHours(0, 0, 0, 0)).toISOString(),
+      createdBefore: undefined
+    });
+    expect(screen.getByText("ETL")).toBeInTheDocument();
+    expect(screen.getByText("etl_260601")).toBeInTheDocument();
+  });
+
+  it("drills into a logical job and restores the original filtered page and selection", async () => {
+    const user = userEvent.setup();
+    const sample = { ...jobs[0], createdAt: new Date().toISOString() };
+    jobs = [
+      ...Array.from({ length: 20 }, (_, i) => ({ ...sample, id: String(i), state: "FAILED" as const, name: "etl-copy-" + i })),
+      { ...sample, id: "f", name: "etl_260610", state: "FAILED" },
+      { ...sample, id: "r", name: "ETL_260611", state: "COMPLETED" }
+    ];
+    renderJobHistoryPage();
+    await user.click(screen.getByRole("button", { name: "Failed" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    const viewport = screen.getByText("etl_260610").closest("table")!.parentElement!.parentElement!;
+    viewport.scrollTop = 120;
+    await user.click(screen.getByRole("button", { name: "View run history for etl_260610" }));
+    expect(viewport.scrollTop).toBe(0);
+    expect(screen.getByRole("button", { name: "Creation time: Last 7 days" })).toBeInTheDocument();
+    expect(screen.getByText("ETL_260611")).toBeInTheDocument();
+    expect(screen.queryByText("etl-copy-0")).toBeNull();
+    expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to previous search" }));
+    expect(viewport.scrollTop).toBe(120);
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Failed" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("etl_260610").closest("tr")).toHaveFocus();
+    expect(screen.queryByText("ETL_260611")).toBeNull();
+  });
+
+  it.each(["Backspace", "BrowserBack"])("returns with %s only outside editors and dialogs", async (key) => {
+    const user = userEvent.setup();
+    renderJobHistoryPage();
+    await user.click(screen.getAllByRole("button", { name: /^View run history for / })[0]);
+    const back = screen.getByRole("button", { name: "Back to previous search" });
+    expect(back).toHaveAttribute("aria-keyshortcuts", "Backspace BrowserBack");
+    expect(screen.getByText("Backspace")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByPlaceholderText("Search job names or IDs"), { key });
+    fireEvent.keyDown(window, { key, isComposing: true });
+    fireEvent.keyDown(window, { key, metaKey: true });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    fireEvent.keyDown(window, { key });
+    dialog.remove();
+    expect(back).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key });
+    expect(back).not.toBeInTheDocument();
+    expect(screen.queryByText("Backspace")).toBeNull();
+  });
+
   it("shows recent searches on focus and applies one immediately", async () => {
     const user = userEvent.setup();
     window.localStorage.setItem(

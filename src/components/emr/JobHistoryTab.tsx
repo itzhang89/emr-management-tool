@@ -4,7 +4,9 @@ import {
   activeStates, historyFilterStates, JobHistoryStatusFilter, JobHistoryTimeFilter,
   type HistoryStatus, type HistoryTimeRange
 } from "@/components/emr/JobHistoryFilters";
-import { JobRunsPanel } from "@/components/emr/JobRunsPanel";
+import { ArrowLeft, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { JobRunsPanel, type HistoryPosition } from "@/components/emr/JobRunsPanel";
 import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components/emr/VirtualClusterSelect";
 import { RecentSearchInput, type RecentSearchInputHandle } from "@/components/search/RecentSearchInput";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
@@ -22,14 +24,16 @@ import {
 } from "@/services/jobHistorySearchHistory";
 import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
 
-/**
- * The Job History tab: the job list as it was before logs moved in beside it.
- *
- * The only thing the tab treatment changed is Mod+F. The search box and every
- * open log tab's find bar listen on `window`, so an ungated handler here would
- * steal the shortcut from a log tab — ⌘F would jump to a search field the user
- * cannot even see.
- */
+type JobGroup = Pick<FailedJobHistoryIntent, "accountId" | "virtualClusterId" | "name">;
+
+function recentRunsRange(created: number): HistoryTimeRange {
+  const now = Date.now();
+  if (!Number.isFinite(created) || created > now - 168 * 3600_000) return { hours: 168 };
+  const start = new Date(created);
+  start.setHours(0, 0, 0, 0);
+  return { from: start.toISOString() };
+}
+
 export function JobHistoryTab({
   active,
   controlNavigation,
@@ -52,14 +56,31 @@ export function JobHistoryTab({
   const effectiveVirtualClusterId = useEffectiveVirtualClusterId();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
-  const [groupQuery, setGroupQuery] = useState(initialFailureQuery);
+  const [groupQuery, setGroupQuery] = useState<JobGroup | undefined>(initialFailureQuery);
+  const scope = JSON.stringify([accountId, activeAccount.data?.region, effectiveVirtualClusterId]);
+  const [previous, setPrevious] = useState<{
+    scope: string;
+    position: HistoryPosition;
+    group?: JobGroup;
+    searchInput: string;
+    submittedSearch: string;
+    status: HistoryStatus;
+    timeRange: HistoryTimeRange;
+  }>();
+  const [restorePosition, setRestorePosition] = useState<HistoryPosition>();
   const [searchInput, setSearchInput] = useState(initialFailureQuery?.name ?? "");
   const [submittedSearch, setSubmittedSearch] = useState("");
-  const [status, setStatus] = useState<HistoryStatus>(initialFailureQuery ? "failed" : "all");
-  const [timeRange, setTimeRange] = useState<HistoryTimeRange>(() => initialFailureQuery ? {
-    from: new Date(initialFailureQuery.window.from).toISOString(),
-    to: new Date(initialFailureQuery.window.to).toISOString()
-  } : { hours: 24 });
+  const [status, setStatus] = useState<HistoryStatus>(
+    initialFailureQuery && initialFailureQuery.allStatesSince === undefined ? "failed" : "all"
+  );
+  const [timeRange, setTimeRange] = useState<HistoryTimeRange>(() => {
+    if (!initialFailureQuery) return { hours: 24 };
+    if (initialFailureQuery.allStatesSince !== undefined) return recentRunsRange(initialFailureQuery.allStatesSince);
+    return {
+      from: new Date(initialFailureQuery.window.from).toISOString(),
+      to: new Date(initialFailureQuery.window.to).toISOString()
+    };
+  });
   const [findInAwsSignal, setFindInAwsSignal] = useState(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const searchInputRef = useRef<RecentSearchInputHandle>(null);
@@ -73,7 +94,7 @@ export function JobHistoryTab({
       exactId,
       ...("hours" in timeRange ? { createdWithinHours: timeRange.hours } : {
         createdAfter: new Date(timeRange.from).toISOString(),
-        createdBefore: new Date(timeRange.to).toISOString()
+        createdBefore: timeRange.to ? new Date(timeRange.to).toISOString() : undefined
       })
     };
   }, [exactId, timeRange]);
@@ -144,6 +165,7 @@ export function JobHistoryTab({
       setRecentSearches(rememberJobHistorySearch(accountId, original));
     }
     if (activeGroup && jobTitleKey(original) === jobTitleKey(activeGroup.name)) return;
+    setPrevious(undefined);
     setGroupQuery(undefined);
     const normalized = isLikelyEmrJobRunId(original) ? normalizeEmrJobRunId(original) : original;
     if (
@@ -159,6 +181,39 @@ export function JobHistoryTab({
     setSubmittedSearch(normalized);
   };
 
+  useEffect(() => {
+    setPrevious(undefined);
+  }, [scope]);
+
+  function viewHistory(job: JobRunSummary, position: HistoryPosition) {
+    if (!accountId || !effectiveVirtualClusterId) return;
+    const name = jobGroupName(job.name, job.id);
+    setPrevious({ scope, position, group: activeGroup, searchInput, submittedSearch, status, timeRange });
+    setGroupQuery({ accountId, virtualClusterId: effectiveVirtualClusterId, name });
+    setSearchInput(name);
+    setSubmittedSearch("");
+    setStatus("all");
+    setTimeRange(recentRunsRange(Date.parse(job.createdAt)));
+  }
+
+  function goBack() {
+    if (!previous || previous.scope !== scope) return;
+    setGroupQuery(previous.group);
+    setSearchInput(previous.searchInput);
+    setSubmittedSearch(previous.submittedSearch);
+    setStatus(previous.status);
+    setTimeRange(previous.timeRange);
+    setRestorePosition(previous.position);
+    setPrevious(undefined);
+  }
+
+  function clearSearch() {
+    setSearchInput("");
+    setSubmittedSearch("");
+    setGroupQuery(undefined);
+    setPrevious(undefined);
+  }
+
   const emptyMessage = status === "failed" && "hours" in timeRange && timeRange.hours === 24 && !submittedKeyword
     ? t("No failed jobs in the last 24 hours.")
     : t("No jobs match the current filters.");
@@ -168,24 +223,33 @@ export function JobHistoryTab({
       <div className="flex min-w-0 shrink-0 items-center gap-2">
         <JobHistoryStatusFilter status={status} counts={counts} onChange={setStatus} />
         <JobHistoryTimeFilter range={timeRange} onChange={setTimeRange} />
-        <RecentSearchInput
-          ref={searchInputRef}
-          className="@container min-w-0 flex-1 text-xs [&_kbd]:@max-[231px]:hidden"
-          inputClassName="pl-8 pr-2 text-table @[231px]:pr-12"
-          shortcutHint={formatModShortcut("F")}
-          value={searchInput}
-          onChange={(value) => {
-            setSearchInput(value);
-            if (!value.trim()) {
-              setSubmittedSearch("");
-              setGroupQuery(undefined);
-            }
-          }}
-          onSubmit={submitLocalSearch}
-          recentSearches={recentSearches}
-          placeholder={t("Search job names or IDs")}
-          listLabel={t("Recent job searches")}
-        />
+        {previous?.scope === scope && (
+          <Button variant="outline" size="icon" className="size-9 shrink-0" onClick={goBack}
+            aria-label={t("Back to previous search")} aria-keyshortcuts="Backspace BrowserBack"
+            title={t("Back to previous search (Backspace outside text fields)")}>
+            <ArrowLeft className="size-4" />
+          </Button>
+        )}
+        <div className="relative min-w-0 flex-1">
+          <RecentSearchInput
+            ref={searchInputRef}
+            className="@container w-full min-w-0 text-xs [&_kbd]:@max-[231px]:hidden"
+            inputClassName="pl-8 pr-9 text-table @[231px]:pr-12"
+            shortcutHint={searchInput ? undefined : formatModShortcut("F")}
+            value={searchInput}
+            onChange={(value) => value.trim() ? setSearchInput(value) : clearSearch()}
+            onSubmit={submitLocalSearch}
+            recentSearches={recentSearches}
+            placeholder={t("Search job names or IDs")}
+            listLabel={t("Recent job searches")}
+          />
+          {searchInput && (
+            <Button variant="ghost" size="icon" className="absolute top-1 right-1 size-7 text-muted-foreground"
+              aria-label={t("Clear search")} title={t("Clear search")} onClick={clearSearch}>
+              <X className="size-3.5" />
+            </Button>
+          )}
+        </div>
         <JobAutoRefreshToggle
           id="job-history-auto-refresh"
           autoRefresh={autoRefresh}
@@ -202,6 +266,9 @@ export function JobHistoryTab({
       <JobRunsPanel
         className="flex-1"
         historyActive={active}
+        onViewHistory={activeGroup && (previous || status === "all") ? undefined : viewHistory}
+        onBackToSearch={previous?.scope === scope ? goBack : undefined}
+        restorePosition={restorePosition}
         controlNavigation={controlNavigation}
         onOpenS3={onOpenS3}
         virtualClusterId={effectiveVirtualClusterId}

@@ -16,12 +16,12 @@ const states = {
   CANCELLED: { label: "Cancelled", ...neutral }
 } satisfies Record<JobState, { label: string } & typeof neutral>;
 
-export function JobStateLabel({ state, pill = false }: { state: JobState; pill?: boolean }) {
+export function JobStateLabel({ state, pill = false, title }: { state: JobState; pill?: boolean; title?: string }) {
   const t = useT();
   const style = states[state];
   if (!style) return <span>{state || "—"}</span>;
   return (
-    <span title={state} className={cn(
+    <span title={title ?? state} className={cn(
       "inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold",
       style.text, pill && ["rounded-full px-2 py-1", style.background]
     )}>

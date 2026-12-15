@@ -40,7 +40,17 @@ const createdColumn = "hidden @[56rem]/job-runs:table-cell";
 const durationColumn = "hidden @[62rem]/job-runs:table-cell";
 const rowControlSelector = "button, a, input, select, textarea, [contenteditable]";
 
+export interface HistoryPosition {
+  pageStart: number;
+  pageSize: number;
+  selectedRowId: string;
+  scrollTop: number;
+}
+
 export function JobRunsPanel({
+  onViewHistory,
+  onBackToSearch,
+  restorePosition,
   virtualClusterId,
   keyword,
   onOpenLogs,
@@ -72,6 +82,9 @@ export function JobRunsPanel({
   onOpenSubmit,
   onOpenAiAssistant
 }: {
+  onBackToSearch?: () => void;
+  onViewHistory?: (job: JobRunSummary, position: HistoryPosition) => void;
+  restorePosition?: HistoryPosition;
   virtualClusterId?: string;
   keyword?: string;
   /** Carries the job whose Logs button was pressed, so the caller does not have
@@ -248,9 +261,33 @@ export function JobRunsPanel({
     if (allJobs.length > 0 && pageAnchor >= allJobs.length) setPageAnchor(pageStart);
   }, [allJobs.length, pageAnchor, pageStart]);
 
-  useEffect(() => {
+  const pendingPosition = useRef<HistoryPosition | undefined>(undefined);
+  useLayoutEffect(() => {
+    pendingPosition.current = undefined;
     setPageAnchor(0);
-  }, [accountId, filterKey, keyword, virtualClusterId, submittedOnly]);
+  }, [drawerKey, filterKey, keyword, submittedOnly]);
+
+  useLayoutEffect(() => {
+    if (!restorePosition) return;
+    pendingPosition.current = restorePosition;
+    setPageSize(restorePosition.pageSize);
+    setPageAnchor(restorePosition.pageStart);
+  }, [restorePosition]);
+
+  // Wait for both the original query and the requested page before restoring focus.
+  useLayoutEffect(() => {
+    const position = pendingPosition.current;
+    const viewport = viewportRef.current;
+    if (!position || !viewport || jobs.isLoading || pageSize !== position.pageSize ||
+        pageStart !== Math.min(position.pageStart, (pageCount - 1) * pageSize)) return;
+    pendingPosition.current = undefined;
+    const index = visibleJobs.findIndex(job => job.id === position.selectedRowId);
+    if (index >= 0) {
+      setSelectedRowId(position.selectedRowId);
+      viewport.querySelectorAll<HTMLTableRowElement>("tbody tr[tabindex]")[index]?.focus({ preventScroll: true });
+    }
+    viewport.scrollTop = position.scrollTop;
+  });
 
   useEffect(() => {
     setDrawerSelection(undefined);
@@ -262,16 +299,24 @@ export function JobRunsPanel({
     setDrawerSelection({ key: drawerKey, job });
   };
 
+  const canGoBack = Boolean(historyActive && !drawerJob && onBackToSearch);
   const handleHistoryKey = useEffectEvent((event: KeyboardEvent) => {
     const { key } = event;
     const arrow = key === "ArrowDown" || key === "ArrowUp";
-    if (!arrow && key !== "Enter" && key !== "Escape") return;
+    const back = key === "Backspace" || key === "BrowserBack";
+    if (!back && !arrow && key !== "Enter" && key !== "Escape") return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || historyShortcutBlocked(event)) return;
 
     const target = event.target instanceof Element ? event.target : document.activeElement;
     const fromSearch = target?.matches('input[aria-autocomplete="list"][aria-expanded="false"]');
     if (target?.closest('textarea, select, [contenteditable], input, [role="combobox"]') &&
         !(fromSearch && key === "ArrowDown")) return;
+    if (back) {
+      if (!canGoBack || target?.closest('[role="textbox"], [role="searchbox"]')) return;
+      event.preventDefault();
+      if (!event.repeat) onBackToSearch?.();
+      return;
+    }
     const rows = viewportRef.current?.querySelectorAll<HTMLTableRowElement>("tbody tr[tabindex]");
     if (!rows?.length) return;
     const selected = rows[selectedRowIndex];
@@ -300,10 +345,10 @@ export function JobRunsPanel({
   });
 
   useEffect(() => {
-    if (!rowShortcuts) return;
+    if (!rowShortcuts && !canGoBack) return;
     window.addEventListener("keydown", handleHistoryKey, true);
     return () => window.removeEventListener("keydown", handleHistoryKey, true);
-  }, [rowShortcuts]);
+  }, [rowShortcuts, canGoBack]);
 
   const openLogs = (job: JobRunSummary, preferredLog?: "driver") => {
     setSelectedJobForLogs(job.id, job.virtualClusterId);
@@ -433,14 +478,31 @@ export function JobRunsPanel({
                       openDrawer(job, event.currentTarget);
                     }
                   } : undefined}
-                  className={cn("h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
+                  className={cn("group/run h-[max(4.25rem,var(--job-row-height))] @[44rem]/job-runs:h-[max(2rem,var(--job-row-height))] [&>td]:px-3 [&>td]:py-0.5",
                     job.id === highlightId && "bg-primary/10",
                     usesDrawer && "data-[state=selected]:bg-primary/10 data-[state=selected]:text-primary",
                     rowShortcuts && "scroll-mt-(--job-header-height) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                     drawerJob && "h-[max(2rem,var(--job-row-height))]")}
                 >
                   <TableCell className={drawerJob ? drawerNameColumn : nameColumn}>
-                    <div className="truncate font-medium" title={job.name}>{job.name}</div>
+                    <div className="flex items-center gap-1">
+                      <div className="min-w-0 truncate font-medium" title={job.name}>{job.name}</div>
+                      {onViewHistory && !drawerJob && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          title={t("View run history for {name}", { name: job.name })}
+                          aria-label={t("View run history for {name}", { name: job.name })}
+                          className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-[120ms] group-hover/run:opacity-100 group-data-[state=selected]/run:opacity-100 focus-visible:opacity-100 hover:bg-primary/10 hover:text-primary motion-reduce:transition-none"
+                          onClick={() => onViewHistory(job, {
+                            pageStart, pageSize, selectedRowId: job.id, scrollTop: viewportRef.current?.scrollTop ?? 0
+                          })}
+                        >
+                          <Search className="size-3.5" aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className={drawerJob ? drawerStateColumn : stateColumn}>
                     <JobStateLabel state={job.state} />
@@ -560,11 +622,14 @@ export function JobRunsPanel({
             <p className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
               {t("Page {page} of {pageCount}", { page, pageCount })}
             </p>
-            {rowShortcuts ? (
+            {rowShortcuts || canGoBack ? (
               <p id={shortcutHintId} className="hidden @[46rem]/job-runs:flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground [&_kbd]:rounded [&_kbd]:border [&_kbd]:bg-muted/50 [&_kbd]:px-1">
-                <span><kbd>↑</kbd><kbd>↓</kbd> {t("Select job")}</span>
-                <span><kbd>Enter</kbd> {t("View details")}</span>
-                <span className="hidden @[58rem]/job-runs:inline">
+                {rowShortcuts && <>
+                  <span><kbd>↑</kbd><kbd>↓</kbd> {t("Select job")}</span>
+                  <span><kbd>Enter</kbd> {t("View details")}</span>
+                </>}
+                {canGoBack && <span><kbd>Backspace</kbd> {t("Previous search")}</span>}
+                <span className={canGoBack ? "hidden @[70rem]/job-runs:inline" : "hidden @[58rem]/job-runs:inline"}>
                   {controlNavigation ? <><kbd>F6</kbd> {t("Exit control navigation")}</> :
                     <><kbd>Tab</kbd> / <kbd>⇧Tab</kbd> {t("Switch tabs")}</>}
                 </span>

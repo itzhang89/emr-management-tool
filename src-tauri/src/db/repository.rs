@@ -598,15 +598,15 @@ pub async fn list_dashboard_job_runs(
     created_after: &str,
 ) -> AppResult<Vec<DashboardJobRun>> {
     sqlx::query_as(
-        "select id, case when json_extract(payload, '$.state') = 'FAILED'
-                         then coalesce(json_extract(payload, '$.name'), '') else '' end as name,
+        "select id, coalesce(json_extract(payload, '$.name'), '') as name,
                 json_extract(payload, '$.state') as state, created_at
          from job_history
          where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
-           and json_extract(payload, '$.state') in ('COMPLETED', 'FAILED')
+           and json_extract(payload, '$.state') in
+               ('COMPLETED', 'FAILED', 'PENDING', 'SUBMITTED', 'CANCEL_PENDING', 'CANCELLED')
            and julianday(created_at) >= julianday(?4)
          union all
-         select id, '' as name, 'RUNNING' as state, created_at
+         select id, coalesce(json_extract(payload, '$.name'), '') as name, 'RUNNING' as state, created_at
          from job_history
          where account_id = ?1 and region = ?2 and virtual_cluster_id = ?3
            and json_extract(payload, '$.state') = 'RUNNING'
@@ -1171,9 +1171,10 @@ mod tests {
             .map(|row| (row.id.as_str(), row.name.as_str(), row.state.as_str()))
             .collect();
         assert_eq!(summary, [
-            ("completed", "", "COMPLETED"),
+            ("completed", "etl", "COMPLETED"),
+            ("pending", "etl", "PENDING"),
             ("failure", "etl", "FAILED"),
-            ("old-running", "", "RUNNING"),
+            ("old-running", "etl", "RUNNING"),
         ]);
     }
 

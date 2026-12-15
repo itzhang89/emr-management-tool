@@ -15,6 +15,10 @@ const dashboard: TranslationDictionary = {
   "Rolling last 24 hours": "最近 24 小时滚动统计",
   "{days}d": "{days} 天",
 
+  "Latest status": "最近状态",
+  "Latest run across all synced dates": "截至当前最近一次同步的运行状态，不受所选日期限制",
+  "Latest run: {name} · {time}": "最近一次运行：{name} · {time}",
+  "View failures for {name}": "查看 {name} 的失败记录",
   // Job trends.
   "Daily trend": "按日趋势",
   "Daily trend range": "日趋势时间范围",
