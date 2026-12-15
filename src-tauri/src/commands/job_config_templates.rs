@@ -61,7 +61,7 @@ pub async fn list_job_config_templates(
 pub async fn create_job_config_template(
     mut request: JobConfigTemplateSaveRequest,
 ) -> AppResult<JobConfigTemplatesResponse> {
-    let pool = account_pool(&request.account_id).await?;
+    let pool = template_write_pool(&request).await?;
     if default_job_config_templates()
         .iter()
         .any(|template| template.id == request.template.id)
@@ -74,16 +74,34 @@ pub async fn create_job_config_template(
     let now = Utc::now();
     request.template.created_at = now;
     request.template.updated_at = now;
-    if request.resolve_import_name {
-        prepare_account_templates(&pool, &request.account_id).await?;
-        repository::import_job_config_template(&pool, &request.account_id, request.template)
-            .await?;
-        return Ok(JobConfigTemplatesResponse {
-            job_config_templates: repository::list_job_config_templates(&pool, &request.account_id)
+    if request.resolve_import_name || request.variable_import.is_some() {
+        let operation = if request.resolve_import_name {
+            prepare_account_templates(&pool, &request.account_id).await?;
+            repository::TemplateWrite::Import
+        } else {
+            repository::TemplateWrite::Create
+        };
+        repository::save_imported_template(
+            &pool,
+            &request.account_id,
+            request.template,
+            operation,
+            request.variable_import,
+        )
+        .await?;
+        if request.resolve_import_name {
+            return Ok(JobConfigTemplatesResponse {
+                job_config_templates: repository::list_job_config_templates(
+                    &pool,
+                    &request.account_id,
+                )
                 .await?,
-        });
+            });
+        }
+    } else {
+        repository::create_job_config_template(&pool, &request.account_id, &request.template)
+            .await?;
     }
-    repository::create_job_config_template(&pool, &request.account_id, &request.template).await?;
     templates_for_account(&pool, &request.account_id).await
 }
 
@@ -91,9 +109,21 @@ pub async fn create_job_config_template(
 pub async fn update_job_config_template(
     mut request: JobConfigTemplateSaveRequest,
 ) -> AppResult<JobConfigTemplatesResponse> {
-    let pool = account_pool(&request.account_id).await?;
+    let pool = template_write_pool(&request).await?;
     request.template.updated_at = Utc::now();
-    repository::update_job_config_template(&pool, &request.account_id, &request.template).await?;
+    if request.variable_import.is_some() {
+        repository::save_imported_template(
+            &pool,
+            &request.account_id,
+            request.template,
+            repository::TemplateWrite::Update,
+            request.variable_import,
+        )
+        .await?;
+    } else {
+        repository::update_job_config_template(&pool, &request.account_id, &request.template)
+            .await?;
+    }
     templates_for_account(&pool, &request.account_id).await
 }
 
@@ -168,7 +198,15 @@ pub async fn list_account_template_variables(
 pub async fn save_account_template_variables(
     request: AccountTemplateVariablesRequest,
 ) -> AppResult<AccountTemplateVariables> {
-    for name in request.variables.keys() {
+    validate_variable_names(&request.variables)?;
+    let pool = active_account_variables_pool(&request.account_id).await?;
+    repository::save_account_template_variables(&pool, &request.account_id, &request.variables)
+        .await?;
+    Ok(request.variables)
+}
+
+fn validate_variable_names(variables: &AccountTemplateVariables) -> AppResult<()> {
+    for name in variables.keys() {
         if name.is_empty()
             || !name
                 .bytes()
@@ -180,8 +218,14 @@ pub async fn save_account_template_variables(
             )));
         }
     }
-    let pool = active_account_variables_pool(&request.account_id).await?;
-    repository::save_account_template_variables(&pool, &request.account_id, &request.variables)
-        .await?;
-    Ok(request.variables)
+    Ok(())
+}
+
+async fn template_write_pool(request: &JobConfigTemplateSaveRequest) -> AppResult<SqlitePool> {
+    if let Some(import) = &request.variable_import {
+        validate_variable_names(&import.variables)?;
+        active_account_variables_pool(&request.account_id).await
+    } else {
+        account_pool(&request.account_id).await
+    }
 }

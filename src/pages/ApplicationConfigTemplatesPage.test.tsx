@@ -5,6 +5,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { saveTextFile } from "@/services/fileDownload";
 import { ApplicationConfigTemplatesPage } from "@/pages/ApplicationConfigTemplatesPage";
 import type { JobConfigTemplate } from "@/types/domain";
 
@@ -119,6 +120,62 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(view.state.doc.toString()).toBe('{"name":"${ENV}"}');
     await user.keyboard("{Meta>}s{/Meta}");
     expect(updateTemplate).toHaveBeenCalledWith(expect.objectContaining({ payloadTemplate: '{"name":"${ENV}"}' }));
+  });
+
+  it.each([false, true])("exports account variables only on opt-in (%s)", async include => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "More actions for example" }));
+    await user.click(screen.getByRole("button", { name: "Export JSON" }));
+    const option = screen.getByRole("checkbox", { name: /Include account variables/ });
+    expect(option).not.toBeChecked();
+    if (include) await user.click(option);
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    const file = JSON.parse(vi.mocked(saveTextFile).mock.calls[0][1]);
+    expect(file.accountVariables).toEqual(include ? { ACCOUNT_BUCKET: { value: "example-bucket" } } : undefined);
+  });
+
+  it.each([true, false])("handles automatic variable import with the checkbox set to %s", async include => {
+    const user = userEvent.setup();
+    renderPage();
+    const option = screen.getByRole("checkbox", { name: "Import account variables" });
+    expect(option).toBeChecked();
+    if (!include) await user.click(option);
+    openTextFile.mockResolvedValueOnce(JSON.stringify({ ...example, accountVariables: { ACCOUNT_BUCKET: "example-bucket", NEW: "hello" } }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(importTemplate.mock.calls[0][0].variableImport).toEqual(include ? { expected: {}, variables: { NEW: { value: "hello" } } } : undefined);
+  });
+
+  it.each(["Cancel", "Keep local values", "Overwrite"])("handles variable conflicts with %s", async action => {
+    const user = userEvent.setup();
+    renderPage();
+    openTextFile.mockResolvedValueOnce(JSON.stringify({ ...example, accountVariables: { ACCOUNT_BUCKET: "changed", NEW: "hello" } }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Overwrite account variables?" }));
+    expect(dialog.getByText("ACCOUNT_BUCKET")).toBeInTheDocument();
+    expect(dialog.queryByText("changed")).not.toBeInTheDocument();
+    expect(importTemplate).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: action }));
+    if (action === "Cancel") expect(importTemplate).not.toHaveBeenCalled();
+    else {
+      const plan = importTemplate.mock.calls[0][0].variableImport;
+      expect(plan.variables.NEW.value).toBe("hello");
+      expect(plan.variables.ACCOUNT_BUCKET?.value).toBe(action === "Overwrite" ? "changed" : undefined);
+      expect(plan.expected.ACCOUNT_BUCKET?.value).toBe(action === "Overwrite" ? "example-bucket" : undefined);
+    }
+  });
+
+  it("stages imported variables in the editor until save", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    openTextFile.mockResolvedValueOnce(JSON.stringify({ ...example, accountVariables: { NEW: "hello" } }));
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("button", { name: "Import JSON" }));
+    expect(createTemplate).not.toHaveBeenCalled();
+    expect(screen.getByText(/Saving will import 1/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(createTemplate.mock.calls[0][0].variableImport.variables.NEW.value).toBe("hello");
   });
 
   it("passes the original name to the import mutation for conflict resolution", async () => {

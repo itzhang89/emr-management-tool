@@ -1,4 +1,4 @@
-import type { JobConfigTemplate } from "@/types/domain";
+import type { JobConfigTemplate, JobTemplateWrite } from "@/types/domain";
 import { tauriClient } from "./tauriClient";
 
 function unwrapTemplates(response: { jobConfigTemplates: JobConfigTemplate[] }) {
@@ -11,12 +11,12 @@ function unwrapTemplates(response: { jobConfigTemplates: JobConfigTemplate[] }) 
 
 export const jobConfigTemplateService = {
   list: async (accountId: string) => unwrapTemplates(await tauriClient.listJobConfigTemplates({ accountId })),
-  create: async (accountId: string, template: JobConfigTemplate) =>
-    unwrapTemplates(await tauriClient.createJobConfigTemplate({ accountId, template })),
-  import: async (accountId: string, template: JobConfigTemplate) =>
-    unwrapTemplates(await tauriClient.createJobConfigTemplate({ accountId, template, resolveImportName: true })),
-  update: async (accountId: string, template: JobConfigTemplate) =>
-    unwrapTemplates(await tauriClient.updateJobConfigTemplate({ accountId, template })),
+  create: async (accountId: string, { variableImport, ...template }: JobTemplateWrite) =>
+    unwrapTemplates(await tauriClient.createJobConfigTemplate({ accountId, variableImport, template })),
+  import: async (accountId: string, { variableImport, ...template }: JobTemplateWrite) =>
+    unwrapTemplates(await tauriClient.createJobConfigTemplate({ accountId, variableImport, template, resolveImportName: true })),
+  update: async (accountId: string, { variableImport, ...template }: JobTemplateWrite) =>
+    unwrapTemplates(await tauriClient.updateJobConfigTemplate({ accountId, variableImport, template })),
   setScope: async (accountId: string, request: { id: string; scope: NonNullable<JobConfigTemplate["scope"]> }) =>
     unwrapTemplates(await tauriClient.setJobConfigTemplateScope({ accountId, ...request })),
   delete: async (accountId: string, id: string) =>

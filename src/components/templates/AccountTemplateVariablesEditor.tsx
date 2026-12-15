@@ -1,5 +1,5 @@
 import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Copy, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { DeleteVariableButton } from "@/components/templates/DeleteVariableButton";
@@ -30,7 +30,9 @@ function makeRows(variables: AccountTemplateVariables) {
   }));
 }
 
-export function AccountTemplateVariablesEditor({ accountId }: { accountId: string }) {
+type EditorProps = { accountId: string; onDirty?: (dirty: boolean) => void };
+
+export function AccountTemplateVariablesEditor({ accountId, onDirty }: EditorProps) {
   const t = useT();
   const variables = useAccountTemplateVariables(accountId);
 
@@ -38,7 +40,7 @@ export function AccountTemplateVariablesEditor({ accountId }: { accountId: strin
     <section className="space-y-3">
       <h2 className="text-sm font-semibold">{t("Custom variables")}</h2>
       {variables.data ? (
-        <AccountTemplateVariablesForm key={accountId} accountId={accountId} initialValues={variables.data} />
+        <AccountTemplateVariablesForm onDirty={onDirty} key={accountId} accountId={accountId} initialValues={variables.data} />
       ) : variables.isError ? (
         <p role="alert" className="text-sm text-destructive">{t("Could not load account template variables.")}</p>
       ) : (
@@ -50,9 +52,9 @@ export function AccountTemplateVariablesEditor({ accountId }: { accountId: strin
 
 function AccountTemplateVariablesForm({
   accountId,
+  onDirty,
   initialValues
-}: {
-  accountId: string;
+}: EditorProps & {
   initialValues: AccountTemplateVariables;
 }) {
   const t = useT();
@@ -70,6 +72,22 @@ function AccountTemplateVariablesForm({
   const dirty = mode === "env" ? envDraft !== savedEnv : rowsDirty;
 
   useWorkspaceDraft(dirty);
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
+
+  const previousValues = useRef(initialValues);
+  // A template import can update the saved variables while this tab stays mounted.
+  useEffect(() => {
+    if (dirty || previousValues.current === initialValues) return;
+    previousValues.current = initialValues;
+    const env = formatAccountTemplateVariablesEnv(initialValues);
+    if (env === savedEnv) return;
+    const updated = makeRows(initialValues);
+    setSavedRows(updated);
+    setRows(updated);
+    setSavedEnv(env);
+    setEnvDraft(env);
+    setEnvError(undefined);
+  }, [initialValues, dirty, savedEnv]);
 
   const readForm = () => {
     const variables: AccountTemplateVariables = Object.create(null);

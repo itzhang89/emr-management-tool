@@ -23,7 +23,10 @@ function useTemplateMutation<T>(mutate: (accountId: string, value: T) => Promise
       if (!accountId) throw new Error("No active AWS account.");
       return mutate(accountId, value);
     },
-    onSuccess: async () => {
+    onSuccess: async (_, value) => {
+      if (value && typeof value === "object" && "variableImport" in value && value.variableImport) {
+        await queryClient.invalidateQueries({ queryKey: ["accountTemplateVariables", accountId] });
+      }
       // Remove inactive snapshots so switching accounts cannot show stale sharing state.
       queryClient.removeQueries({ queryKey: templatesKey, type: "inactive" });
       await queryClient.invalidateQueries({ queryKey: templatesKey });

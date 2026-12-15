@@ -1,8 +1,8 @@
 use crate::db::app_data_dir;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AccountTemplateVariable, AccountTemplateVariables, ApplicationTemplate, AwsAccount,
-    DashboardJobRun, JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter,
+    AccountTemplateVariable, AccountTemplateVariables, AccountVariableImport, ApplicationTemplate,
+    AwsAccount, DashboardJobRun, JobConfigTemplate, JobConfigTemplateScope, JobHistoryFilter,
     JobLogConfiguration, JobRunSummary, ResourceTemplate,
 };
 use chrono::{Duration, Utc};
@@ -189,22 +189,63 @@ pub async fn create_job_config_template(
     insert_job_config_template(pool, account_id, template).await
 }
 
-pub async fn import_job_config_template(
+pub enum TemplateWrite {
+    Create,
+    Import,
+    Update,
+}
+
+pub async fn save_imported_template(
     pool: &SqlitePool,
     account_id: &str,
     mut template: JobConfigTemplate,
+    operation: TemplateWrite,
+    variable_import: Option<AccountVariableImport>,
 ) -> AppResult<()> {
-    template.scope = JobConfigTemplateScope::Private;
     let mut tx = pool
         .begin_with("begin immediate")
         .await
         .map_err(|error| AppError::storage(error.to_string()))?;
+    if matches!(operation, TemplateWrite::Import) {
+        template.scope = JobConfigTemplateScope::Private;
+        resolve_import_name(&mut tx, account_id, &mut template).await?;
+    }
+    match operation {
+        TemplateWrite::Update => write_job_config_template(&mut *tx, account_id, &template).await?,
+        _ => insert_job_config_template(&mut *tx, account_id, &template).await?,
+    }
+    if let Some(import) = variable_import {
+        let mut current = list_account_template_variables(&mut *tx, account_id).await?;
+        for (name, value) in import.variables {
+            // Another edit may have landed while the confirmation dialog was open.
+            if current.get(&name) == Some(&value) {
+                continue;
+            }
+            if current.get(&name) != import.expected.get(&name) {
+                return Err(AppError::validation(format!(
+                    "Account variable {name} changed. Please import again."
+                )));
+            }
+            current.insert(name, value);
+        }
+        save_account_template_variables(&mut *tx, account_id, &current).await?;
+    }
+    tx.commit()
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))
+}
+
+async fn resolve_import_name(
+    connection: &mut sqlx::SqliteConnection,
+    account_id: &str,
+    template: &mut JobConfigTemplate,
+) -> AppResult<()> {
     let names: HashSet<String> = sqlx::query_scalar(
         "select name from job_config_templates
          where scope = 'shared' or (scope = 'private' and account_id = ?1)",
     )
     .bind(account_id)
-    .fetch_all(&mut *tx)
+    .fetch_all(connection)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?
     .into_iter()
@@ -218,10 +259,7 @@ pub async fn import_job_config_template(
             index += 1;
         }
     }
-    insert_job_config_template(&mut *tx, account_id, &template).await?;
-    tx.commit()
-        .await
-        .map_err(|error| AppError::storage(error.to_string()))
+    Ok(())
 }
 
 async fn insert_job_config_template<'e>(
@@ -382,8 +420,8 @@ enum StoredAccountTemplateVariable {
     Legacy(String),
 }
 
-pub async fn list_account_template_variables(
-    pool: &SqlitePool,
+pub async fn list_account_template_variables<'e>(
+    pool: impl Executor<'e, Database = Sqlite>,
     account_id: &str,
 ) -> AppResult<AccountTemplateVariables> {
     let payload: Option<String> =
@@ -411,8 +449,8 @@ pub async fn list_account_template_variables(
         .collect())
 }
 
-pub async fn save_account_template_variables(
-    pool: &SqlitePool,
+pub async fn save_account_template_variables<'e>(
+    pool: impl Executor<'e, Database = Sqlite>,
     account_id: &str,
     variables: &AccountTemplateVariables,
 ) -> AppResult<()> {
@@ -1142,7 +1180,7 @@ mod tests {
     #[tokio::test]
     async fn imports_keep_the_original_name_until_it_conflicts_with_a_visible_template() {
         use super::{
-            create_job_config_template, import_job_config_template, list_job_config_templates,
+            create_job_config_template, list_job_config_templates, save_imported_template,
             seed_job_config_template, JobConfigTemplateScope,
         };
 
@@ -1179,9 +1217,15 @@ mod tests {
         ] {
             template.id = id.into();
             template.name = name.into();
-            import_job_config_template(&pool, "acct-a", template.clone())
-                .await
-                .unwrap();
+            save_imported_template(
+                &pool,
+                "acct-a",
+                template.clone(),
+                super::TemplateWrite::Import,
+                None,
+            )
+            .await
+            .unwrap();
         }
 
         let templates = list_job_config_templates(&pool, "acct-a").await.unwrap();
@@ -1416,6 +1460,73 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn template_import_merges_approved_variables_and_rolls_back_on_new_conflicts() {
+        use super::*;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query("insert into aws_accounts (id, name, region, payload) values ('a','a','eu-central-1','{}')")
+            .execute(&pool).await.unwrap();
+        let existing =
+            serde_json::from_str(r#"{"KEEP":{"value":"x"},"ENV":{"value":"dev"}}"#).unwrap();
+        save_account_template_variables(&pool, "a", &existing)
+            .await
+            .unwrap();
+        let mut template = crate::state::default_job_config_templates().remove(0);
+        template.id = "imported".into();
+        template.built_in = false;
+        let batch = |expected: &str| {
+            Some(AccountVariableImport {
+                variables: serde_json::from_str(
+                    r#"{"NEW":{"value":"y"},"ENV":{"value":"prod","description":"stage"}}"#,
+                )
+                .unwrap(),
+                expected: serde_json::from_str(expected).unwrap(),
+            })
+        };
+        for expected in ["{}", r#"{"ENV":{"value":"stale"}}"#] {
+            assert!(save_imported_template(
+                &pool,
+                "a",
+                template.clone(),
+                TemplateWrite::Import,
+                batch(expected)
+            )
+            .await
+            .is_err());
+            assert!(list_job_config_templates(&pool, "a")
+                .await
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                list_account_template_variables(&pool, "a").await.unwrap(),
+                existing
+            );
+        }
+        save_imported_template(
+            &pool,
+            "a",
+            template.clone(),
+            TemplateWrite::Import,
+            batch(r#"{"ENV":{"value":"dev"}}"#),
+        )
+        .await
+        .unwrap();
+        let merged = list_account_template_variables(&pool, "a").await.unwrap();
+        assert_eq!(merged["KEEP"].value, "x");
+        assert_eq!(merged["NEW"].value, "y");
+        assert_eq!(merged["ENV"].description.as_deref(), Some("stage"));
+        assert_eq!(merged["ENV"].value, "prod");
+        template.scope = JobConfigTemplateScope::Private;
+        save_imported_template(&pool, "a", template, TemplateWrite::Update, batch("{}"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

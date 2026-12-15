@@ -18,8 +18,7 @@ import {
   Edit2,
   Plus,
   RotateCcw,
-  Trash2,
-  Upload
+  Trash2
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -61,12 +60,8 @@ import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import { defaultExamplePayload } from "@/services/jobConfigExamples";
 import { buildKnownTemplateVariables, scanTemplateVariables } from "@/services/jsonTemplateVariables";
-import {
-  buildImportedJobConfigTemplate,
-  parseImportedJobConfigTemplate,
-  serializeJobConfigTemplate
-} from "@/services/jobConfigImportExport";
-import { openTextFile, saveTextFile } from "@/services/fileDownload";
+import { buildImportedJobConfigTemplate } from "@/services/jobConfigImportExport";
+import { TemplateExportDialog, TemplateImportButton } from "@/components/templates/TemplateTransfer";
 import { defaultFormatForVariableType } from "@/services/dateFormat";
 import {
   BOOLEAN_OUTPUT_OPTIONS,
@@ -77,7 +72,13 @@ import {
   resolveBooleanDefaultValue
 } from "@/services/booleanVariable";
 import { ENUM_DISPLAY_OPTIONS, inferEnumDisplayFormat, parseEnumDisplayFormat } from "@/services/enumVariable";
-import type { JobConfigTemplate, TemplateVariableDefinition, TemplateVariableType } from "@/types/domain";
+import type {
+  AccountVariableImport,
+  JobTemplateWrite,
+  JobConfigTemplate,
+  TemplateVariableDefinition,
+  TemplateVariableType
+} from "@/types/domain";
 import { cn } from "@/lib/utils";
 
 type Editing = { template?: JobConfigTemplate } | undefined;
@@ -97,6 +98,7 @@ type TemplateEditorSnapshot = Pick<
 
 type TemplatePanelProps = {
   embedded?: boolean;
+  variablesDirty?: boolean;
   createInitially?: boolean;
   onUse?: (id: string) => void;
   onEditing?: (editing: boolean) => void;
@@ -110,6 +112,7 @@ export function ApplicationConfigTemplatesPage(props: TemplatePanelProps) {
 function AccountTemplatesPanel({
   accountId,
   embedded,
+  variablesDirty,
   createInitially,
   onUse,
   onEditing
@@ -164,15 +167,7 @@ function AccountTemplatesPanel({
     return () => window.removeEventListener("keydown", handleKey);
   }, [embedded, editing]);
 
-  const importTemplate = async (raw: string) => {
-    try {
-      const payload = parseImportedJobConfigTemplate(raw);
-      await importJobConfigTemplate.mutateAsync(buildImportedJobConfigTemplate(payload));
-      toast.success(t("Application config template imported."));
-    } catch (error) {
-      toast.error(formatAppError(error, t("Failed to import template.")));
-    }
-  };
+  const [exporting, setExporting] = useState<JobConfigTemplate>();
 
   const changeTemplateSharing = async (id: string, scope: "shared" | "private") => {
     try {
@@ -182,7 +177,7 @@ function AccountTemplatesPanel({
     }
   };
 
-  const saveTemplate = async (template: JobConfigTemplate) => {
+  const saveTemplate = async (template: JobTemplateWrite) => {
     try {
       if (editing?.template) {
         await updateTemplate.mutateAsync(template);
@@ -219,19 +214,18 @@ function AccountTemplatesPanel({
             </SelectContent>
           </Select>
           <div className="ml-auto flex gap-2 [&_svg]:size-4">
-            <Button
-              size="sm"
-              variant="outline"
+            <TemplateImportButton
               disabled={importJobConfigTemplate.isPending}
-              onClick={async () => {
-                const content = await openTextFile();
-                if (!content) return;
-                await importTemplate(content);
+              variablesDirty={variablesDirty}
+              onImport={async (payload, variableImport) => {
+                await importJobConfigTemplate.mutateAsync({ ...buildImportedJobConfigTemplate(payload), variableImport });
+                toast.success(
+                  variableImport
+                    ? t("Imported template and {count} account variables.", { count: Object.keys(variableImport.variables).length })
+                    : t("Application config template imported.")
+                );
               }}
-            >
-              <Upload data-icon="inline-start" />
-              {t("Import")}
-            </Button>
+            />
             <Button size="sm" onClick={() => setEditing({})}>
               <Plus data-icon="inline-start" />
               {t("New template")}
@@ -354,22 +348,7 @@ function AccountTemplatesPanel({
                             <Copy />
                             {t("Duplicate")}
                           </Button>
-                          <Button
-                            variant="ghost"
-                            onClick={async () => {
-                              const saved = await saveTextFile(
-                                `${template.name.replace(/\s+/g, "-").toLowerCase()}.json`,
-                                serializeJobConfigTemplate({
-                                  name: template.name,
-                                  description: template.description,
-                                  payloadTemplate: template.payloadTemplate,
-                                  customVariables: template.customVariables ?? [],
-                                  defaultResourceTemplateId: template.defaultResourceTemplateId
-                                })
-                              );
-                              if (saved) toast.success(t("Template exported."));
-                            }}
-                          >
+                          <Button variant="ghost" onClick={() => setExporting(template)}>
                             <Download />
                             {t("Export JSON")}
                           </Button>
@@ -435,8 +414,10 @@ function AccountTemplatesPanel({
           </div>
         </div>
       </div>
+      {exporting && <TemplateExportDialog template={exporting} onClose={() => setExporting(undefined)} />}
       {editing && (
         <JobConfigTemplateEditor
+          variablesDirty={variablesDirty}
           editing={editing}
           accountVariableNames={Object.keys(accountVariables ?? {})}
           saving={createTemplate.isPending || updateTemplate.isPending}
@@ -476,17 +457,19 @@ function AccountTemplatesPanel({
 }
 
 function JobConfigTemplateEditor({
+  variablesDirty,
   editing,
-  accountVariableNames,
+  accountVariableNames: savedVariableNames,
   saving,
   onOpenChange,
   onSave
 }: {
+  variablesDirty?: boolean;
   editing: Editing;
   accountVariableNames: string[];
   saving: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (template: JobConfigTemplate) => Promise<void>;
+  onSave: (template: JobTemplateWrite) => Promise<void>;
 }) {
   const t = useT();
   const resourceTemplates = useTemplates();
@@ -500,6 +483,8 @@ function JobConfigTemplateEditor({
   const [customVariables, setCustomVariables] = useState<TemplateVariableDefinition[]>(initial.customVariables);
   const [defaultResourceTemplateId, setDefaultResourceTemplateId] = useState(initial.defaultResourceTemplateId);
   const [resetSnapshot, setResetSnapshot] = useState(initial);
+  const [variableImport, setVariableImport] = useState<AccountVariableImport>();
+  const accountVariableNames = [...new Set([...savedVariableNames, ...Object.keys(variableImport?.variables ?? {})])];
   const [variableEditorKey, setVariableEditorKey] = useState(0);
   const knownVariableNamesKey = [...customVariables.map((variable) => variable.name.trim()), ...accountVariableNames]
     .filter(Boolean)
@@ -522,8 +507,9 @@ function JobConfigTemplateEditor({
   const [width, setWidth] = useState(364);
   const [showVariables, setShowVariables] = useState(true);
   const dirty =
+    Boolean(variableImport) ||
     JSON.stringify(createEditorSnapshot({ name, description, scope, payloadTemplate, customVariables, defaultResourceTemplateId })) !==
-    JSON.stringify(initial);
+      JSON.stringify(initial);
   useWorkspaceDraft(dirty);
   const referenced = useMemo(() => new Set(scanTemplateVariables(payloadTemplate).map((item) => item.name)), [payloadTemplate]);
   const unknown = [...referenced].filter((key) => !knownVariables.includes(key));
@@ -551,6 +537,7 @@ function JobConfigTemplateEditor({
       return;
     }
     void onSave({
+      variableImport,
       scope,
       id: template?.id ?? crypto.randomUUID(),
       name,
@@ -645,7 +632,7 @@ function JobConfigTemplateEditor({
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-2">
             <Label title={t('Type "${" to see available variables.')}>{t("Payload JSON")}</Label>
-            <div className="flex items-center gap-1 [&_button]:h-8 [&_button]:px-2 [&_button]:text-table [&_svg]:size-3.5">
+            <div className="flex flex-wrap items-center gap-1 [&_button:not([role=checkbox])]:h-8 [&_button:not([role=checkbox])]:px-2 [&_button]:text-table [&_svg]:size-3.5">
               <Button
                 size="sm"
                 variant="ghost"
@@ -671,28 +658,19 @@ function JobConfigTemplateEditor({
                 <RotateCcw data-icon="inline-start" />
                 {t("Reset")}
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  const content = await openTextFile();
-                  if (!content) return;
-                  try {
-                    const imported = parseImportedJobConfigTemplate(content);
-                    const snapshot = createEditorSnapshot({ ...imported, scope });
-                    applyEditorSnapshot(snapshot);
-                    setResetSnapshot(snapshot);
-                    setVariableEditorKey((key) => key + 1);
-                    toast.success(t("Template JSON imported into editor."));
-                  } catch (error) {
-                    toast.error(error instanceof Error ? error.message : "Failed to import JSON.");
-                  }
+              <TemplateImportButton
+                editor
+                disabled={saving}
+                variablesDirty={variablesDirty}
+                onImport={(imported, plan) => {
+                  const snapshot = createEditorSnapshot({ ...imported, scope });
+                  applyEditorSnapshot(snapshot);
+                  setResetSnapshot(snapshot);
+                  setVariableImport(plan);
+                  setVariableEditorKey((key) => key + 1);
+                  toast.success(t("Template JSON imported into editor."));
                 }}
-              >
-                <Upload data-icon="inline-start" />
-                {t("Import JSON")}
-              </Button>
+              />
               <Button
                 size="icon"
                 variant="ghost"
@@ -704,6 +682,16 @@ function JobConfigTemplateEditor({
               </Button>
             </div>
           </div>
+          {variableImport && (
+            <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1 text-xs">
+              <span>
+                {t("Saving will import {count} account variables.", { count: Object.keys(variableImport.variables).length })}
+              </span>
+              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setVariableImport(undefined)}>
+                {t("Skip variables")}
+              </Button>
+            </div>
+          )}
           <div className="min-h-0 flex-1">
             <JsonTemplateEditor
               editorRef={editor}

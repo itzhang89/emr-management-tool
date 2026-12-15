@@ -337,6 +337,14 @@ export interface AccountTemplateVariable {
 
 export type AccountTemplateVariables = Record<string, AccountTemplateVariable>;
 
+/** The write-only merge is never persisted in the template, including shared templates. */
+export interface AccountVariableImport {
+  variables: AccountTemplateVariables;
+  expected: AccountTemplateVariables;
+}
+
+export type JobTemplateWrite = JobConfigTemplate & { variableImport?: AccountVariableImport };
+
 export interface JobConfigTemplate {
   id: string;
   accountId?: string;

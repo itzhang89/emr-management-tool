@@ -1,6 +1,7 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
   AccountTemplateVariables,
+  AccountVariableImport,
   ApplicationTemplate,
   AppError,
   AwsAccount,
@@ -199,9 +200,9 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     duplicateTemplate: (request: { id: string; type: "application" | "resource" }) => call("duplicate_template", request),
     listJobConfigTemplates: (request: { accountId: string }) =>
       call<{ jobConfigTemplates: JobConfigTemplate[] }>("list_job_config_templates", request),
-    createJobConfigTemplate: (request: { accountId: string; template: JobConfigTemplate; resolveImportName?: boolean }) =>
+    createJobConfigTemplate: (request: { accountId: string; template: JobConfigTemplate; variableImport?: AccountVariableImport; resolveImportName?: boolean }) =>
       call<{ jobConfigTemplates: JobConfigTemplate[] }>("create_job_config_template", request),
-    updateJobConfigTemplate: (request: { accountId: string; template: JobConfigTemplate }) =>
+    updateJobConfigTemplate: (request: { accountId: string; template: JobConfigTemplate; variableImport?: AccountVariableImport }) =>
       call<{ jobConfigTemplates: JobConfigTemplate[] }>("update_job_config_template", request),
     setJobConfigTemplateScope: (request: { accountId: string; id: string; scope: NonNullable<JobConfigTemplate["scope"]> }) =>
       call<{ jobConfigTemplates: JobConfigTemplate[] }>("set_job_config_template_scope", request),

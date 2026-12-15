@@ -7,6 +7,19 @@ import type { TranslationDictionary } from "@/i18n/types";
  * exact English source text.
  */
 const templates: TranslationDictionary = {
+  "Include account variables": "同时导出账号变量",
+  "Import account variables": "同时导入账号变量",
+  "All saved custom variables will be written in plain text. Check for sensitive values before sharing.": "勾选后，当前账号已保存的全部自定义变量将以明文写入 JSON。分享前请检查是否包含敏感信息。",
+  "Failed to export template.": "模板导出失败。",
+  "Overwrite account variables?": "覆盖已有的账号变量？",
+  "These variables differ in {account}. Overwriting them affects other templates in this account.": "以下变量与账号「{account}」中的值或描述不同。覆盖后，使用这些变量的其他模板也会受到影响。",
+  "Keep local values": "保留本地值",
+  "Keeping local values still imports the template and new variables.": "保留本地值仍会导入模板和新增变量。",
+  "Variables are applied when you save the template.": "保存模板时才会写入账号变量。",
+  "Save or reset your account variable edits before importing variables.": "账号变量有未保存的修改，请先保存或重置，或取消勾选「同时导入账号变量」。",
+  "Saving will import {count} account variables.": "保存时将导入 {count} 个账号变量。",
+  "Skip variables": "不导入变量",
+  "Imported template and {count} account variables.": "已导入模板和 {count} 个账号变量。",
   "Memory": "内存",
   "Instances": "实例数",
   "Discard unsaved changes?": "放弃未保存的修改？",

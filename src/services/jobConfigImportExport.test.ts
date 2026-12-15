@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseImportedJobConfigTemplate, serializeJobConfigTemplate } from "@/services/jobConfigImportExport";
+import { planVariableImport, parseImportedJobConfigTemplate, serializeJobConfigTemplate } from "@/services/jobConfigImportExport";
 
 describe("jobConfigImportExport", () => {
   it("round-trips template export payload", () => {
@@ -66,5 +66,29 @@ describe("jobConfigImportExport", () => {
     );
 
     expect(parsed.customVariables[0]?.format).toBe("combobox");
+  });
+});
+
+describe("account variable transfer", () => {
+  const template = { name: "Daily", payloadTemplate: "{}", customVariables: [] };
+  it("round-trips values and descriptions without writing account metadata", () => {
+    const accountVariables = { ENV: { value: "qa", description: "Stage" }, EMPTY: { value: "" } };
+    const json = serializeJobConfigTemplate({ ...template, ...{ accountId: "private" }, accountVariables });
+    expect(JSON.parse(json)).not.toHaveProperty("accountId");
+    expect(parseImportedJobConfigTemplate(json).accountVariables).toEqual(accountVariables);
+    expect(parseImportedJobConfigTemplate(json, false).accountVariables).toBeUndefined();
+    expect(JSON.parse(serializeJobConfigTemplate(template))).not.toHaveProperty("accountVariables");
+  });
+
+  it.each([{ AWS_REGION: "x" }, { "a-b": "x" }, { A: { value: 5 } }, ["bad"]])("rejects invalid or reserved entries", accountVariables => {
+    expect(() => parseImportedJobConfigTemplate(JSON.stringify({ ...template, accountVariables }))).toThrow();
+  });
+
+  it("skips identical entries, compares descriptions, and never includes unrelated local values", () => {
+    const local = { A: { value: "1" }, B: { value: "2", description: "before" }, C: { value: "3" } };
+    const incoming = { A: { value: "1" }, B: { value: "2", description: "after" }, D: { value: "4" } };
+    expect(planVariableImport(local, incoming)).toEqual({
+      expected: { B: local.B }, variables: { B: incoming.B, D: incoming.D }
+    });
   });
 });

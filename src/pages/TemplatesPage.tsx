@@ -29,6 +29,7 @@ export function TemplatesPage({ initial = "appConfig", onUse }: { initial?: Temp
 function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?: (id: string) => void }) {
   const t = useT();
   const [tab, setTab] = useState(initial === "resources" ? "resources" : "appConfig");
+  const [variablesDirty, setVariablesDirty] = useState(false);
   const [editing, setEditing] = useState(initial === "create");
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
@@ -54,7 +55,13 @@ function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?
       )}
       <TabsContent value="appConfig" forceMount hidden={tab !== "appConfig"} className="mt-0 min-h-0 flex-1">
         <PersistMount visible={tab === "appConfig"} className="h-full">
-          <ApplicationConfigTemplatesPage embedded onUse={onUse} createInitially={initial === "create"} onEditing={setEditing} />
+          <ApplicationConfigTemplatesPage
+            variablesDirty={variablesDirty}
+            embedded
+            onUse={onUse}
+            createInitially={initial === "create"}
+            onEditing={setEditing}
+          />
         </PersistMount>
       </TabsContent>
       <TabsContent value="resources" forceMount hidden={tab !== "resources"} className="mt-0 min-h-0 flex-1">
@@ -69,14 +76,14 @@ function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?
         className="mt-0 min-h-0 flex-1 overflow-auto"
       >
         <PersistMount visible={tab === "accountVariables"}>
-          <AccountVariablesPanel />
+          <AccountVariablesPanel onDirty={setVariablesDirty} />
         </PersistMount>
       </TabsContent>
     </Tabs>
   );
 }
 
-function AccountVariablesPanel() {
+function AccountVariablesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const t = useT();
   const activeAccount = useActiveAwsAccount();
   const [expanded, setExpanded] = useState(false);
@@ -105,7 +112,7 @@ function AccountVariablesPanel() {
         {t("Current account: {name}", { name: account.name })} · {account.region}
       </p>
       <section className="rounded-xl border bg-card p-4">
-        <AccountTemplateVariablesEditor accountId={account.id} />
+        <AccountTemplateVariablesEditor accountId={account.id} onDirty={onDirty} />
       </section>
       <details onToggle={(event) => setExpanded(event.currentTarget.open)} className="rounded-xl border bg-card p-4">
         <summary className="cursor-pointer text-sm font-medium">{t("Built-in variables")}</summary>

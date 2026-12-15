@@ -557,6 +557,14 @@ pub struct JobConfigTemplateSaveRequest {
     pub template: JobConfigTemplate,
     #[serde(default)]
     pub resolve_import_name: bool,
+    pub variable_import: Option<AccountVariableImport>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AccountVariableImport {
+    pub variables: AccountTemplateVariables,
+    // Only the previous values the user explicitly approved replacing.
+    pub expected: AccountTemplateVariables,
 }
 
 #[derive(Debug, Deserialize)]
@@ -582,7 +590,7 @@ pub struct AccountTemplateVariablesRequest {
 
 pub type AccountTemplateVariables = BTreeMap<String, AccountTemplateVariable>;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccountTemplateVariable {
     pub value: String,
     #[serde(skip_serializing_if = "Option::is_none")]
