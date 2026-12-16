@@ -358,7 +358,7 @@ export function AppShell() {
       case "dashboard":
         return <DashboardPage onOpenFailedJob={openFailedJobHistory} />;
       case "submit":
-        return <SubmitJobPage onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
+        return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
       case "history":
         return (
           <JobHistoryPage
@@ -386,7 +386,7 @@ export function AppShell() {
       case "settings":
         return <SettingsPage />;
       default:
-        return <SubmitJobPage onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
+        return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
   }, [glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
     s3ObjectIntent, openS3Object, openS3Folder, consumeS3ObjectIntent]);

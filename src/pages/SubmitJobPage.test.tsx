@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     defaultJobConfigTemplate,
+    clusterState: "RUNNING",
     accountVariables: {} as AccountTemplateVariables,
     startJobRun: vi.fn(),
     createJobConfigTemplate: vi.fn(),
@@ -87,7 +88,7 @@ vi.mock("@/hooks/useAwsSettings", () => ({
 vi.mock("@/hooks/useEmr", () => ({
   useVirtualClusters: () => ({
     data: {
-      clusters: [{ id: "vc-1", name: "analytics", namespace: "emr", state: "RUNNING", eksClusterName: "eks", createdAt: "" }]
+      clusters: [{ id: "vc-1", name: "analytics", namespace: "emr", state: mocks.clusterState, eksClusterName: "eks", createdAt: "" }]
     }
   }),
   useStartJobRun: () => ({ mutateAsync: mocks.startJobRun, isPending: false, mutate: vi.fn() }),
@@ -151,6 +152,7 @@ describe("SubmitJobPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mocks.clusterState = "RUNNING";
     mocks.jobConfigTemplates = [{ ...mocks.defaultJobConfigTemplate }];
     mocks.accountVariables = {};
     mocks.createJobConfigTemplate.mockImplementation(async (template) => {
@@ -389,6 +391,15 @@ describe("SubmitJobPage", () => {
     });
   });
 
+  it("disables submission when the previous cluster has terminated", async () => {
+    mocks.clusterState = "TERMINATED";
+    renderPage();
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(screen.queryByText("analytics")).toBeNull();
+    await userEvent.setup().keyboard("{Control>}{Enter}{/Control}");
+    expect(mocks.startJobRun).not.toHaveBeenCalled();
+  });
+
   describe("Source mode", () => {
     it("shows Template and Source toggle with a JSON editor in Source mode", async () => {
       const user = userEvent.setup();
@@ -471,6 +482,16 @@ describe("SubmitJobPage", () => {
       expect(mocks.sessionState.setPendingSourceSubmit).toHaveBeenCalledWith(undefined);
       expect(mocks.sessionState.setSelectedVirtualClusterId).toHaveBeenCalledWith("vc-pending");
       expect(mocks.toastSuccess).toHaveBeenCalledWith("Loaded job configuration into Source submit.");
+      const user = userEvent.setup();
+      expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+      await user.keyboard("{Control>}{Enter}{/Control}");
+      expect(mocks.startJobRun).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Use analytics as target" }));
+      expect(screen.getByRole("textbox", { name: /payload json/i })).toHaveValue(
+        formatSourceJobPayload({ ...pendingPayload, virtualClusterId: "vc-1" })
+      );
+      await user.click(screen.getByRole("button", { name: "Submit" }));
+      expect(mocks.startJobRun).toHaveBeenCalledWith(expect.objectContaining({ virtualClusterId: "vc-1" }));
     });
 
     it("prompts before leaving external Source mode for Template", async () => {

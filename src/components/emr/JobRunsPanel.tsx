@@ -205,7 +205,7 @@ export function JobRunsPanel({
   const now = useJobRunClock(!collapsed && visibleJobs.some((job) => job.state === "RUNNING"));
   const averages = useMemo(() => getJobRunDurationAverages(historyJobs ?? []), [historyJobs]);
   const canFindInAws = Boolean(
-    !submittedOnly && showFindInAws && searchedJobId && !jobs.isLoading && !jobs.error &&
+    virtualClusterId && !submittedOnly && showFindInAws && searchedJobId && !jobs.isLoading && !jobs.error &&
     allJobs.length === 0 && isLikelyEmrJobRunId(searchedJobId)
   );
 
@@ -562,7 +562,7 @@ export function JobRunsPanel({
                   <TableCell colSpan={5} className="py-12 text-center text-muted-foreground">
                     <div className="flex flex-col items-center gap-3">
                       <span>
-                        {emptyJobsMessage({
+                        {!virtualClusterId && clusters.error ? t("Cluster unavailable. Retry.") : emptyJobsMessage({
                           submittedKeyword,
                           effectiveVirtualClusterId: virtualClusterId,
                           isSyncingJobs,
@@ -719,9 +719,7 @@ function emptyJobsMessage({
         : t("Loading job runs from AWS...");
   }
   if (!effectiveVirtualClusterId) {
-    return submittedOnly
-      ? t("Select a virtual cluster to see jobs submitted from this app.")
-      : t("Select a virtual cluster to sync job runs from AWS.");
+    return t("No running clusters");
   }
   if (submittedOnly) {
     return t("No jobs submitted from this app for the selected virtual cluster.");

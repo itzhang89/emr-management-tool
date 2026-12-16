@@ -13,7 +13,8 @@ import { TemplateVariableFields } from "@/components/templates/TemplateVariableF
 import { Button } from "@/components/ui/button";
 
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useEffectiveVirtualClusterId, VirtualClusterSelect } from "@/components/emr/VirtualClusterSelect";
+import { useClusterSelection } from "@/hooks/useClusterSelection";
+import { VirtualClusterSelect } from "@/components/emr/VirtualClusterSelect";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -62,6 +63,7 @@ const HISTORY_PANE_MIN_PX = 140;
 const SPLITTER_PX = 12;
 
 type SubmitJobPageProps = {
+  onOpenClusters?: () => void;
   onManage?: (destination: TemplateDestination) => void;
   onOpenS3?: (uri: string) => void;
   onOpenLogs?: (job: JobRunSummary) => void;
@@ -70,11 +72,12 @@ type SubmitJobPageProps = {
 
 export function SubmitJobPage(props: SubmitJobPageProps) {
   const account = useActiveAwsAccount().data;
-  return <AccountSubmitJobPage key={account?.id} account={account} {...props} />;
+  return <AccountSubmitJobPage key={JSON.stringify([account?.id, account?.region])} account={account} {...props} />;
 }
 
 function AccountSubmitJobPage({
   account,
+  onOpenClusters,
   onManage,
   onOpenS3,
   onOpenLogs,
@@ -87,7 +90,8 @@ function AccountSubmitJobPage({
   const setClonedJobRequest = useSessionStore((state) => state.setClonedJobRequest);
   const pendingSourceSubmit = useSessionStore((state) => state.pendingSourceSubmit);
   const setPendingSourceSubmit = useSessionStore((state) => state.setPendingSourceSubmit);
-  const virtualClusterId = useEffectiveVirtualClusterId();
+  const { current: cluster, query: clusterQuery } = useClusterSelection();
+  const virtualClusterId = cluster?.id;
   const accountVariablesQuery = useAccountTemplateVariables(accountId);
   const accountVariables = accountVariablesQuery.data;
   const startJobRun = useStartJobRun();
@@ -250,7 +254,7 @@ function AccountSubmitJobPage({
       runtimeSyncRef.current = { virtualClusterId, resourceTemplateId };
       return;
     }
-    if (previous.virtualClusterId === virtualClusterId && previous.resourceTemplateId === resourceTemplateId) {
+    if (previous.resourceTemplateId === resourceTemplateId) {
       return;
     }
     runtimeSyncRef.current = { virtualClusterId, resourceTemplateId };
@@ -262,7 +266,7 @@ function AccountSubmitJobPage({
         return current;
       }
       try {
-        const next = applyRuntimeToSourcePayload(parsed.payload, virtualClusterId, selectedResources);
+        const next = applyRuntimeToSourcePayload(parsed.payload, String(parsed.payload.virtualClusterId ?? ""), selectedResources);
         const formatted = formatSourceJobPayload(next);
         return formatted !== current ? formatted : current;
       } catch {
@@ -363,6 +367,20 @@ function AccountSubmitJobPage({
     customVariables,
     t
   ]);
+  const source = useMemo(() => mode === "source" ? parseSourceJobPayload(sourceJson) : undefined, [mode, sourceJson]);
+  const target = source ? (source.ok ? source.payload : undefined) : previewPayload;
+  const targetMismatch = Boolean(cluster && target && target.virtualClusterId !== virtualClusterId);
+
+  function confirmTarget() {
+    if (!virtualClusterId || !target) return;
+    if (mode === "template" && cloneRequest) {
+      setCloneRequest({ ...cloneRequest, virtualClusterId });
+      return;
+    }
+    if (mode === "template") enterSourceMode();
+    setSourceJson(formatSourceJobPayload({ ...target, virtualClusterId }));
+  }
+
   const submit = useCallback(async () => {
     try {
       let request: StartJobRunRequest | undefined;
@@ -386,14 +404,18 @@ function AccountSubmitJobPage({
         previewErrors.forEach((message) => toast.error(message));
         return;
       }
-      const job = await startJobRun.mutateAsync({ ...request, accountId: request.accountId ?? accountId });
+      if (!virtualClusterId || request.virtualClusterId !== virtualClusterId) {
+        toast.error(t(virtualClusterId ? "Job target differs from the selected cluster." : "No running clusters"));
+        return;
+      }
+      const job = await startJobRun.mutateAsync({ ...request, accountId });
       showSubmission(job);
       toast.success(t("Submitted {name}", { name: job.name }));
       setCloneRequest(undefined);
     } catch (error) {
       toast.error(errorMessage(error, "Failed to submit job."));
     }
-  }, [templateRequest, previewErrors, accountId, showSubmission, mode, selectedResources, sourceJson, startJobRun, t]);
+  }, [virtualClusterId, templateRequest, previewErrors, accountId, showSubmission, mode, selectedResources, sourceJson, startJobRun, t]);
 
   const enterSourceMode = useCallback(() => {
     closePreview();
@@ -618,7 +640,7 @@ function AccountSubmitJobPage({
             )}
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button size="sm" disabled={startJobRun.isPending} onClick={submit}>
+                <Button size="sm" disabled={startJobRun.isPending || !virtualClusterId || targetMismatch} onClick={submit}>
                   <Send className="size-4" />
                   {startJobRun.isPending ? t("Submitting...") : t("Submit")}
                 </Button>
@@ -629,6 +651,23 @@ function AccountSubmitJobPage({
             </Tooltip>
           </div>
         </div>
+        {!clusterQuery.isLoading && (!cluster || targetMismatch) && (
+          <div role="status" className="flex shrink-0 items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1 text-table text-amber-900">
+            {cluster ? (
+              <>
+                {t("Job target differs from the selected cluster.")}
+                <Button size="sm" variant="outline" className="ml-auto h-7 text-table" onClick={confirmTarget}>
+                  {t("Use {name} as target", { name: cluster.name })}
+                </Button>
+              </>
+            ) : (
+              <>
+                {clusterQuery.error ? t("Cluster unavailable. Retry.") : t("No running clusters")}
+                {onOpenClusters && <Button size="sm" variant="link" className="ml-auto h-7" onClick={onOpenClusters}>{t("Go to Virtual Clusters")}</Button>}
+              </>
+            )}
+          </div>
+        )}
         <div className="flex min-h-0 flex-1">
           <div
             className={

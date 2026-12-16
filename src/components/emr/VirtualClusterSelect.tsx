@@ -1,77 +1,47 @@
-import { useEffect } from "react";
-import { VirtualClustersEmptyHint } from "@/components/emr/VirtualClustersEmptyHint";
+import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
-import { useVirtualClusters } from "@/hooks/useEmr";
+import { useClusterSelection } from "@/hooks/useClusterSelection";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { formatVirtualClustersError } from "@/services/appErrorMessage";
-import { useSessionStore } from "@/stores/sessionStore";
 
 export function VirtualClusterSelect({ className }: { className?: string }) {
   const t = useT();
-  const selectedVirtualClusterId = useSessionStore((state) => state.selectedVirtualClusterId);
-  const setSelectedVirtualClusterId = useSessionStore((state) => state.setSelectedVirtualClusterId);
-  const activeAccount = useActiveAwsAccount();
-  const clusters = useVirtualClusters();
-  const availableClusters = clusters.data?.clusters ?? [];
-  const effectiveVirtualClusterId =
-    selectedVirtualClusterId ??
-    availableClusters.find((cluster) => cluster.state === "RUNNING")?.id ??
-    availableClusters[0]?.id;
-
-  useEffect(() => {
-    if (selectedVirtualClusterId || !availableClusters.length) return;
-    const defaultClusterId =
-      availableClusters.find((cluster) => cluster.state === "RUNNING")?.id ?? availableClusters[0].id;
-    setSelectedVirtualClusterId(defaultClusterId);
-  }, [availableClusters, selectedVirtualClusterId, setSelectedVirtualClusterId]);
-
-  if (clusters.isLoading) {
-    return <p className="text-sm text-muted-foreground">{t("Loading virtual clusters...")}</p>;
-  }
-
-  if (clusters.error) {
+  const { query, account, current, running, select } = useClusterSelection();
+  const style = cn("flex h-10 w-[160px] min-w-0 items-center gap-2 rounded-md border bg-background px-3 text-sm", className);
+  if (!current) {
+    const label = query.isLoading ? t("Loading virtual clusters...") :
+      query.error ? t("Retry") : t("No running clusters");
+    const hint = query.error ? formatVirtualClustersError(query.error, account?.region) : label;
     return (
-      <p className="max-w-md text-sm text-destructive">
-        {formatVirtualClustersError(clusters.error, activeAccount.data?.region)}
-      </p>
+      <Button variant="outline" className={cn(style, "justify-between px-2 text-xs text-muted-foreground")}
+        title={hint} aria-label={hint} disabled={query.isFetching} onClick={() => query.refetch()}>
+        <span className="truncate">{label}</span>
+        <RefreshCw className={cn("size-3.5 shrink-0", query.isFetching && "motion-safe:animate-spin")} />
+      </Button>
     );
   }
 
-  if (!availableClusters.length) {
-    return (
-      <VirtualClustersEmptyHint
-        compact
-        className="max-w-md"
-        accountName={activeAccount.data?.name}
-        region={activeAccount.data?.region}
-        awsAccountId={activeAccount.data?.identity?.account}
-      />
-    );
+  const name = (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="size-1.5 shrink-0 rounded-full bg-job-success" />
+      <span className="truncate">{current.name}</span>
+    </span>
+  );
+  if (running.length === 1) {
+    return <div className={style} title={t("Only running cluster: {name}", { name: current.name })}>{name}</div>;
   }
-
   return (
-    <Select value={effectiveVirtualClusterId} onValueChange={setSelectedVirtualClusterId}>
-      {/* The tooltip sits on the trigger rather than around the Select: a Radix
-          Select root renders no element of its own, so there is nothing for
-          `TooltipTrigger asChild` to attach to. */}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          {/* Narrower than it looks like it needs: cluster names are short, and
-              the width it used to take came out of the search box beside it.
-              Callers that want more ask for it through `className`. */}
-          <SelectTrigger className={cn("w-[160px]", className)}>
-            <SelectValue placeholder={t("Select virtual cluster")} />
-          </SelectTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{t("Only job runs from this virtual cluster are listed")}</TooltipContent>
-      </Tooltip>
-      <SelectContent>
-        {availableClusters.map((cluster) => (
-          <SelectItem key={cluster.id} value={cluster.id}>
-            {cluster.name}
+    <Select value={current.id} onValueChange={select}>
+      <SelectTrigger className={style} aria-label={t("Virtual Cluster")} title={current.name}>
+        <SelectValue>{name}</SelectValue>
+      </SelectTrigger>
+      <SelectContent className="workspace-scroll max-h-[min(360px,var(--radix-select-content-available-height))] min-w-56 max-w-96 overflow-y-auto">
+        {running.map((cluster) => (
+          <SelectItem key={cluster.id} value={cluster.id} textValue={cluster.name}>
+            <span className="block break-all">{cluster.name}</span>
+            <span className="block break-all text-xs text-muted-foreground">{cluster.eksClusterName || "—"} · {cluster.namespace || "—"}</span>
           </SelectItem>
         ))}
       </SelectContent>
@@ -79,19 +49,6 @@ export function VirtualClusterSelect({ className }: { className?: string }) {
   );
 }
 
-function normalizeVirtualClusterId(virtualClusterId?: string) {
-  const trimmed = virtualClusterId?.trim();
-  return trimmed ? trimmed : undefined;
-}
-
 export function useEffectiveVirtualClusterId() {
-  const selectedVirtualClusterId = useSessionStore((state) => state.selectedVirtualClusterId);
-  const clusters = useVirtualClusters();
-  const availableClusters = clusters.data?.clusters ?? [];
-  const normalizedSelected = normalizeVirtualClusterId(selectedVirtualClusterId);
-  return (
-    normalizedSelected ??
-    availableClusters.find((cluster) => cluster.state === "RUNNING")?.id ??
-    availableClusters[0]?.id
-  );
+  return useClusterSelection().current?.id;
 }

@@ -16,6 +16,11 @@
 }
 
 @theme {
+  --animate-cluster-details: cluster-details 140ms ease-out;
+  @keyframes cluster-details {
+    from { opacity: 0; transform: translateY(-3px); }
+  }
+
   --animate-secret-drawer: secret-drawer 180ms ease-out;
   @keyframes secret-drawer {
     from { transform: translateX(100%); }

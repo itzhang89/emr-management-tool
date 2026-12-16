@@ -10,6 +10,7 @@ export type PendingAiAnalyze = JobAnalyzeIntent;
 interface SessionState {
   region: string;
   selectedVirtualClusterId?: string;
+  virtualClusterScope?: string;
   selectedJobId?: string;
   selectedJobVirtualClusterId?: string;
   selectedS3Bucket?: string;
@@ -20,7 +21,7 @@ interface SessionState {
   /** DBHub workspace → Chat: analyze with a user instruction. */
   pendingDbAnalyze?: DbAnalyzeIntent;
   setRegion: (region: string) => void;
-  setSelectedVirtualClusterId: (id?: string) => void;
+  setSelectedVirtualClusterId: (id?: string, scope?: string) => void;
   setSelectedJobId: (id?: string) => void;
   setSelectedJobForLogs: (jobId: string, virtualClusterId?: string) => void;
   setSelectedS3Location: (bucket: string, prefix?: string) => void;
@@ -41,7 +42,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   clonedJobRequest: undefined,
   pendingSourceSubmit: undefined,
   setRegion: (region) => set({ region }),
-  setSelectedVirtualClusterId: (selectedVirtualClusterId) => set({ selectedVirtualClusterId }),
+  setSelectedVirtualClusterId: (selectedVirtualClusterId, virtualClusterScope) => set({ selectedVirtualClusterId, virtualClusterScope }),
   setSelectedJobId: (selectedJobId) => set({ selectedJobId }),
   setSelectedJobForLogs: (selectedJobId, selectedJobVirtualClusterId) =>
     set({
@@ -59,6 +60,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   resetAccountScopedSession: () =>
     set({
       selectedVirtualClusterId: undefined,
+      virtualClusterScope: undefined,
       selectedJobId: undefined,
       selectedJobVirtualClusterId: undefined,
       selectedS3Bucket: undefined,

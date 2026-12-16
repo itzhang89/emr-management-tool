@@ -58,7 +58,7 @@ export function useJobRuns(
     queryKey: ["job-runs", accountId, normalizedVirtualClusterId, normalizedKeyword, createdAfterDays, region, historyFilter],
     queryFn: () =>
       emrService.listJobRuns(normalizedVirtualClusterId, accountId, normalizedKeyword, createdAfterDays, historyFilter),
-    enabled: enabled && Boolean(accountId),
+    enabled: enabled && Boolean(accountId && normalizedVirtualClusterId),
     staleTime: autoRefresh ? 0 : undefined,
     structuralSharing: !autoRefresh,
     // Local reads only; AWS sync runs in a separate effect so the table stays interactive.
