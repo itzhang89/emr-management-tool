@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardPage } from "@/pages/DashboardPage";
@@ -145,6 +145,51 @@ describe("DashboardPage", () => {
     expect(onOpenFailedJob).toHaveBeenLastCalledWith(expect.objectContaining({
       bucket: "day", window: { from: new Date().setHours(0, 0, 0, 0), to: new Date().setHours(23, 59, 59, 999) }
     }));
+  });
+
+  it("steps from yesterday through today to the recent range and stops at either boundary", async () => {
+    const user = userEvent.setup();
+    render(<DashboardPage />);
+    const range = screen.getByRole("combobox", { name: "Recent activity range" });
+    const day = (offset: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(date);
+    };
+    await user.keyboard("{ArrowLeft}");
+    expect(range).toHaveTextContent(day(-1));
+    expect(screen.queryByRole("table", { name: "Most frequent job failures" })).toBeNull();
+    await user.keyboard("{ArrowRight}");
+    expect(range).toHaveTextContent(day(0));
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(range).toHaveTextContent("Last 24 hours");
+    expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled();
+    await user.keyboard("{ArrowLeft>8/}");
+    expect(range).toHaveTextContent(day(-6));
+    expect(screen.getByRole("button", { name: "Previous day" })).toBeDisabled();
+    await user.keyboard("{Backspace}");
+    expect(range).toHaveTextContent("Last 24 hours");
+    expect(screen.getByRole("table", { name: "Most frequent job failures" })).toBeInTheDocument();
+  });
+
+  it("leaves shortcuts alone outside dashboard, in editors, in dialogs and during composition", () => {
+    const { unmount } = render(<DashboardPage />);
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    expect(fireEvent.keyDown(input, { key: "ArrowLeft" })).toBe(true);
+    input.remove();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    expect(fireEvent.keyDown(document.body, { key: "ArrowLeft" })).toBe(true);
+    dialog.remove();
+    expect(fireEvent.keyDown(window, { key: "ArrowLeft", isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "ArrowLeft", metaKey: true })).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Recent activity range" })).toHaveTextContent("Last 24 hours");
+    unmount();
+    for (const key of ["ArrowLeft", "ArrowRight", "Backspace"]) {
+      expect(fireEvent.keyDown(document.body, { key })).toBe(true);
+    }
   });
 
   it("distinguishes an empty ranking from a sync in progress", () => {

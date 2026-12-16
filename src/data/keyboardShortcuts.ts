@@ -20,6 +20,8 @@ export const SHORTCUT_IDS = {
   LOGS_FIND: "logs-find",
   LOGS_FOCUS_JOB_ID: "logs-focus-job-id",
   CHAT_CLEAR_CONTEXT: "chat-clear-context",
+  DASHBOARD_DAYS: "dashboard-days",
+  DASHBOARD_RECENT: "dashboard-recent",
   HISTORY_CONTROLS: "history-controls",
   HISTORY_FOCUS_SEARCH: "history-focus-search",
   TAB_NEW: "tab-new",
@@ -53,6 +55,7 @@ export type ShortcutCategoryId =
   | "navigation"
   | "account"
   | "glue"
+  | "dashboard"
   | "history"
   | "logs"
   | "s3"
@@ -78,6 +81,7 @@ export const shortcutCategories: ShortcutCategory[] = [
   { id: "navigation", label: "Navigation", description: "Jump between primary pages" },
   { id: "account", label: "Account", description: "AWS account switching" },
   { id: "glue", label: "DBHub", description: "Databases, connections and queries" },
+  { id: "dashboard", label: "Dashboard", description: "Recent activity" },
   { id: "history", label: "Job History", description: "Search and refresh job runs" },
   { id: "logs", label: "Job Logs", description: "Job log tree and viewer" },
   { id: "s3", label: "S3 Browser", description: "When the object list or editor has focus" },
@@ -148,6 +152,20 @@ export const keyboardShortcuts: KeyboardShortcutEntry[] = [
     label: "Toggle catalog panel",
     description: "Show or hide the catalog sidebar of the workspace you are in",
     keys: [formatModShortcut("\\")]
+  },
+  {
+    id: SHORTCUT_IDS.DASHBOARD_DAYS,
+    category: "dashboard",
+    label: "Previous or next day",
+    description: "After today, the next day returns to the last 24 hours",
+    keys: ["←", "→"]
+  },
+  {
+    id: SHORTCUT_IDS.DASHBOARD_RECENT,
+    category: "dashboard",
+    label: "Back to last 24 hours",
+    description: "Reset the hourly chart and failure ranking to the recent range",
+    keys: ["Backspace"]
   },
   {
     id: SHORTCUT_IDS.HISTORY_CONTROLS,

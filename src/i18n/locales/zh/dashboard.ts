@@ -41,6 +41,9 @@ const dashboard: TranslationDictionary = {
   "Back to last 24 hours": "回到最近 24 小时",
   "No completed or failed runs in this range.": "所选时间范围内没有已完成或失败的作业。",
   "Syncing…": "正在同步…",
+  "Previous or next day": "前一天或后一天",
+  "After today, the next day returns to the last 24 hours": "选中今天时，再按右方向键回到最近 24 小时",
+  "Reset the hourly chart and failure ranking to the recent range": "将按小时图和作业失败排行恢复为最近 24 小时",
   "Previous day": "前一天",
   "Next day": "后一天",
 

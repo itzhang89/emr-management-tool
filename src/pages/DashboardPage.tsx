@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components/emr/VirtualClusterSelect";
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
+import { KeyboardShortcutKey } from "@/components/help/KeyboardShortcutKey";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
@@ -9,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDashboardJobRuns } from "@/hooks/useEmr";
 import { useLocale, useT } from "@/i18n";
+import { historyShortcutBlocked } from "@/lib/keyboardShortcut";
 import { formatAppError } from "@/services/appErrorMessage";
 import {
   FAILED_JOB_RANKING_LIMIT,
@@ -83,6 +85,32 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
   const recentDates = useMemo(() => [...daily].reverse(), [daily]);
   const selectedIndex = recentDates.findIndex(({ date }) => date === selectedDate);
   const selectedDay = recentDates[selectedIndex];
+  // The rolling range follows today. Going back from it starts at yesterday.
+  const previousDay = recentDates[Math.max(0, selectedIndex) + 1];
+  const nextDay = recentDates[selectedIndex - 1];
+  const handleDateKey = useEffectEvent((event: KeyboardEvent) => {
+    const { key } = event;
+    if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Backspace") return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || historyShortcutBlocked(event)) return;
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    if (target?.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="listbox"], [role="slider"], [aria-expanded="true"][role="combobox"]')) return;
+
+    event.preventDefault();
+    // A focused Recharts surface would also move the tooltip with the same arrow.
+    if (target?.closest('[data-slot="chart"]')) event.stopPropagation();
+    if (key === "ArrowLeft") {
+      if (previousDay) setSelectedDate(previousDay.date);
+    } else if (selectedDay) {
+      setSelectedDate(key === "ArrowRight" ? nextDay?.date : undefined);
+    }
+  });
+
+  useEffect(() => {
+    if (!virtualClusterId) return;
+    window.addEventListener("keydown", handleDateKey, true);
+    return () => window.removeEventListener("keydown", handleDateKey, true);
+  }, [virtualClusterId]);
+
   const recentWindow = useMemo(
     () => selectedDay ? recentJobStatsWindow(dayStart, selectedDay.date) : recentJobStatsWindow(now),
     [dayStart, now, selectedDay]
@@ -154,15 +182,25 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
                   <span role="status" className="text-xs text-muted-foreground">{t("Syncing…")}</span>
                 )}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
+                <div className="mr-2 flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground [&_kbd]:min-h-5 [&_kbd]:min-w-5 [&_kbd]:bg-muted/50 [&_kbd]:px-1">
+                  <span><KeyboardShortcutKey>←</KeyboardShortcutKey> {t("Previous day")}</span>
+                  <span><KeyboardShortcutKey>→</KeyboardShortcutKey> {t("Next day")}</span>
+                  <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-1 text-xs font-normal disabled:opacity-100"
+                    aria-label={t("Back to last 24 hours")} aria-keyshortcuts="Backspace"
+                    disabled={!selectedDay} onClick={() => setSelectedDate(undefined)}>
+                    <KeyboardShortcutKey>Backspace</KeyboardShortcutKey> {t("Back to last 24 hours")}
+                  </Button>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
                   className="size-7"
                   aria-label={t("Previous day")}
-                  disabled={selectedIndex === recentDates.length - 1}
-                  onClick={() => setSelectedDate(recentDates[selectedIndex === -1 ? 1 : selectedIndex + 1]?.date)}
+                  aria-keyshortcuts="ArrowLeft"
+                  disabled={!previousDay}
+                  onClick={() => setSelectedDate(previousDay?.date)}
                 >
                   <ChevronLeft aria-hidden />
                 </Button>
@@ -170,7 +208,7 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
                   value={selectedDay?.date ?? rollingRange}
                   onValueChange={(value) => setSelectedDate(value === rollingRange ? undefined : value)}
                 >
-                  <SelectTrigger className="h-7 min-w-36 gap-2 px-2 text-xs" aria-label={t("Recent activity range")}>
+                  <SelectTrigger className="h-7 w-auto min-w-36 gap-2 px-2 text-xs" aria-label={t("Recent activity range")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="max-h-72">
@@ -186,16 +224,13 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
                   size="icon"
                   className="size-7"
                   aria-label={t("Next day")}
+                  aria-keyshortcuts="ArrowRight"
+                  title={selectedDay && !nextDay ? t("Back to last 24 hours") : t("Next day")}
                   disabled={!selectedDay}
-                  onClick={() => setSelectedDate(recentDates[selectedIndex - 1]?.date)}
+                  onClick={() => setSelectedDate(nextDay?.date)}
                 >
                   <ChevronRight aria-hidden />
                 </Button>
-                {selectedDay && (
-                  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelectedDate(undefined)}>
-                    {t("Back to last 24 hours")}
-                  </Button>
-                )}
               </div>
             </div>
 
@@ -229,7 +264,7 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
                   <Table
                     aria-label={rankingTitle}
                     className="table-fixed"
-                    containerClassName="max-h-56 overscroll-contain"
+                    containerClassName="workspace-scroll max-h-56 overscroll-contain"
                   >
                     <TableHeader className="sticky top-0 z-10 bg-card">
                       <TableRow>
