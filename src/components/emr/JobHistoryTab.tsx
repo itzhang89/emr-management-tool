@@ -17,14 +17,14 @@ import { formatModShortcut, isFocusSearchKey } from "@/lib/keyboardShortcut";
 import { jobGroupName, jobTitleKey } from "@/services/aiAnalyzeJob";
 import { isLikelyEmrJobRunId, normalizeEmrJobRunId } from "@/services/emrJobId";
 import { JOB_HISTORY_REFRESH_INTERVAL_SECONDS } from "@/services/jobHistoryConstants";
-import type { FailedJobHistoryIntent } from "@/services/jobRunStats";
+import type { DashboardHistoryIntent } from "@/services/jobRunStats";
 import {
   readJobHistorySearchHistory,
   rememberJobHistorySearch
 } from "@/services/jobHistorySearchHistory";
 import type { JobHistoryFilter, JobRunSummary } from "@/types/domain";
 
-type JobGroup = Pick<FailedJobHistoryIntent, "accountId" | "virtualClusterId" | "name">;
+type JobGroup = { accountId: string; virtualClusterId: string; name: string };
 
 function recentRunsRange(created: number): HistoryTimeRange {
   const now = Date.now();
@@ -38,6 +38,7 @@ export function JobHistoryTab({
   active,
   controlNavigation,
   initialFailureQuery,
+  onBackToDashboard,
   onOpenLogs,
   onOpenS3,
   onOpenSubmit,
@@ -45,7 +46,8 @@ export function JobHistoryTab({
 }: {
   active: boolean;
   controlNavigation: boolean;
-  initialFailureQuery?: FailedJobHistoryIntent;
+  initialFailureQuery?: DashboardHistoryIntent;
+  onBackToDashboard?: () => void;
   /** Opens (or focuses) a tab for the job whose Logs button was pressed. */
   onOpenLogs?: (job: JobRunSummary, preferredLog?: "driver") => void;
   onOpenS3?: (uri: string) => void;
@@ -56,7 +58,7 @@ export function JobHistoryTab({
   const effectiveVirtualClusterId = useEffectiveVirtualClusterId();
   const activeAccount = useActiveAwsAccount();
   const accountId = activeAccount.data?.id;
-  const [groupQuery, setGroupQuery] = useState<JobGroup | undefined>(initialFailureQuery);
+  const [groupQuery, setGroupQuery] = useState<JobGroup | undefined>(initialFailureQuery?.bucket ? undefined : initialFailureQuery);
   const scope = JSON.stringify([accountId, activeAccount.data?.region, effectiveVirtualClusterId]);
   const [previous, setPrevious] = useState<{
     scope: string;
@@ -71,12 +73,13 @@ export function JobHistoryTab({
   const [searchInput, setSearchInput] = useState(initialFailureQuery?.name ?? "");
   const [submittedSearch, setSubmittedSearch] = useState("");
   const [status, setStatus] = useState<HistoryStatus>(
-    initialFailureQuery && initialFailureQuery.allStatesSince === undefined ? "failed" : "all"
+    initialFailureQuery?.name && initialFailureQuery.allStatesSince === undefined ? "failed" : "all"
   );
   const [timeRange, setTimeRange] = useState<HistoryTimeRange>(() => {
     if (!initialFailureQuery) return { hours: 24 };
     if (initialFailureQuery.allStatesSince !== undefined) return recentRunsRange(initialFailureQuery.allStatesSince);
     return {
+      hourly: initialFailureQuery.bucket === "hour",
       from: new Date(initialFailureQuery.window.from).toISOString(),
       to: new Date(initialFailureQuery.window.to).toISOString()
     };
@@ -98,7 +101,13 @@ export function JobHistoryTab({
       })
     };
   }, [exactId, timeRange]);
-  const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh();
+  const backToDashboard = initialFailureQuery?.bucket && initialFailureQuery.accountId === accountId &&
+    initialFailureQuery.virtualClusterId === effectiveVirtualClusterId ? onBackToDashboard : undefined;
+  const back = previous?.scope === scope ? goBack : backToDashboard;
+  const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh({
+    liveUntil: backToDashboard && "hourly" in timeRange && timeRange.hourly && timeRange.to
+      ? Date.parse(timeRange.to) : undefined
+  });
   const history = useJobRuns(effectiveVirtualClusterId, autoRefresh, undefined);
   const jobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, true, undefined, historyFilter);
   const matchingJobs = useMemo(() => {
@@ -223,10 +232,10 @@ export function JobHistoryTab({
       <div className="flex min-w-0 shrink-0 items-center gap-2">
         <JobHistoryStatusFilter status={status} counts={counts} onChange={setStatus} />
         <JobHistoryTimeFilter range={timeRange} onChange={setTimeRange} />
-        {previous?.scope === scope && (
-          <Button variant="outline" size="icon" className="size-9 shrink-0" onClick={goBack}
-            aria-label={t("Back to previous search")} aria-keyshortcuts="Backspace BrowserBack"
-            title={t("Back to previous search (Backspace outside text fields)")}>
+        {back && (
+          <Button variant="outline" size="icon" className="size-9 shrink-0" onClick={back}
+            aria-label={previous ? t("Back to previous search") : t("Back to overview")} aria-keyshortcuts="Backspace BrowserBack"
+            title={previous ? t("Back to previous search (Backspace outside text fields)") : t("Back to overview (Backspace)")}>
             <ArrowLeft className="size-4" />
           </Button>
         )}
@@ -267,7 +276,8 @@ export function JobHistoryTab({
         className="flex-1"
         historyActive={active}
         onViewHistory={activeGroup && (previous || status === "all") ? undefined : viewHistory}
-        onBackToSearch={previous?.scope === scope ? goBack : undefined}
+        onBackToSearch={back}
+        backLabel={previous ? undefined : t("Back to overview")}
         restorePosition={restorePosition}
         controlNavigation={controlNavigation}
         onOpenS3={onOpenS3}

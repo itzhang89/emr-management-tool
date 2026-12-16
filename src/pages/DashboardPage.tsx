@@ -13,6 +13,8 @@ import { formatAppError } from "@/services/appErrorMessage";
 import {
   FAILED_JOB_RANKING_LIMIT,
   STATS_RANGE_OPTIONS,
+  historyBucketWindow,
+  type DashboardView,
   aggregateDailyJobCounts,
   aggregateHourlyJobCounts,
   countFailedInLast24Hours,
@@ -23,7 +25,7 @@ import {
   recentJobStatsWindow,
   successRatePercent,
   toLocalDateKey,
-  type FailedJobHistoryQuery,
+  type DashboardHistoryQuery,
   type StatsRangeDays
 } from "@/services/jobRunStats";
 import type { DashboardJobRun } from "@/types/domain";
@@ -37,14 +39,16 @@ export function preloadDashboardCharts() {
   void loadTrendChart().catch(() => undefined);
 }
 
-export function DashboardPage({ onOpenFailedJob }: {
-  onOpenFailedJob?: (query: FailedJobHistoryQuery) => void;
+export function DashboardPage({ onOpenFailedJob, initialView }: {
+  initialView?: DashboardView;
+  onOpenFailedJob?: (query: DashboardHistoryQuery) => void;
 }) {
   const t = useT();
   const locale = useLocale();
   const virtualClusterId = useEffectiveVirtualClusterId();
-  const [rangeDays, setRangeDays] = useState<StatsRangeDays>(7);
-  const [selectedDate, setSelectedDate] = useState<string>();
+  const [rangeDays, setRangeDays] = useState<StatsRangeDays>(initialView?.rangeDays ?? 7);
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(initialView?.selectedDate);
+  const [series, setSeries] = useState<DashboardView["series"]>(initialView?.series ?? "both");
   const [clock, setClock] = useState(Date.now);
   const localDate = toLocalDateKey(new Date(clock));
   const dayStart = useMemo(() => parseLocalDateKey(localDate), [localDate]);
@@ -58,13 +62,22 @@ export function DashboardPage({ onOpenFailedJob }: {
 
   useEffect(() => {
     preloadDashboardCharts();
-    const timer = window.setInterval(() => setClock(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
+    let timer: number;
+    function scheduleMinute() {
+      timer = window.setTimeout(() => {
+        setClock(Date.now());
+        scheduleMinute();
+      }, 60_000 - Date.now() % 60_000);
+    }
+    scheduleMinute();
+    return () => window.clearTimeout(timer);
   }, []);
 
+  const [viewCluster, setViewCluster] = useState(virtualClusterId);
   useEffect(() => {
-    setSelectedDate(undefined);
-  }, [virtualClusterId]);
+    if (viewCluster && virtualClusterId !== viewCluster) setSelectedDate(undefined);
+    setViewCluster(virtualClusterId);
+  }, [virtualClusterId, viewCluster]);
 
   const daily = useMemo(() => aggregateDailyJobCounts(jobs, dayStart, rangeDays), [jobs, dayStart, rangeDays]);
   const recentDates = useMemo(() => [...daily].reverse(), [daily]);
@@ -83,8 +96,20 @@ export function DashboardPage({ onOpenFailedJob }: {
   const rankingTitle = t("Most frequent job failures");
   const selectDay = useCallback((start: number) => setSelectedDate(toLocalDateKey(new Date(start))), []);
 
+  function openBucket(start: number, bucket: "hour" | "day") {
+    if (!virtualClusterId || start > Date.now()) return;
+    onOpenFailedJob?.({
+      virtualClusterId, bucket, window: historyBucketWindow(start, bucket),
+      view: { rangeDays, selectedDate: bucket === "day" ? toLocalDateKey(new Date(start)) : selectedDate, series }
+    });
+  }
+  const totals = hourly.reduce((sum, row) => ({
+    total: sum.total + row.total, active: sum.active + row.active, cancelled: sum.cancelled + row.cancelled,
+    success: sum.success + row.success, failed: sum.failed + row.failed
+  }), { total: 0, success: 0, failed: 0, active: 0, cancelled: 0 });
+
   return (
-    <div className="@container/dashboard flex min-w-0 flex-col gap-3 [--job-run-completed:color-mix(in_oklab,var(--color-muted-foreground)_74%,var(--color-primary)_26%)]">
+    <div className="@container/dashboard flex min-w-0 flex-col gap-3">
       <PageHeader pageId="dashboard" actions={<VirtualClusterSelect className="h-8 w-44" />} />
 
       {!virtualClusterId ? (
@@ -176,13 +201,21 @@ export function DashboardPage({ onOpenFailedJob }: {
 
             <div className="grid min-w-0 gap-3 @min-[44rem]/dashboard:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <Card className="min-w-0 p-3 shadow-none">
-                <div className="mb-1 flex items-center justify-between gap-2">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <CardTitle className="text-sm">{t("By hour")}</CardTitle>
-                  <JobRunLegend />
+                  {jobsQuery.data && (
+                    <div className="flex flex-wrap gap-x-2 text-xs tabular-nums text-muted-foreground">
+                      <span>{t("{count} runs", { count: totals.total })}</span>
+                      <LegendItem color="bg-job-success" label={t("Succeeded")} count={totals.success} />
+                      <LegendItem color="bg-destructive" label={t("Failed")} count={totals.failed} />
+                      <LegendItem color="bg-job-running" label={t("Running")} count={totals.active} />
+                      <LegendItem color="bg-muted-foreground" label={t("Cancellations")} count={totals.cancelled} />
+                    </div>
+                  )}
                 </div>
                 <Suspense fallback={<ChartPlaceholder hourly />}>
                   {jobsQuery.data ? (
-                    <JobRunTrendChart data={hourly} mode="hourly" label={t("By hour")} />
+                    <JobRunTrendChart data={hourly} mode="hourly" label={t("By hour")} now={now.getTime()} onOpen={(start) => openBucket(start, "hour")} />
                   ) : <ChartPlaceholder hourly />}
                 </Suspense>
               </Card>
@@ -254,7 +287,16 @@ export function DashboardPage({ onOpenFailedJob }: {
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-sm">{t("Daily trend")}</CardTitle>
               <div className="flex flex-wrap items-center gap-3">
-                <JobRunLegend />
+                <div className="flex items-center">
+                  {(["success", "failed"] as const).map((key) => (
+                    <Button key={key} size="sm" variant="ghost" className="h-7 px-2 text-xs font-normal text-muted-foreground aria-[pressed=false]:opacity-50"
+                      aria-pressed={series === "both" || series === key}
+                      onClick={() => setSeries(series === "both" ? (key === "success" ? "failed" : "success") : "both")}>
+                      <LegendItem color={key === "success" ? "bg-job-success" : "bg-destructive"}
+                        label={key === "success" ? t("Succeeded · left axis") : t("Failed · right axis")} />
+                    </Button>
+                  ))}
+                </div>
                 <div role="group" aria-label={t("Daily trend range")} className="flex gap-0.5 rounded-md border p-0.5">
                   {STATS_RANGE_OPTIONS.map((days) => (
                     <Button
@@ -285,6 +327,9 @@ export function DashboardPage({ onOpenFailedJob }: {
                   mode="daily"
                   selectedStart={selectedDay?.start}
                   onSelect={selectDay}
+                  now={now.getTime()}
+                  series={series}
+                  onOpen={(start) => openBucket(start, "day")}
                 />
               ) : <ChartPlaceholder />}
             </Suspense>
@@ -295,14 +340,8 @@ export function DashboardPage({ onOpenFailedJob }: {
   );
 }
 
-function JobRunLegend() {
-  const t = useT();
-  return (
-    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-      <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-xs bg-(--job-run-completed)" />{t("Completed")}</span>
-      <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-xs bg-destructive" />{t("Failed")}</span>
-    </div>
-  );
+function LegendItem({ color, label, count }: { color: string; label: string; count?: number }) {
+  return <span className="inline-flex items-center gap-1"><span aria-hidden className={`size-2 rounded-full ${color}`} />{label} {count}</span>;
 }
 
 function ChartPlaceholder({ hourly = false }: { hourly?: boolean }) {

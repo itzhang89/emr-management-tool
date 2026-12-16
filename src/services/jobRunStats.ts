@@ -23,6 +23,9 @@ export interface DailyJobCount extends JobCountBucket {
 
 export interface HourlyJobCount extends JobCountBucket {
   end: number;
+  active: number;
+  cancelled: number;
+  total: number;
 }
 
 export interface JobStatsWindow {
@@ -31,13 +34,27 @@ export interface JobStatsWindow {
   to: number;
 }
 
-export interface FailedJobHistoryQuery {
+export interface DashboardView {
+  rangeDays: StatsRangeDays;
+  selectedDate?: string;
+  series: "both" | "success" | "failed";
+}
+
+export type DashboardHistoryQuery = {
   virtualClusterId: string;
-  name: string;
   window: JobStatsWindow;
+} & ({
+  bucket: "hour" | "day";
+  view: DashboardView;
+  name?: never;
+  allStatesSince?: never;
+} | {
+  bucket?: never;
+  view?: never;
+  name: string;
   /** Name links include every state and at least the most recent ranked failure. */
   allStatesSince?: number;
-}
+});
 
 interface FailedJobCount {
   latest: DashboardJobRun;
@@ -46,7 +63,7 @@ interface FailedJobCount {
   count: number;
 }
 
-export type FailedJobHistoryIntent = FailedJobHistoryQuery & { accountId: string };
+export type DashboardHistoryIntent = DashboardHistoryQuery & { accountId: string };
 
 export const STATS_RANGE_OPTIONS: StatsRangeDays[] = [7, 15, 30];
 
@@ -68,7 +85,9 @@ export function rangeStartDate(now: Date, rangeDays: StatsRangeDays): Date {
 
 export function recentJobStatsWindow(now: Date, date?: string): JobStatsWindow {
   if (!date) {
-    return { from: now.getTime() - 24 * HOUR_MS, to: now.getTime() };
+    // Subtract elapsed time to preserve both occurrences of a repeated local hour.
+    const hour = now.getTime() - (now.getMinutes() * 60 + now.getSeconds()) * 1000 - now.getMilliseconds();
+    return { from: hour - 23 * HOUR_MS, to: now.getTime() };
   }
   const start = parseLocalDateKey(date);
   return { from: start.getTime(), to: addDays(start, 1).getTime() - 1 };
@@ -108,25 +127,36 @@ export function aggregateDailyJobCounts(
   return [...buckets.values()];
 }
 
+export function historyBucketWindow(start: number, bucket: "hour" | "day"): JobStatsWindow {
+  // The local history query includes both endpoints. Keep the current hour open for new runs.
+  const end = bucket === "hour" ? start + HOUR_MS : addDays(new Date(start), 1).getTime();
+  return { from: start, to: end - 1 };
+}
+
 export function aggregateHourlyJobCounts(
   jobs: DashboardJobRun[],
   { from, to }: JobStatsWindow
 ): HourlyJobCount[] {
-  const buckets = Array.from({ length: Math.ceil((to - from) / HOUR_MS) }, (_, index) => ({
+  const buckets = Array.from({ length: Math.ceil((to - from + 1) / HOUR_MS) }, (_, index) => ({
     start: from + index * HOUR_MS,
     end: Math.min(from + (index + 1) * HOUR_MS, to + 1),
     success: 0,
-    failed: 0
+    failed: 0,
+    active: 0,
+    cancelled: 0,
+    total: 0
   }));
 
   for (const job of jobs) {
-    if (!isTerminalSuccessOrFailed(job)) continue;
     const created = Date.parse(job.createdAt);
     if (!Number.isFinite(created) || created < from || created > to) continue;
     const index = Math.min(Math.floor((created - from) / HOUR_MS), buckets.length - 1);
     const bucket = buckets[index];
     if (job.state === "COMPLETED") bucket.success += 1;
-    else bucket.failed += 1;
+    else if (job.state === "FAILED") bucket.failed += 1;
+    else if (job.state === "CANCEL_PENDING" || job.state === "CANCELLED") bucket.cancelled += 1;
+    else bucket.active += 1;
+    bucket.total += 1;
   }
 
   return buckets;

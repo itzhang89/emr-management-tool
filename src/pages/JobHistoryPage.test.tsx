@@ -124,6 +124,27 @@ describe("JobHistoryPage", () => {
     window.localStorage.removeItem("emr-eks:job-history-search-recent:acct-test");
   });
 
+  it("opens the entire live hour without changing the stored refresh preference and returns with Backspace", () => {
+    const from = new Date().setMinutes(0, 0, 0);
+    const to = from + 3600000 - 1;
+    const onBackToDashboard = vi.fn();
+    const preference = "emr-eks:job-history-auto-refresh";
+    localStorage.setItem(preference, "false");
+    renderJobHistoryPage({ onBackToDashboard, initialFailureQuery: {
+      accountId: "acct-test", virtualClusterId: "vc-1", window: { from, to },
+      bucket: "hour", view: { rangeDays: 7, series: "both" }
+    } });
+    expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(format(from, "MM/dd HH:mm"))).toBeInTheDocument();
+    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined, true, undefined, {
+      exactId: undefined, createdAfter: new Date(from).toISOString(), createdBefore: new Date(to).toISOString()
+    });
+    expect(localStorage.getItem(preference)).toBe("false");
+    localStorage.removeItem(preference);
+    fireEvent.keyDown(document.body, { key: "Backspace" });
+    expect(onBackToDashboard).toHaveBeenCalledOnce();
+  });
+
   it("opens a failed job group with the exact dashboard time window", () => {
     const from = Date.parse("2026-06-10T00:00:00.123Z");
     const to = Date.parse("2026-06-10T23:59:59.999Z");

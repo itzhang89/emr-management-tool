@@ -42,7 +42,7 @@ import { appUpdater, type UpdateCheckResult } from "@/services/appUpdater";
 import { getReleaseInfo } from "@/services/releaseInfo";
 import { bindHelpMenuEvents } from "@/services/helpMenuEvents";
 import { getAdjacentPageId, getPageIdByNavigationIndex } from "@/services/pageNavigation";
-import type { FailedJobHistoryIntent, FailedJobHistoryQuery } from "@/services/jobRunStats";
+import type { DashboardHistoryIntent, DashboardHistoryQuery } from "@/services/jobRunStats";
 import { parseS3PathInput, parseS3ObjectUri } from "@/services/s3PathUtils";
 import { useSessionStore } from "@/stores/sessionStore";
 
@@ -94,7 +94,7 @@ export function AppShell() {
   // the nonce is what makes each request distinct, so a tab the user closed
   // does not come back the next time the page re-renders.
   const [logTabIntent, setLogTabIntent] = useState<LogTabIntent>();
-  const [failureHistoryIntent, setFailureHistoryIntent] = useState<FailedJobHistoryIntent>();
+  const [failureHistoryIntent, setFailureHistoryIntent] = useState<DashboardHistoryIntent>();
   const [s3ObjectIntent, setS3ObjectIntent] = useState<S3ObjectIntent>();
   const [, startPageTransition] = useTransition();
   const accounts = useAwsAccounts();
@@ -150,7 +150,7 @@ export function AppShell() {
   const consumeS3ObjectIntent = useCallback((intent: S3ObjectIntent) => {
     setS3ObjectIntent((current) => current === intent ? undefined : current);
   }, []);
-  const openFailedJobHistory = useCallback((query: FailedJobHistoryQuery) => {
+  const openFailedJobHistory = useCallback((query: DashboardHistoryQuery) => {
     if (!activeAccount) return;
     startPageTransition(() => {
       useSessionStore.getState().setSelectedVirtualClusterId(query.virtualClusterId);
@@ -356,7 +356,7 @@ export function AppShell() {
   const activePageContent = useMemo(() => {
     switch (activePage) {
       case "dashboard":
-        return <DashboardPage onOpenFailedJob={openFailedJobHistory} />;
+        return <DashboardPage initialView={failureHistoryIntent?.accountId === activeAccount?.id ? failureHistoryIntent?.view : undefined} onOpenFailedJob={openFailedJobHistory} />;
       case "submit":
         return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
       case "history":
@@ -364,6 +364,7 @@ export function AppShell() {
           <JobHistoryPage
             logTabIntent={logTabIntent}
             initialFailureQuery={failureHistoryIntent}
+            onBackToDashboard={() => startPageTransition(() => setActivePage("dashboard"))}
             onOpenSubmit={openSubmitPage}
             onOpenS3={openS3Object}
             onOpenAiAssistant={openAiAssistantPage}
@@ -388,7 +389,7 @@ export function AppShell() {
       default:
         return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
+  }, [activeAccount?.id, glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
     s3ObjectIntent, openS3Object, openS3Folder, consumeS3ObjectIntent]);
 
   return (

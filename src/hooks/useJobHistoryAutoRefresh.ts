@@ -37,13 +37,19 @@ export function useAutoRefreshCountdown(autoRefresh: boolean, dataUpdatedAt?: nu
 }
 
 /** Job History auto-refresh: persisted preference, default on. */
-export function useJobHistoryAutoRefresh(options?: { dataUpdatedAt?: number }) {
-  const [autoRefresh, setAutoRefresh] = useState(() => readJobHistoryAutoRefreshPreference());
+export function useJobHistoryAutoRefresh(options?: { dataUpdatedAt?: number; liveUntil?: number }) {
+  const [preference, setPreference] = useState(() => readJobHistoryAutoRefreshPreference());
+  const [override, setOverride] = useState<number | undefined>(() => options?.liveUntil);
+  const autoRefresh = preference || (override !== undefined && override === options?.liveUntil && override >= Date.now());
+  function setAutoRefresh(enabled: boolean) {
+    setOverride(undefined);
+    setPreference(enabled);
+  }
   const { refreshCountdown, setRefreshCountdown } = useAutoRefreshCountdown(autoRefresh, options?.dataUpdatedAt);
 
   useEffect(() => {
-    writeJobHistoryAutoRefreshPreference(autoRefresh);
-  }, [autoRefresh]);
+    writeJobHistoryAutoRefreshPreference(preference);
+  }, [preference]);
 
   return {
     autoRefresh,

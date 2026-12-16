@@ -5,6 +5,7 @@ import {
   aggregateHourlyJobCounts,
   countFailedInLast24Hours,
   countRunningJobs,
+  historyBucketWindow,
   rankFailedJobs,
   recentJobStatsWindow,
   successRatePercent,
@@ -44,6 +45,27 @@ describe("jobRunStats", () => {
       success: 0,
       failed: 0
     });
+  });
+
+  it("keeps 24 aligned buckets even exactly on the hour and tracks all seven states", () => {
+    const start = new Date(2026, 7, 3, 15).getTime();
+    const states = ["PENDING", "SUBMITTED", "RUNNING", "FAILED", "COMPLETED", "CANCEL_PENDING", "CANCELLED"] as const;
+    const jobs = states.map((state) => job({ id: state, state, createdAt: new Date(start).toISOString() }));
+    for (const time of [new Date(start), now]) {
+      const window = recentJobStatsWindow(time);
+      expect(window.from).toBe(new Date(2026, 7, 2, 16).getTime());
+      const hourly = aggregateHourlyJobCounts(jobs, window);
+      expect(hourly).toHaveLength(24);
+      expect(hourly[22]?.total).toBe(0);
+      expect(hourly[23]).toMatchObject({ start, total: 7, active: 3, cancelled: 2, failed: 1, success: 1 });
+    }
+  });
+
+  it("includes future submissions up to the next hour or local midnight, exclusively", () => {
+    const hour = new Date(2026, 7, 3, 23).getTime();
+    const midnight = new Date(2026, 7, 4).getTime();
+    expect(historyBucketWindow(hour, "hour")).toEqual({ from: hour, to: midnight - 1 });
+    expect(historyBucketWindow(new Date(2026, 7, 3).getTime(), "day").to).toBe(midnight - 1);
   });
 
   it("aggregates hourly counts for a selected local day", () => {

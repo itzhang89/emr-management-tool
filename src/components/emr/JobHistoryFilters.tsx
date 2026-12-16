@@ -76,7 +76,7 @@ const presets = [
   { hours: 168, label: "Last 7 days" },
   { hours: 720, label: "Last 30 days" }
 ] as const;
-export type HistoryTimeRange = { hours: typeof presets[number]["hours"] } | { from: string; to?: string };
+export type HistoryTimeRange = { hours: typeof presets[number]["hours"] } | { from: string; to?: string; hourly?: boolean };
 
 type FilterProps = {
   range: HistoryTimeRange;
@@ -98,8 +98,14 @@ export function JobHistoryTimeFilter({ range, onChange }: FilterProps) {
   } else if (range.to) {
     const from = new Date(range.from);
     const to = new Date(range.to);
-    title = dateLabel(from, to, "yyyy/MM/dd");
-    label = dateLabel(from, to, "MM/dd");
+    if (range.hourly) {
+      const end = new Date(to.getTime() + 1);
+      const offset = from.getTimezoneOffset() !== end.getTimezoneOffset() ? " xxx" : "";
+      title = `${format(from, "yyyy/MM/dd HH:mm" + offset)} – ${format(end, (isSameDay(from, end) ? "HH:mm" : "MM/dd HH:mm") + offset)}`;
+    } else {
+      title = dateLabel(from, to, "yyyy/MM/dd");
+    }
+    label = range.hourly ? format(from, "MM/dd HH:mm") : dateLabel(from, to, "MM/dd");
   } else {
     const from = new Date(range.from);
     title = t("Since {date}", { date: format(from, "yyyy-MM-dd") });

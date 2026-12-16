@@ -49,6 +49,7 @@ export interface HistoryPosition {
 export function JobRunsPanel({
   onViewHistory,
   onBackToSearch,
+  backLabel,
   restorePosition,
   virtualClusterId,
   keyword,
@@ -79,6 +80,7 @@ export function JobRunsPanel({
   onOpenAiAssistant
 }: {
   onBackToSearch?: () => void;
+  backLabel?: string;
   onViewHistory?: (job: JobRunSummary, position: HistoryPosition) => void;
   restorePosition?: HistoryPosition;
   virtualClusterId?: string;
@@ -612,7 +614,7 @@ export function JobRunsPanel({
                   <span><kbd>↑</kbd><kbd>↓</kbd> {t("Select job")}</span>
                   <span><kbd>Enter</kbd> {t("View details")}</span>
                 </>}
-                {canGoBack && <span><kbd>Backspace</kbd> {t("Previous search")}</span>}
+                {canGoBack && <span><kbd>Backspace</kbd> {backLabel ?? t("Previous search")}</span>}
                 <span className={canGoBack ? "hidden @[70rem]/job-runs:inline" : "hidden @[58rem]/job-runs:inline"}>
                   {controlNavigation ? <><kbd>F6</kbd> {t("Exit control navigation")}</> :
                     <><kbd>Tab</kbd> / <kbd>⇧Tab</kbd> {t("Switch tabs")}</>}

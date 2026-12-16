@@ -9,7 +9,7 @@ import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { HISTORY_TAB_ID, useJobLogTabs, type TabSnapshot } from "@/hooks/useJobLogTabs";
 import { useT } from "@/i18n";
 import { stripJobNameTimestamp } from "@/services/jobRunDisplay";
-import type { FailedJobHistoryIntent } from "@/services/jobRunStats";
+import type { DashboardHistoryIntent } from "@/services/jobRunStats";
 import { historyShortcutBlocked, isCloseTabKey, isNewTabKey, isTabCycleNextKey, isTabCyclePreviousKey } from "@/lib/keyboardShortcut";
 import type { JobRunSummary } from "@/types/domain";
 
@@ -40,12 +40,14 @@ export interface LogTabIntent {
 export function JobHistoryPage({
   logTabIntent,
   initialFailureQuery,
+  onBackToDashboard,
   onOpenS3,
   onOpenSubmit,
   onOpenAiAssistant
 }: {
   logTabIntent?: LogTabIntent;
-  initialFailureQuery?: FailedJobHistoryIntent;
+  initialFailureQuery?: DashboardHistoryIntent;
+  onBackToDashboard?: () => void;
   onOpenS3?: (uri: string) => void;
   onOpenSubmit?: () => void;
   onOpenAiAssistant?: () => void;
@@ -66,7 +68,7 @@ export function JobHistoryPage({
     reportSnapshot
   } = useJobLogTabs();
   const [handledNonce, setHandledNonce] = useState<LogTabIntent["nonce"]>();
-  const handledFailureQuery = useRef<FailedJobHistoryIntent>(undefined);
+  const handledFailureQuery = useRef<DashboardHistoryIntent>(undefined);
   const [controlNavigation, setControlNavigation] = useState(false);
   // Bumped when a shortcut moved the tab, so the strip can carry the focus ring
   // across with it (Radix only does that for its own arrow keys).
@@ -234,6 +236,7 @@ export function JobHistoryPage({
               active={historyActive}
               controlNavigation={controlNavigation}
               initialFailureQuery={initialFailureQuery}
+              onBackToDashboard={onBackToDashboard}
               onOpenLogs={openLogsForJob}
               onOpenS3={onOpenS3}
               onOpenSubmit={onOpenSubmit}

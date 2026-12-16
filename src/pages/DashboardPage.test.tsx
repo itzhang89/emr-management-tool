@@ -17,12 +17,13 @@ vi.mock("@/components/emr/VirtualClusterSelect", () => ({
 }));
 
 vi.mock("@/components/emr/JobRunTrendChart", () => ({
-  JobRunTrendChart: ({ data, mode, onSelect }: {
+  JobRunTrendChart: ({ data, mode, onSelect, onOpen }: {
     data: JobCountBucket[];
     mode: string;
+    onOpen: (start: number) => void;
     onSelect?: (start: number) => void;
   }) => (
-    <div data-testid={`${mode}-chart`}>
+    <div data-testid={`${mode}-chart`} onDoubleClick={() => onOpen(data[data.length - 1]!.start)}>
       <span>{data.length} buckets</span>
       <span>{data.reduce((sum, { failed }) => sum + failed, 0)} failures</span>
       {onSelect && <button onClick={() => {
@@ -123,6 +124,27 @@ describe("DashboardPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Back to last 24 hours" }));
     expect(screen.getByRole("row", { name: "bad Failed 1" })).toBeInTheDocument();
+  });
+
+  it("opens the full bucket on double click and preserves daily legend and range settings", async () => {
+    const user = userEvent.setup();
+    const onOpenFailedJob = vi.fn();
+    render(<DashboardPage onOpenFailedJob={onOpenFailedJob} />);
+    await user.click(screen.getByRole("button", { name: "30d" }));
+    await user.click(screen.getByRole("button", { name: "Succeeded · left axis" }));
+    const chart = await screen.findByTestId("hourly-chart");
+    await user.click(chart);
+    expect(onOpenFailedJob).not.toHaveBeenCalled();
+    await user.dblClick(chart);
+    const start = new Date().setMinutes(0, 0, 0);
+    expect(onOpenFailedJob).toHaveBeenCalledWith({
+      bucket: "hour", virtualClusterId: "vc-1", view: { rangeDays: 30, series: "failed" },
+      window: { from: start, to: start + 3600000 - 1 }
+    });
+    await user.dblClick(screen.getByTestId("daily-chart"));
+    expect(onOpenFailedJob).toHaveBeenLastCalledWith(expect.objectContaining({
+      bucket: "day", window: { from: new Date().setHours(0, 0, 0, 0), to: new Date().setHours(23, 59, 59, 999) }
+    }));
   });
 
   it("distinguishes an empty ranking from a sync in progress", () => {
