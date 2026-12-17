@@ -98,6 +98,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
           expanded && "h-[88vh] max-w-[90vw]"
         )}
         onKeyDown={(e) => {
+          if (reset || dialog || !e.currentTarget.contains(e.target as Node)) return;
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !isImeComposing(e)) {
             e.preventDefault();
             void save();
@@ -187,7 +188,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                   {t("Instructions")}
                 </label>
                 {a?.builtIn && (
-                  <Button size="sm" variant="ghost" onClick={() => setReset(true)}>
+                  <Button size="sm" className="h-8 text-[13px]" variant="ghost" onClick={() => setReset(true)}>
                     {t("Reset to defaults")}
                   </Button>
                 )}
@@ -203,7 +204,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                     )
                   }
                 >
-                  <Copy />
+                  <Copy className="size-4 shrink-0 stroke-[1.75]" />
                 </Button>
                 <Button
                   size="icon"
@@ -212,7 +213,11 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                   aria-label={expanded ? t("Collapse") : t("Expand")}
                   onClick={() => expand(!expanded)}
                 >
-                  {expanded ? <Minimize2 /> : <Maximize2 />}
+                  {expanded ? (
+                    <Minimize2 className="size-4 shrink-0 stroke-[1.75]" />
+                  ) : (
+                    <Maximize2 className="size-4 shrink-0 stroke-[1.75]" />
+                  )}
                 </Button>
               </div>
               <Textarea
@@ -232,10 +237,10 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
             {dirty && t("Unsaved changes") + " · "}
             {formatModShortcut("S")} {t("Save")} · Esc {t("Cancel")}
           </span>
-          <Button size="sm" variant="outline" disabled={pending} onClick={cancel}>
+          <Button size="sm" className="h-8 text-[13px]" variant="outline" disabled={pending} onClick={cancel}>
             {t("Cancel")}
           </Button>
-          <Button size="sm" disabled={pending} onClick={save}>
+          <Button size="sm" className="h-8 text-[13px]" disabled={pending} onClick={save}>
             {a && !duplicate ? t("Save") : t("Add assistant")}
           </Button>
         </DialogFooter>

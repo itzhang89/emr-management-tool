@@ -1,4 +1,4 @@
-import {Confirm} from "../Controls"
+import { Confirm } from "../Controls";
 import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, CircleX, Eye, EyeOff, KeyRound, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -39,7 +39,7 @@ export function ApiKeysDialog({
 }) {
   const t = useT();
   const addKey = useAddLlmApiKey();
-  const [removing,remove]=useState<{id:string;masked:string}>()
+  const [removing, remove] = useState<{ id: string; masked: string }>();
   const deleteKey = useDeleteLlmApiKey();
   const probeKeys = useProbeLlmApiKeys();
   const [value, setValue] = useState("");
@@ -54,10 +54,7 @@ export function ApiKeysDialog({
     }
   }, [open]);
 
-  const active = useMemo(
-    () => provider.apiKeys.find((key) => key.status !== "unhealthy"),
-    [provider.apiKeys]
-  );
+  const active = useMemo(() => provider.apiKeys.find((key) => key.status !== "unhealthy"), [provider.apiKeys]);
 
   const submit = () => {
     const trimmed = value.trim();
@@ -85,7 +82,9 @@ export function ApiKeysDialog({
         <DialogHeader>
           <DialogTitle>{t("API keys for {name}", { name: provider.name })}</DialogTitle>
           <DialogDescription>
-            {t("The first key that has not been refused is used. When one is rejected it is marked and the next is tried automatically.")}
+            {t(
+              "The first key that has not been refused is used. When one is rejected it is marked and the next is tried automatically."
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -120,11 +119,7 @@ export function ApiKeysDialog({
                     variant="outline"
                     size="icon"
                     className="size-9 shrink-0"
-                    aria-label={
-                      revealed
-                        ? t("Hide the key you are typing")
-                        : t("Show the key you are typing")
-                    }
+                    aria-label={revealed ? t("Hide the key you are typing") : t("Show the key you are typing")}
                     onClick={() => setRevealed((shown) => !shown)}
                   >
                     {revealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -181,9 +176,7 @@ export function ApiKeysDialog({
               })
             }
           >
-            {probeKeys.isPending ? (
-              <LoaderCircle className="mr-1.5 size-3.5 animate-spin" />
-            ) : null}
+            {probeKeys.isPending ? <LoaderCircle className="mr-1.5 size-3.5 animate-spin" /> : null}
             {t("Detect")}
           </Button>
         </div>
@@ -200,7 +193,7 @@ export function ApiKeysDialog({
                   key={key.id}
                   apiKey={key}
                   isActive={key.id === active?.id}
-                  onDelete={()=>remove(key)}
+                  onDelete={() => remove(key)}
                   deleting={deleteKey.isPending}
                 />
               ))}
@@ -208,7 +201,15 @@ export function ApiKeysDialog({
           )}
         </div>
 
-{removing&&<Confirm title={t("Remove this key")} description={provider.name+" · "+removing.masked} action={t("Delete")} onClose={()=>remove(undefined)} onConfirm={()=>deleteKey.mutate(removing.id,{onError:e=>toast.error(String(e))})}/>}
+        {removing && (
+          <Confirm
+            title={t("Remove this key")}
+            description={provider.name + " · " + removing.masked}
+            action={t("Delete")}
+            onClose={() => remove(undefined)}
+            onConfirm={() => deleteKey.mutate(removing.id, { onError: (e) => toast.error(String(e)) })}
+          />
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t("Done")}
@@ -235,9 +236,7 @@ function ApiKeyRow({
     <div className="flex items-center gap-2 px-3 py-2">
       <StatusIcon status={apiKey.status} message={apiKey.statusMessage} />
       <span className="min-w-0 flex-1 truncate font-mono text-xs">{apiKey.masked}</span>
-      {apiKey.label && (
-        <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{apiKey.label}</span>
-      )}
+      {apiKey.label && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{apiKey.label}</span>}
       {/* Which key a request will actually use, so a user with several is not
           left guessing. */}
       {isActive && (

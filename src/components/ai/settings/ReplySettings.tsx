@@ -46,11 +46,11 @@ export function ReplySettings() {
         { short: t("Concise"), long: t("Detailed") },
         (v) => useAiPreferences.setState({ detailed: v === "long" })
       )}
-      {(["structured", "preserveTerms", "collapseTools"] as const).map((key, i) => {
+      {(["structured", "preserveTerms", "collapseTools"] as const).map((key) => {
         const label =
-          i === 0
+          key === "structured"
             ? t("Structured EMR diagnosis")
-            : i === 2
+            : key === "collapseTools"
               ? t("Collapse completed checks")
               : t("Keep technical terms verbatim");
         return (

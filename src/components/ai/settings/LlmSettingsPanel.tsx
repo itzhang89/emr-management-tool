@@ -124,6 +124,12 @@ export function LlmSettingsPanel({
     });
   };
 
+  if (providers.isError && !providers.data)
+    return (
+      <Button variant="outline" onClick={() => providers.refetch()}>
+        {t("Retry")}
+      </Button>
+    );
   if (providers.isLoading) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -145,8 +151,14 @@ export function LlmSettingsPanel({
         pick(false);
         setProviderDialog({ duplicateOf: null });
       }}
-      onDuplicate={(provider) => setProviderDialog({ duplicateOf: provider })}
-      onDelete={(provider) => setDeleteTarget(provider)}
+      onDuplicate={(provider) => {
+        pick(false);
+        setProviderDialog({ duplicateOf: provider });
+      }}
+      onDelete={(provider) => {
+        pick(false);
+        setDeleteTarget(provider);
+      }}
     />
   );
 
@@ -171,7 +183,7 @@ export function LlmSettingsPanel({
             </p>
           ) : (
             <>
-              <ProviderCard key={selected.id} onDirty={setDirty} provider={selected} />
+              <ProviderCard key={"connection-" + selected.id} onDirty={setDirty} provider={selected} />
 
               <ModelTree
                 key={selected.id}

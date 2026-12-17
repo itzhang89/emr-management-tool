@@ -78,7 +78,11 @@ export function ProviderCard({ provider: p, onDirty }: { provider: LlmProvider; 
           disabled={dirty || !ready || test.isPending || update.isPending}
           onClick={() => test.mutate(p.id)}
         >
-          {test.isPending ? <LoaderCircle className="animate-spin" /> : <Plug />}
+          {test.isPending ? (
+            <LoaderCircle className="animate-spin" />
+          ) : (
+            <Plug className="size-4 shrink-0 stroke-[1.75]" />
+          )}
           {t("Test connection")}
         </Button>
       </div>
@@ -108,10 +112,10 @@ export function ProviderCard({ provider: p, onDirty }: { provider: LlmProvider; 
         {dirty && (
           <div className="col-span-full flex items-center gap-2">
             <span className="mr-auto text-xs text-muted-foreground">{t("Unsaved changes")}</span>
-            <Button size="sm" variant="ghost" onClick={() => edit(undefined)}>
+            <Button size="sm" className="h-8 text-[13px]" variant="ghost" onClick={() => edit(undefined)}>
               {t("Cancel")}
             </Button>
-            <Button size="sm" onClick={save} disabled={update.isPending}>
+            <Button size="sm" className="h-8 text-[13px]" onClick={save} disabled={update.isPending}>
               {t("Save")}
             </Button>
           </div>

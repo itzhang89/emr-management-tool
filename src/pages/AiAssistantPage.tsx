@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import { StoredConversations } from "@/components/ai/settings/StoredConversations";
 import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { Copy, Trash2 } from "lucide-react";
@@ -42,6 +42,33 @@ function AssistantSettings() {
     copy(d);
     edit(a);
   }
+  useEffect(() => {
+    const handle = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey ||
+        isImeComposing(e) ||
+        document.querySelector('[role="dialog"],[role="listbox"]')
+      )
+        return;
+      if (e.target instanceof HTMLElement && e.target.closest("input,textarea,[contenteditable]")) return;
+      const index = data.findIndex((a) => a.id === selected);
+      if (e.key === "e" && index >= 0) {
+        e.preventDefault();
+        configure(data[index]);
+      }
+      if (["ArrowUp", "ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        const buttons = document.querySelectorAll<HTMLButtonElement>("[data-assistant]");
+        buttons[index < 0 ? 0 : index + (e.key === "ArrowUp" ? -1 : 1)]?.focus();
+      }
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  });
   const display = (a: ChatAssistant) => (a.builtIn ? t(a.name) : a.name);
   return (
     <div className="rounded-xl border bg-card text-[13px]">
@@ -58,36 +85,33 @@ function AssistantSettings() {
       ) : (
         isLoading && <p className="p-3">{t("Loading…")}</p>
       )}
-      <div className="grid grid-cols-[minmax(150px,1.6fr)_1.3fr_1fr_0.8fr_120px] items-center gap-x-2 overflow-x-auto">
-        {[t("Name"), t("Default model"), t("Reply language"), t("Tool permissions"), ""].map((label) => (
-          <span className="bg-muted/60 px-3 py-2 text-xs text-muted-foreground" key={label}>
+      <div className="grid grid-cols-[minmax(150px,1.6fr)_1.3fr_1fr_0.8fr_120px] items-center overflow-x-auto">
+        {[t("Name"), t("Default model"), t("Reply language"), t("Tool permissions"), t("Actions")].map((label) => (
+          <span className="self-stretch bg-muted/60 px-3 py-2 text-xs text-muted-foreground" key={label}>
             {label}
           </span>
         ))}
-        {data.map((a, i) => {
+        {data.map((a) => {
           const lang = prefs.overrides[a.id] ?? prefs.language;
           return (
             <div
               key={a.id}
               className="col-span-full grid grid-cols-subgrid items-center border-t hover:bg-muted/40 data-[selected=true]:bg-primary/10"
               data-selected={a.id === selected}
-              onClick={() => select(a.id)}
+              onClick={(e) => {
+                select(a.id);
+                if (!(e.target as HTMLElement).closest("button"))
+                  e.currentTarget.querySelector<HTMLButtonElement>("[data-assistant]")?.focus();
+              }}
               onDoubleClick={() => configure(a)}
             >
               <button
-                className="truncate px-3 py-3 text-left font-medium"
+                title={display(a)}
+                className="truncate px-3 py-2.5 text-left font-medium"
                 data-assistant
                 onFocus={() => select(a.id)}
                 onKeyDown={(e) => {
                   if (e.metaKey || e.altKey || e.ctrlKey || isImeComposing(e)) return;
-                  if (["ArrowUp", "ArrowDown"].includes(e.key)) {
-                    e.preventDefault();
-                    const buttons =
-                      e.currentTarget.parentElement?.parentElement?.querySelectorAll<HTMLButtonElement>(
-                        "[data-assistant]"
-                      );
-                    buttons?.[i + (e.key === "ArrowUp" ? -1 : 1)]?.focus();
-                  }
                   if (["Enter", "e"].includes(e.key)) {
                     e.preventDefault();
                     configure(a);
@@ -124,7 +148,7 @@ function AssistantSettings() {
                   aria-label={t("Duplicate")}
                   onClick={() => configure(a, true)}
                 >
-                  <Copy />
+                  <Copy className="size-4 text-muted-foreground" />
                 </Button>
                 {!a.builtIn && (
                   <Button
@@ -134,7 +158,7 @@ function AssistantSettings() {
                     aria-label={t("Delete")}
                     onClick={() => del(a)}
                   >
-                    <Trash2 />
+                    <Trash2 className="size-4 text-muted-foreground" />
                   </Button>
                 )}
               </div>
@@ -170,6 +194,28 @@ export function AiAssistantPage(nav: JobNavigation) {
   const [section, setSection] = useState("providers");
   const [provider, setProvider] = useState<string | null>(null);
   const clear = useCallback(() => setProvider(null), []);
+  const switchPage = (next: string) =>
+    requestLeave(dirty, () => {
+      setRule(undefined);
+      setTab(next);
+    });
+  useEffect(() => {
+    const cycle = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isImeComposing(e)) return;
+      if (document.querySelector('[role="dialog"],[role="listbox"],[role="menu"]')) return;
+      // Preserve ordinary focus traversal inside forms and the application shell.
+      if (
+        e.target !== document.body &&
+        !(e.target instanceof HTMLElement && e.target.matches("[data-rule],[data-assistant],[data-ai-row]"))
+      )
+        return;
+      e.preventDefault();
+      const tabs = ["chat", "runbooks", "settings"];
+      switchPage(tabs[(tabs.indexOf(tab) + (e.shiftKey ? 2 : 1)) % 3]);
+    };
+    window.addEventListener("keydown", cycle);
+    return () => window.removeEventListener("keydown", cycle);
+  });
   const panels = [
     [
       "providers",
@@ -178,33 +224,37 @@ export function AiAssistantPage(nav: JobNavigation) {
     ],
     ["assistants", t("Manage assistants"), <AssistantSettings />],
     ["preferences", t("Reply preferences"), <ReplySettings />],
-    ["redact", t("Redaction"), <RedactionPanel />],
-    ["server", t("MCP Server"), <McpServerPanel />],
+    ["redact", t("Redaction"), <RedactionPanel onDirty={setDirty} />],
+    ["server", t("MCP Server"), <McpServerPanel onAudit={() => setSection("audit")} />],
     ["audit", t("Audit"), <McpAuditPanel />],
     ["data", t("Local data"), <StoredConversations />]
   ] as const;
   return (
     <Tabs
       value={tab}
-      onValueChange={(next) =>
-        requestLeave(dirty, () => {
-          setRule(undefined);
-          setTab(next);
-        })
-      }
+      onValueChange={switchPage}
       className="flex h-[calc(100vh-3rem)] min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
     >
       {dialog}
       <div className="flex items-center gap-5">
         <h1 className="text-xl font-bold tracking-tight">{t("AI Assistant")}</h1>
         <TabsList className="h-9 flex-1 justify-start bg-transparent p-0">
-          <TabsTrigger value="chat" className="rounded-l-md bg-muted">
+          <TabsTrigger
+            value="chat"
+            className="rounded-l-md bg-muted data-[state=active]:bg-primary/10 data-[state=active]:text-primary"
+          >
             {t("Chat")}
           </TabsTrigger>
-          <TabsTrigger value="runbooks" className="rounded-r-md bg-muted">
+          <TabsTrigger
+            value="runbooks"
+            className="rounded-r-md bg-muted data-[state=active]:bg-primary/10 data-[state=active]:text-primary"
+          >
             {t("Runbooks")}
           </TabsTrigger>
-          <TabsTrigger value="settings" className="ml-auto gap-1.5 rounded-md border">
+          <TabsTrigger
+            value="settings"
+            className="ml-auto gap-1.5 rounded-md border data-[state=active]:bg-primary/10 data-[state=active]:text-primary"
+          >
             <Settings2 className="size-4" />
             {t("AI settings")}
           </TabsTrigger>

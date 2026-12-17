@@ -1,14 +1,15 @@
+import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bot, CircleAlert, Copy, FileCode2, LoaderCircle, Play, Shield, Wrench } from "lucide-react";
+import { Copy, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
 import { useT } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tauriClient } from "@/services/tauriClient";
@@ -93,13 +94,21 @@ const AGENTS: AgentTool[] = [
  * not need this — it talks to the same tools in-process — so this panel is only
  * about letting other tools in.
  */
-export function McpServerPanel() {
+export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
   const t = useT();
+  const { data: account } = useActiveAwsAccount();
   const queryClient = useQueryClient();
-  const [port, setPort] = useState(DEFAULT_MCP_PORT);
+  const [port, setPort] = useState(String(DEFAULT_MCP_PORT));
+  const valid = Number.isInteger(+port) && +port >= 1024 && +port <= 65535;
+  const [expanded, expand] = useState(false);
   const [activeAgent, setActiveAgent] = useState(AGENTS[0].id);
 
-  const { data: status, isLoading } = useQuery({
+  const {
+    data: status,
+    isLoading,
+    isError,
+    refetch
+  } = useQuery({
     queryKey: ["mcp-status"],
     queryFn: () => tauriClient.mcpStatus(),
     refetchInterval: (query) => {
@@ -110,9 +119,15 @@ export function McpServerPanel() {
     }
   });
 
-  const { data: tools = [], isLoading: toolsLoading } = useQuery({
-    queryKey: ["mcp-tools"],
+  const {
+    data: tools = [],
+    isLoading: toolsLoading,
+    isError: toolsError,
+    refetch: reloadTools
+  } = useQuery({
+    queryKey: ["mcp-tools", account?.id, account?.region],
     queryFn: () => tauriClient.listMcpTools(),
+    enabled: expanded,
     refetchInterval: 5_000
   });
 
@@ -120,17 +135,17 @@ export function McpServerPanel() {
   const dbhubTools = useMemo(() => tools.filter((tool) => tool.isDbhub), [tools]);
 
   const isRunning = status?.running ?? false;
-  const mcpPort = status?.mcpPort ?? port;
-  const endpointUrl =
-    (isRunning ? status?.endpointUrl : undefined) ?? `http://127.0.0.1:${mcpPort}/mcp`;
+  const mcpPort = status?.mcpPort ?? +port;
+  const endpointUrl = (isRunning ? status?.endpointUrl : undefined) ?? `http://127.0.0.1:${mcpPort}/mcp`;
 
   const startMcp = useMutation({
-    mutationFn: () => tauriClient.mcpStart({ port }),
+    mutationFn: () => tauriClient.mcpStart({ port: +port }),
     onSuccess: (result: McpStatus) => {
       queryClient.setQueryData(["mcp-status"], result);
-      toast.success(t("MCP server started on port {port}", { port: result.mcpPort ?? port }));
+      toast.success(t("MCP server started on port {port}", { port: result.mcpPort ?? +port }));
     },
     onError: (err: Error) => {
+      void refetch();
       toast.error(err.message || "Failed to start MCP server");
     }
   });
@@ -160,10 +175,8 @@ export function McpServerPanel() {
   );
 
   useEffect(() => {
-    if (isRunning && status?.mcpPort && status.mcpPort !== port) {
-      setPort(status.mcpPort);
-    }
-  }, [isRunning, status?.mcpPort, port]);
+    if (isRunning && status?.mcpPort) setPort(String(status.mcpPort));
+  }, [isRunning, status?.mcpPort]);
 
   const agent = AGENTS.find((a) => a.id === activeAgent) ?? AGENTS[0];
   const agentConfig = useMemo(() => agent.build(endpointUrl), [agent, endpointUrl]);
@@ -183,132 +196,93 @@ export function McpServerPanel() {
   }, [endpointUrl, t]);
 
   return (
-    <div className="w-full min-w-0 space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-          <div className="space-y-1.5">
-            <CardTitle className="flex items-center gap-2">
-              <Bot className="size-5" />
-              {t("MCP Server")}
-            </CardTitle>
-            <CardDescription>
-              {t("Start the built-in MCP server to allow AI assistants to query EMR jobs and logs through your app. It serves a single Streamable HTTP endpoint on {address}.", { address: "127.0.0.1" })}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-3 pt-1">
-            <Label htmlFor="mcp-toggle" className="text-sm">
-              {isRunning ? t("Running") : t("Stopped")}
-            </Label>
-            <Switch
-              id="mcp-toggle"
-              checked={isRunning}
-              onCheckedChange={handleToggle}
-              disabled={busy || isLoading}
-            />
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div className="space-y-2">
-            <Label htmlFor="mcp-port">{t("MCP Port")}</Label>
-            <div className="flex max-w-xs gap-2">
-              <Input
-                id="mcp-port"
-                type="number"
-                min={1024}
-                max={65535}
-                value={port}
-                onChange={(e) => setPort(Number(e.target.value) || DEFAULT_MCP_PORT)}
-                disabled={isRunning}
-                placeholder="5175"
-              />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    disabled={!isRunning || busy}
-                    onClick={() =>
-                      stopMcp.mutate(undefined, {
-                        onSuccess: () => startMcp.mutate()
-                      })
-                    }
-                  >
-                    <Play className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("Restart with new port")}</TooltipContent>
-              </Tooltip>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {isRunning
-                ? t("Currently running on port {port}", { port: mcpPort })
-                : t("Port for the MCP endpoint. Changes require a restart.")}
-            </p>
-          </div>
-
-          {isRunning ? (
-            <div className="rounded-lg bg-green-50 p-3 dark:bg-green-950/30">
-              <div className="flex items-center gap-2">
-                <Badge
-                  variant="secondary"
-                  className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-                >
-                  {t("Active")}
-                </Badge>
-                <span className="text-sm font-medium">{t("MCP server is running")}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-lg bg-amber-50 p-3 dark:bg-amber-950/30">
-              <div className="flex items-center gap-2">
-                <CircleAlert className="size-4 text-amber-600" />
-                <span className="text-sm">
-                  {t("MCP server is stopped. External AI assistants cannot connect until you start it — the Chat tab is unaffected, since it reaches the same tools in-process.")}
-                </span>
-              </div>
-            </div>
+    <div className="min-w-0 space-y-3 text-[13px]">
+      <Card className="rounded-xl p-4 shadow-none">
+        <header className="flex items-center gap-3 border-b pb-3">
+          <h2 className="mr-auto text-sm font-semibold">{t("MCP Server")}</h2>
+          {onAudit && (
+            <Button size="sm" className="h-8 text-[13px]" variant="ghost" onClick={onAudit}>
+              {t("Audit")}
+            </Button>
           )}
-
-          <div className="space-y-2">
-            <Label>{t("Endpoint")}</Label>
-            <div className="flex gap-2">
-              <Textarea
-                readOnly
-                value={endpointUrl}
-                className="h-9 resize-none border-0 bg-muted p-2 font-mono text-sm"
-              />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="outline" size="icon" onClick={copyEndpoint}>
-                    <Copy className="size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("Copy")}</TooltipContent>
-              </Tooltip>
-            </div>
+          <Label htmlFor="mcp-toggle" className="text-xs">
+            {isError ? t("Unavailable") : isLoading ? t("Loading…") : isRunning ? t("Running") : t("Stopped")}
+          </Label>
+          <Switch
+            id="mcp-toggle"
+            checked={isRunning}
+            onCheckedChange={handleToggle}
+            disabled={busy || isLoading || isError || (!isRunning && !valid)}
+          />
+        </header>
+        {isError && (
+          <Button variant="outline" onClick={() => refetch()}>
+            {t("Retry")}
+          </Button>
+        )}
+        <div className="grid grid-cols-[110px_1fr] items-center gap-3 pt-3">
+          <Label className="text-[13px]" htmlFor="mcp-port">
+            {t("MCP Port")}
+          </Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="mcp-port"
+              className="h-8 w-28 font-mono"
+              type="number"
+              min={1024}
+              max={65535}
+              value={port}
+              disabled={busy || isLoading}
+              onChange={(e) => setPort(e.target.value)}
+            />
+            {!valid ? (
+              <span className="text-xs text-destructive">1024 – 65535</span>
+            ) : (
+              isRunning &&
+              +port !== mcpPort && (
+                <Button
+                  size="sm"
+                  className="h-8 text-[13px]"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => startMcp.mutate()}
+                >
+                  {t("Restart with new port")}
+                </Button>
+              )
+            )}
           </div>
-        </CardContent>
+          <span>{t("Endpoint")}</span>
+          <div className="flex items-center gap-2">
+            <code className="truncate text-xs">{!valid && !isRunning ? "—" : endpointUrl}</code>
+            <Button
+              size="icon"
+              aria-label={t("Copy")}
+              disabled={!isRunning && !valid}
+              variant="ghost"
+              className="size-7"
+              onClick={copyEndpoint}
+            >
+              <Copy className="size-4 shrink-0 stroke-[1.75]" />
+            </Button>
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("Local clients only. Chat works even when the MCP server is stopped.")}
+        </p>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileCode2 className="size-5" />
-            {t("Configure Your AI Assistant")}
-          </CardTitle>
-          <CardDescription>
-            {t("Pick your tool for the exact config and where it goes. Start the server above first.")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <Card className="rounded-xl p-4 shadow-none">
+        <h3 className="mb-3 text-sm font-semibold">{t("Configure Your AI Assistant")}</h3>
+        <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             {AGENTS.map((a) => (
               <Button
                 key={a.id}
                 type="button"
                 size="sm"
-                variant={activeAgent === a.id ? "default" : "outline"}
+                variant="ghost"
+                aria-pressed={activeAgent === a.id}
+                className="aria-pressed:bg-primary/10 aria-pressed:text-primary"
                 onClick={() => setActiveAgent(a.id)}
               >
                 {a.label}
@@ -326,24 +300,24 @@ export function McpServerPanel() {
                 {t("Copy")}
               </Button>
             </div>
-            <Textarea readOnly value={agentConfig} className="h-32 resize-none font-mono text-sm" />
+            <Textarea
+              readOnly
+              value={agentConfig}
+              aria-label={t("Configuration")}
+              className="workspace-scroll h-32 resize-none bg-muted/50 font-mono text-xs"
+            />
             <p className="text-xs text-muted-foreground">{t(agent.note)}</p>
           </div>
-        </CardContent>
+        </div>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Wrench className="size-5" />
-            {t("Available tools")}
-          </CardTitle>
-          <CardDescription>
-            {t("Tools Chat and external agents can call. DBHub tools are rebuilt from the active account's AI-enabled connections.")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {toolsLoading && tools.length === 0 ? (
+      <details onToggle={(e) => expand(e.currentTarget.open)} className="rounded-xl border bg-card p-4">
+        <summary className="cursor-pointer text-sm font-medium">{t("Available tools")}</summary>
+        <div className="mt-3 space-y-3">
+          {toolsError ? (
+            <Button variant="outline" onClick={() => reloadTools()}>
+              {t("Retry")}
+            </Button>
+          ) : toolsLoading && tools.length === 0 ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle className="size-4 animate-spin" />
               {t("Loading tools…")}
@@ -358,50 +332,19 @@ export function McpServerPanel() {
               />
             </>
           )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Shield className="size-5" />
-            {t("Security")}
-          </CardTitle>
-          <CardDescription>{t("How your data and credentials are protected when using MCP.")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="space-y-2 text-sm">
-            <li className="flex items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-green-600">&#10003;</span>
-              <span>
-                <strong>{t("Credentials never leave your machine.")}</strong>{" "}
-                {t("AWS credentials are stored in the app's secure credential store and are never sent to any AI model or external service.")}
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-green-600">&#10003;</span>
-              <span>
-                <strong>{t("Local-only communication.")}</strong>{" "}
-                {t("The MCP server listens on {address} only — it is not accessible from any other device on your network.", { address: "127.0.0.1" })}
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-green-600">&#10003;</span>
-              <span>
-                <strong>{t("Log sanitization.")}</strong>{" "}
-                {t("Before any logs are sent to an AI model for analysis, common sensitive patterns (tokens, keys, credentials) are automatically redacted.")}
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-green-600">&#10003;</span>
-              <span>
-                <strong>{t("Account names only.")}</strong>{" "}
-                {t("The AI model sees only account display names — never account IDs, access keys, or other identifying information.")}
-              </span>
-            </li>
-          </ul>
-        </CardContent>
-      </Card>
+        </div>
+      </details>
+      <details className="rounded-xl border bg-card p-4">
+        <summary className="cursor-pointer text-sm font-medium">{t("Security")}</summary>
+        <p className="mt-2 text-muted-foreground">
+          {t("The MCP server listens on {address} only — it is not accessible from any other device on your network.", {
+            address: "127.0.0.1"
+          })}
+        </p>
+        <p className="mt-2 text-muted-foreground">
+          {t("Review enabled DBHub connections and masking rules before connecting an external client.")}
+        </p>
+      </details>
 
       {busy && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -413,15 +356,7 @@ export function McpServerPanel() {
   );
 }
 
-function ToolGroup({
-  title,
-  tools,
-  empty
-}: {
-  title: string;
-  tools: McpToolInfo[];
-  empty?: string;
-}) {
+function ToolGroup({ title, tools, empty }: { title: string; tools: McpToolInfo[]; empty?: string }) {
   const t = useT();
   return (
     <div className="space-y-2">
@@ -440,16 +375,8 @@ function ToolGroup({
                 <Badge variant={tool.enabled ? "default" : "outline"}>
                   {tool.enabled ? t("enabled") : t("disabled")}
                 </Badge>
-                <Badge variant="outline">
-                  {t("auto-approve: {state}", {
-                    state:
-                      tool.autoApprove === "default_allow" ? t("default allow") : tool.autoApprove
-                  })}
-                </Badge>
               </div>
-              {tool.description ? (
-                <p className="text-xs text-muted-foreground">{tool.description}</p>
-              ) : null}
+              {tool.description ? <p className="text-xs text-muted-foreground">{tool.description}</p> : null}
             </li>
           ))}
         </ul>

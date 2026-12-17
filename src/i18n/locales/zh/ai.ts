@@ -6,6 +6,10 @@ import type { TranslationDictionary } from "@/i18n/types";
  * Settings page. Keys are the exact English source text.
  */
 const ai: TranslationDictionary = {
+  "Local clients only. Chat works even when the MCP server is stopped.": "仅允许本机客户端连接。停止 MCP 服务不影响应用内的 AI 对话。",
+  "Review enabled DBHub connections and masking rules before connecting an external client.": "连接外部客户端前，请检查允许 AI 使用的 DBHub 连接及脱敏规则。",
+  "This removes custom rules and replaces unsaved changes.": "此操作会移除自定义规则，并覆盖尚未保存的修改。",
+  "Save changes to apply this removal.": "保存更改后，删除才会生效。",
   "Call details": "调用详情",
   "Audit entry unavailable": "找不到该审计记录，可能已过期。",
   "External MCP": "外部 MCP",
@@ -292,7 +296,7 @@ const ai: TranslationDictionary = {
   "Inferred from the model id. Edit it if the grouping looks wrong.":
     "根据模型 ID 推断。如果分组不正确可手动修改。",
   "Input modalities": "输入模态",
-  Instructions: "指令",
+  Instructions: "系统指令",
   "Keep the history visible but stop sending it to the model ({shortcut})":
     "保留历史记录，但不再发送给模型（{shortcut}）",
   "Label (optional)": "标签（可选）",
@@ -391,7 +395,7 @@ const ai: TranslationDictionary = {
   "Reasoning": "推理",
   "Recorded for reference. Requests are not yet trimmed to these.":
     "仅作参考记录。请求暂未按这些能力进行裁剪。",
-  Redaction: "脱敏",
+  Redaction: "数据脱敏",
   "Redaction rules": "脱敏规则",
   "Redaction rules saved": "脱敏规则已保存",
   Refused: "被拒绝",

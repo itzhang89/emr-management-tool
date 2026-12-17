@@ -1,5 +1,5 @@
 import { AuditDrawer } from "../server/McpAuditPanel";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, CircleAlert, LoaderCircle, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { CopyJsonButton } from "@/components/ui/CopyJsonButton";
@@ -93,6 +93,9 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
   const [confirmState, setConfirmState] = useState<"idle" | "running" | "done" | "dismissed">("idle");
   const [confirmResult, setConfirmResult] = useState<Record<string, unknown> | null>(null);
   const failed = Boolean(step.error);
+  useEffect(() => {
+    if (failed) setExpanded(true);
+  }, [failed]);
   const clock = useLiveClock(step.running && step.startedAt != null);
   const runningMs = step.running && step.startedAt != null && clock != null ? clock - step.startedAt : null;
   const confirmation = confirmationFromResult(step.result);

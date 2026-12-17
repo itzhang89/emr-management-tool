@@ -234,12 +234,12 @@ function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
         aria-label={t("Edit {model}", { model: model.modelId })}
         onClick={onEdit}
       >
-        <Settings2 />
+        <Settings2 className="size-4 shrink-0 stroke-[1.75]" />
       </Button>
       <Popover open={menu} onOpenChange={open}>
         <PopoverTrigger asChild>
           <Button variant="ghost" size="icon" aria-label={t("More")} className="size-7">
-            <Ellipsis />
+            <Ellipsis className="size-4 shrink-0 stroke-[1.75]" />
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="grid w-48 p-1">
@@ -255,7 +255,7 @@ function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
               );
             }}
           >
-            <Copy />
+            <Copy className="size-4 shrink-0 stroke-[1.75]" />
             {t("Copy model ID")}
           </Button>
           <Button
@@ -267,7 +267,7 @@ function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
               ask(true);
             }}
           >
-            <Trash2 />
+            <Trash2 className="size-4 shrink-0 stroke-[1.75]" />
             {t("Remove from this provider")}
           </Button>
         </PopoverContent>

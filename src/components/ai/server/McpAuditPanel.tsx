@@ -81,7 +81,7 @@ export function AuditDrawer({
                 aria-label={t("Previous")}
                 onClick={prev}
               >
-                <ChevronLeft />
+                <ChevronLeft className="size-4 shrink-0 stroke-[1.75]" />
               </Button>
               <Button
                 size="icon"
@@ -91,7 +91,7 @@ export function AuditDrawer({
                 aria-label={t("Next")}
                 onClick={next}
               >
-                <ChevronRight />
+                <ChevronRight className="size-4 shrink-0 stroke-[1.75]" />
               </Button>
             </>
           )}
@@ -102,7 +102,7 @@ export function AuditDrawer({
         ) : !entry ? (
           <div className="text-sm">
             {detail.isError ? String(detail.error) : t("Audit entry unavailable")}{" "}
-            <Button size="sm" onClick={() => detail.refetch()}>
+            <Button size="sm" className="h-8 text-[13px]" onClick={() => detail.refetch()}>
               {t("Retry")}
             </Button>
           </div>
@@ -212,7 +212,9 @@ export function McpAuditPanel() {
     if (!rows[i]) return;
     freeze(list.data?.anchor);
     select(rows[i].id);
-    root.current?.querySelectorAll("tbody tr")[i]?.scrollIntoView?.({ block: "nearest" });
+    const row = root.current?.querySelectorAll("tbody tr")[i];
+    if (!open) row?.querySelector("button")?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest" });
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -220,7 +222,7 @@ export function McpAuditPanel() {
         return;
       if ((e.metaKey || e.ctrlKey) && e.key === "f") {
         e.preventDefault();
-        root.current?.querySelector("input")?.focus();
+        root.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLInputElement) return;
@@ -260,7 +262,7 @@ export function McpAuditPanel() {
             if (anchor === undefined) list.refetch();
           }}
         >
-          <RefreshCw />
+          <RefreshCw className="size-4 shrink-0 stroke-[1.75]" />
         </Button>
       </header>
       <div className="flex flex-wrap gap-2">
@@ -309,7 +311,7 @@ export function McpAuditPanel() {
       {list.isError && (
         <div role="alert" className="text-destructive">
           {String(list.error)}{" "}
-          <Button size="sm" variant="outline" onClick={() => list.refetch()}>
+          <Button size="sm" className="h-8 text-[13px]" variant="outline" onClick={() => list.refetch()}>
             {t("Retry")}
           </Button>
         </div>
@@ -360,6 +362,7 @@ export function McpAuditPanel() {
                   <TableCell>
                     <button
                       title={e.tool}
+                      data-ai-row
                       className="block h-8 w-full truncate text-left font-mono text-xs hover:text-primary"
                       onClick={() => {
                         choose(i);
@@ -414,7 +417,11 @@ export function McpAuditPanel() {
                 if (box) box.scrollTop = 0;
               }}
             >
-              {n === 1 ? <ChevronRight /> : <ChevronLeft />}
+              {n === 1 ? (
+                <ChevronRight className="size-4 shrink-0 stroke-[1.75]" />
+              ) : (
+                <ChevronLeft className="size-4 shrink-0 stroke-[1.75]" />
+              )}
             </Button>
           ))}
         </footer>

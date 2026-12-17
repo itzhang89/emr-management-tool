@@ -143,6 +143,7 @@ describe("RedactionPanel", () => {
     await screen.findByText("Ticket");
 
     await user.click(screen.getByRole("button", { name: "Delete Ticket" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.queryByText("Ticket")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Save changes/i }));
     await waitFor(() => expect(hookBag.save).toHaveBeenCalled());
@@ -156,6 +157,7 @@ describe("RedactionPanel", () => {
     await screen.findByText("Ticket");
 
     await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
     expect(hookBag.reset).toHaveBeenCalled();
     await waitFor(() => {
       expect(screen.queryByText("Ticket")).not.toBeInTheDocument();
@@ -168,6 +170,7 @@ describe("RedactionPanel", () => {
     renderPanel();
     await screen.findByText("AWS ARN");
 
+    await user.click(screen.getByText("Test against these rules"));
     await user.click(screen.getByRole("button", { name: "Preview masking" }));
     await waitFor(() => expect(hookBag.runTest).toHaveBeenCalled());
     const payload = hookBag.runTest.mock.calls[0][0];

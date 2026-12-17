@@ -13,8 +13,6 @@ use sqlx::{Row, SqlitePool};
 
 use super::parse_timestamp;
 
-/// The assistant seeded on first run. Without it the Chat tab opens on an empty
-/// list, and nothing tells the user how this differs from a generic chat window.
 pub fn default_instructions(id: &str) -> Option<&'static str> {
     match id {
         BUILT_IN_ASSISTANT_ID => Some(BUILT_IN_SYSTEM_PROMPT),
@@ -24,6 +22,8 @@ pub fn default_instructions(id: &str) -> Option<&'static str> {
     }
 }
 
+/// The assistant seeded on first run. Without it the Chat tab opens on an empty
+/// list, and nothing tells the user how this differs from a generic chat window.
 const BUILT_IN_ASSISTANT_ID: &str = "emr-failure-analysis";
 const PATROL_ASSISTANT_ID: &str = "etl-daily-patrol";
 const RECONCILE_ASSISTANT_ID: &str = "source-yb-reconcile";

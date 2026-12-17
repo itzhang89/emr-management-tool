@@ -122,7 +122,11 @@ export function AnalysisActions({
           <Button key={rule.id} variant="ghost" onClick={() => onRule({ id: rule.id })}>
             <BookOpen className="size-3.5" />
             <span className="max-w-44 truncate">{rule.name}</span>
-            {rule.approved ? t("approved") : t("draft")}
+            {rule.actions?.some((a: { type: string }) => a.type === "rerunEmrJob")
+              ? rule.approved
+                ? t("Automatic rerun")
+                : t("Awaiting approval")
+              : t("Advice only")}
           </Button>
         ))
       ) : (

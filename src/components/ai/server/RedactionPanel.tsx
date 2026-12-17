@@ -1,15 +1,11 @@
+import { Confirm, Choice } from "../Controls";
+import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
 import { useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -20,13 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/i18n";
@@ -62,7 +52,7 @@ const TEST_BOOTSTRAP =
   "Using ip-10-0-1-45.ec2.internal, role arn:aws:iam::123456789012:role/Data and s3://etl-prod/jobs …";
 
 /** The working copy (unsaved edits) of the rule set the panel edits. */
-export function RedactionPanel() {
+export function RedactionPanel({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
   const t = useT();
   const source = useRedactConfig();
   const saveRule = useSaveRedactConfig();
@@ -122,32 +112,78 @@ export function RedactionPanel() {
 
   const [editor, setEditor] = useState<{ draft: RedactRule; isNew: boolean } | null>(null);
 
+  const [search, filter] = useState(""),
+    [kind, choose] = useState("all");
+  const [confirm, ask] = useState<RedactRule | "reset">();
+  const dirty = loadedOnce && hasLocalEdits(rules, source.data?.rules);
+  useWorkspaceDraft(dirty);
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
+  const visible = rules.filter(
+    (r) =>
+      (kind === "all" || kind === r.kind) &&
+      [r.name, r.pattern, t(CATEGORY_LABELS[r.category])].join(" ").toLowerCase().includes(search.trim().toLowerCase())
+  );
   return (
-    <div className="flex w-full flex-1 flex-col gap-4">
+    <div className="flex w-full flex-1 flex-col gap-3">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold leading-tight tracking-tight">
-            {t("Redaction rules")}
-          </h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
+          <h2 className="text-sm font-semibold leading-tight tracking-tight">{t("Redaction rules")}</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {t("Which values in MCP tool log output are masked before it reaches an AI model.")}
           </p>
         </div>
         <Button
           size="sm"
+          className="h-8 text-[13px]"
           onClick={() => setEditor({ draft: blankCustomRule(), isNew: true })}
         >
-          <Plus data-icon="inline-start" />
+          <Plus className="size-4 shrink-0 stroke-[1.75]" />
           {t("Add custom rule")}
         </Button>
       </header>
 
-      {!loadedOnce ? (
+      <div className="flex gap-2">
+        <Choice
+          label={t("Redaction rules")}
+          value={kind}
+          onChange={choose}
+          options={{ all: t("All"), builtin: t("Built-in"), custom: t("Custom") }}
+          className="h-8 w-32 text-xs"
+        />
+        <Input
+          className="h-8 flex-1"
+          placeholder={t("Search rules")}
+          value={search}
+          onChange={(e) => filter(e.target.value)}
+        />
+      </div>
+      {confirm && (
+        <Confirm
+          title={confirm === "reset" ? t("Reset to defaults") : t("Delete {name}", { name: confirm.name })}
+          description={
+            confirm === "reset"
+              ? t("This removes custom rules and replaces unsaved changes.")
+              : t("Save changes to apply this removal.")
+          }
+          action={confirm === "reset" ? t("Reset") : t("Delete")}
+          onClose={() => ask(undefined)}
+          onConfirm={() => (confirm === "reset" ? onReset() : deleteById(confirm.id))}
+        />
+      )}
+      {source.isError ? (
+        <Button variant="outline" onClick={() => source.refetch()}>
+          {t("Retry")}
+        </Button>
+      ) : !loadedOnce ? (
         <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
       ) : (
         <div className="space-y-4">
+          {!visible.length && <p className="text-xs text-muted-foreground">{t("Nothing matches.")}</p>}
           {REDACT_CATEGORIES.map((category) => {
-            const rows = rules.filter((rule) => rule.category === category);
+            const rows = visible.filter((rule) => rule.category === category);
             if (rows.length === 0) return null;
             return (
               <RuleGroup key={category} label={t(CATEGORY_LABELS[category])}>
@@ -156,21 +192,8 @@ export function RedactionPanel() {
                     key={rule.id}
                     rule={rule}
                     onToggle={(enabled) => setEnabledById(rule.id, enabled)}
-                    onEdit={
-                      rule.kind === "custom"
-                        ? () => setEditor({ draft: clone(rule), isNew: false })
-                        : undefined
-                    }
-                    onDelete={
-                      rule.kind === "custom"
-                        ? () => {
-                            deleteById(rule.id);
-                            toast.success(
-                              t('Removed "{name}". Save to apply.', { name: rule.name })
-                            );
-                          }
-                        : undefined
-                    }
+                    onEdit={rule.kind === "custom" ? () => setEditor({ draft: clone(rule), isNew: false }) : undefined}
+                    onDelete={rule.kind === "custom" ? () => ask(rule) : undefined}
                   />
                 ))}
               </RuleGroup>
@@ -179,23 +202,28 @@ export function RedactionPanel() {
         </div>
       )}
 
-      <TestRules
-        rules={rules}
-        isTesting={test.isPending}
-        result={test.data ?? null}
-        onRun={(text) => test.mutate({ text, rules }, { onError: (e: Error) => toast.error(e.message || "Test failed") })}
-      />
+      <details className="rounded-xl border bg-card p-3">
+        <summary className="cursor-pointer text-sm font-medium">{t("Test against these rules")}</summary>
+        <TestRules
+          rules={rules}
+          isTesting={test.isPending}
+          result={test.data ?? null}
+          onRun={(text) =>
+            test.mutate({ text, rules }, { onError: (e: Error) => toast.error(e.message || "Test failed") })
+          }
+        />
+      </details>
 
       {loadedOnce && (
         <div className="sticky bottom-0 z-10 mt-auto flex items-center gap-2 border-t bg-background py-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={onReset}
-            disabled={reset.isPending}
+            onClick={() => ask("reset")}
+            disabled={reset.isPending || saveRule.isPending}
             className="text-muted-foreground"
           >
-            <RotateCcw data-icon="inline-start" />
+            <RotateCcw className="size-4 shrink-0 stroke-[1.75]" />
             {t("Reset to defaults")}
           </Button>
           <Button variant="outline" size="sm" onClick={onDiscard} disabled={!hasLocalEdits(rules, source.data?.rules)}>
@@ -204,10 +232,11 @@ export function RedactionPanel() {
           <div className="flex-1" />
           <Button
             size="sm"
+            className="h-8 text-[13px]"
             onClick={onSave}
-            disabled={saveRule.isPending || !hasLocalEdits(rules, source.data?.rules)}
+            disabled={reset.isPending || saveRule.isPending || !hasLocalEdits(rules, source.data?.rules)}
           >
-            <ShieldCheck data-icon="inline-start" />
+            <ShieldCheck className="size-4 shrink-0 stroke-[1.75]" />
             {saveRule.isPending ? t("Saving…") : t("Save changes")}
           </Button>
         </div>
@@ -219,8 +248,11 @@ export function RedactionPanel() {
           isNew={editor.isNew}
           onClose={() => setEditor(null)}
           onCommit={(value) => {
-            if (editor.isNew) addCustom(value);
-            else replaceOne(value);
+            if (editor.isNew) {
+              addCustom(value);
+              filter("");
+              choose("all");
+            } else replaceOne(value);
             setEditor(null);
           }}
         />
@@ -264,7 +296,7 @@ function RuleGroup({ label, children }: { label: string; children: React.ReactNo
       <CardHeader className="border-b px-4 py-2.5">
         <CardTitle className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</CardTitle>
       </CardHeader>
-      <CardContent className="grid px-0">{children}</CardContent>
+      <CardContent className="grid p-0">{children}</CardContent>
     </Card>
   );
 }
@@ -282,24 +314,27 @@ function RuleRow({
 }) {
   const t = useT();
   const builtin = rule.kind === "builtin";
-  const hint = builtin
-    ? t(BUILTIN_HINTS[rule.id])
-    : t("pattern {pattern}", { pattern: rule.pattern ?? "" });
+  const hint = builtin ? t(BUILTIN_HINTS[rule.id]) : t("pattern {pattern}", { pattern: rule.pattern ?? "" });
   return (
-    <div className="flex items-center gap-3 border-b border-muted/40 px-4 py-2.5 last:border-b-0">
-      <div className="min-w-0 flex-1">
+    <div className="flex items-center gap-3 border-b border-muted/40 px-4 py-1.5 last:border-b-0">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(150px,40%)_1fr] items-center gap-3">
         <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium">{rule.name}</span>
-          {builtin ? (
-            <Badge variant="secondary">{t("Built-in")}</Badge>
-          ) : null}
-          {!rule.enabled ? (
-            <span className="text-xs text-muted-foreground">{t("off")}</span>
-          ) : null}
+          <span className="truncate text-[13px] font-medium">{rule.name}</span>
+          {builtin ? <Badge variant="secondary">{t("Built-in")}</Badge> : null}
+          {!rule.enabled ? <span className="text-xs text-muted-foreground">{t("off")}</span> : null}
         </div>
-        <p className="mt-0.5 truncate text-xs text-muted-foreground">{hint}</p>
+        <p title={hint} className="truncate text-xs text-muted-foreground">
+          {builtin
+            ? hint
+            : rule.replacement === "__MASK_ALL__"
+              ? t("equal-length stars")
+              : rule.replacement?.startsWith("__KEEP_HEAD_TAIL_")
+                ? t("keep head + tail")
+                : rule.replacement}
+        </p>
       </div>
       <Switch
+        className={builtin ? "mr-[88px]" : ""}
         checked={rule.enabled}
         onCheckedChange={onToggle}
         aria-label={t("Toggle {name}", { name: rule.name })}
@@ -343,24 +378,35 @@ function TestRules({
 }) {
   const t = useT();
   const [text, setText] = useState(TEST_BOOTSTRAP);
+  const [tested, setTested] = useState<{ text: string; rules: RedactRule[] }>();
+  if (tested?.text !== text || tested.rules !== rules) result = null;
   return (
-    <Card>
-      <CardHeader className="px-4 py-3">
-        <CardTitle className="text-sm font-medium">{t("Test against these rules")}</CardTitle>
+    <Card className="border-0 shadow-none">
+      <CardHeader className="px-0 py-3">
         <CardDescription className="text-xs">
           {t("Runs over the current (unsaved) set — add a token your custom rule matches.")}
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3 px-4 pb-4">
+      <CardContent className="grid grid-cols-2 gap-3 p-0 [&>div:first-of-type]:row-start-2 [&>div:first-of-type]:col-span-2">
         <Textarea
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={4}
-          className="font-mono text-xs"
+          aria-label={t("Sample text (optional)")}
+          className="workspace-scroll h-36 resize-none font-mono text-xs"
           data-testid="redact-test-input"
         />
         <div className="flex justify-end">
-          <Button size="sm" variant="outline" disabled={isTesting} onClick={() => onRun(text)} data-testid="redact-test-run">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isTesting}
+            onClick={() => {
+              setTested({ text, rules });
+              onRun(text);
+            }}
+            data-testid="redact-test-run"
+          >
             {isTesting ? t("Running…") : t("Preview masking")}
           </Button>
         </div>
@@ -368,16 +414,15 @@ function TestRules({
           <div>
             <p className="mb-1 text-xs font-medium text-muted-foreground">{t("Masked")}</p>
             <pre
-              className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 font-mono text-xs text-foreground"
+              className="workspace-scroll max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 font-mono text-xs text-foreground"
               data-testid="redact-test-masked"
             >
-              {result.masked.trim() === "" ? t("(empty)") : result.masked}
+              {result.masked.trim() === "" ? t("(empty)") : highlightMask(text, result.masked)}
             </pre>
             <p className="mt-2 text-xs text-muted-foreground" data-testid="redact-test-meta">
               {result.count > 0 ? (
                 <>
-                  {t("Replaced")}{" "}
-                  <span className="font-medium text-foreground">{result.count}</span> {t("spans")}
+                  {t("Replaced")} <span className="font-medium text-foreground">{result.count}</span> {t("spans")}
                   {result.hits.length > 0 ? (
                     <>
                       {" · "}
@@ -468,7 +513,9 @@ function RuleEditorDialog({
         <DialogHeader>
           <DialogTitle>{isNew ? t("Add a custom rule") : t("Edit rule")}</DialogTitle>
           <DialogDescription>
-            {t("Matches a whole value with a regular expression and replaces it. Built-ins can only be switched on or off.")}
+            {t(
+              "Matches a whole value with a regular expression and replaces it. Built-ins can only be switched on or off."
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -523,9 +570,8 @@ function RuleEditorDialog({
               data-testid="rule-replacement"
             />
             <p className="text-xs text-muted-foreground">
-              <Code>__MASK_ALL__</Code> {t("equal-length stars")} ·{" "}
-              <Code>__KEEP_HEAD_TAIL_3_4__</Code> {t("keep head + tail")} ·{" "}
-              {t("or a literal like")} <Code>[REDACTED]</Code>
+              <Code>__MASK_ALL__</Code> {t("equal-length stars")} · <Code>__KEEP_HEAD_TAIL_3_4__</Code>{" "}
+              {t("keep head + tail")} · {t("or a literal like")} <Code>[REDACTED]</Code>
             </p>
           </div>
 
@@ -580,3 +626,11 @@ const SAMPLE_BY_CATEGORY: Record<RedactCategory, string> = {
   network: "Connecting to 192.168.1.100:8080",
   custom: "assigned to TICKET-123456"
 };
+
+// Highlight changed tokens without rendering unmasked values in the result.
+function highlightMask(input: string, masked: string) {
+  const before = input.split(/(\s+)/),
+    after = masked.split(/(\s+)/);
+  if (before.length !== after.length || after.length > 4000) return <mark>{masked}</mark>;
+  return after.map((part, i) => (before[i] === part ? part : <mark key={i}>{part}</mark>));
+}

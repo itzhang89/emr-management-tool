@@ -80,7 +80,8 @@ export function RunbooksPanel({
       (mode === "all" || r.enabled === (mode === "enabled")) &&
       r.name.toLowerCase().includes(search.trim().toLowerCase())
   );
-  const current = rules.find((r) => r.id === id) ?? (id ? undefined : filtered[0]);
+  const current =
+    filtered.find((r) => r.id === id) ?? (id && !rules.some((r) => r.id === id) ? undefined : filtered[0]);
   const r = draft ?? current;
   const dirty = !!draft && (!draft.id || JSON.stringify(draft) !== JSON.stringify(snapshot));
   useWorkspaceDraft(dirty);
@@ -110,7 +111,10 @@ export function RunbooksPanel({
       ...(values.matchRules || (values.actions && reruns(r) !== reruns({ ...r, ...values })) ? { approved: false } : {})
     });
   };
-  const match = (values: Partial<RunbookMatch>) => patch({ matchRules: { ...r?.matchRules, ...values } });
+  const match = (values: Partial<RunbookMatch>) => {
+    const matchRules = { ...r?.matchRules, ...values };
+    if (JSON.stringify(r?.matchRules) !== JSON.stringify(matchRules)) patch({ matchRules });
+  };
   const advice = r?.actions.find((a) => a.type === "advise")?.message ?? "";
   async function save(action: "save" | "approve" | "delete" = "save") {
     if (!r || pending) return;
@@ -152,6 +156,39 @@ export function RunbooksPanel({
     advice.trim() &&
     (!ids || ids.length > 0) &&
     fields.some(([key]) => r.matchRules[key]?.trim());
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || isImeComposing(e) || document.querySelector('[role="dialog"],[role="listbox"]')) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        input.current?.focus();
+        return;
+      }
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey ||
+        (e.target instanceof HTMLElement && e.target.closest("input,textarea,button,[contenteditable]"))
+      )
+        return;
+      if (["ArrowUp", "ArrowDown"].includes(e.key)) {
+        const first = input.current?.parentElement?.querySelector<HTMLButtonElement>("[data-rule]");
+        if (first) {
+          e.preventDefault();
+          first.focus();
+          first.click();
+        }
+      }
+      if (e.key === "e" && r) {
+        e.preventDefault();
+        switchTab("config");
+        requestAnimationFrame(() => name.current?.focus());
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
   return (
     <div
       className="grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)] overflow-hidden rounded-xl border bg-card text-[13px]"
@@ -172,8 +209,8 @@ export function RunbooksPanel({
       <aside className="flex min-h-0 flex-col gap-2 border-r p-3">
         <div className="flex items-center justify-between font-semibold">
           {t("Runbooks")}
-          <Button size="sm" variant="outline" onClick={() => choose()}>
-            <Plus />
+          <Button size="sm" className="h-8 text-[13px]" variant="outline" onClick={() => choose()}>
+            <Plus className="size-4 shrink-0 stroke-[1.75]" />
             {t("Add")}
           </Button>
         </div>
@@ -209,6 +246,7 @@ export function RunbooksPanel({
           ) : null}
           {filtered.map((item, i) => (
             <button
+              data-rule
               key={item.id}
               className={cn(
                 "block w-full rounded-lg p-2 text-left hover:bg-muted",
@@ -220,6 +258,7 @@ export function RunbooksPanel({
                 if (e.key === "e" || e.key === "Enter") {
                   e.preventDefault();
                   if (r?.id !== item.id) choose(item.id);
+                  switchTab("config");
                   requestAnimationFrame(() => name.current?.focus());
                 }
                 if (["ArrowUp", "ArrowDown"].includes(e.key)) {
@@ -264,7 +303,7 @@ export function RunbooksPanel({
                 aria-label={t("Delete")}
                 onClick={() => ask("delete")}
               >
-                <Trash2 />
+                <Trash2 className="size-4 shrink-0 stroke-[1.75]" />
               </Button>
             )}
           </div>
@@ -394,6 +433,7 @@ export function RunbooksPanel({
             <Button
               variant="outline"
               size="sm"
+              className="h-8 text-[13px]"
               disabled={pending || !draft}
               onClick={() =>
                 requestLeave(dirty, () => {
@@ -404,14 +444,20 @@ export function RunbooksPanel({
             >
               {t("Cancel")}
             </Button>
-            <Button size="sm" disabled={!valid || pending} onClick={() => save()}>
+            <Button size="sm" className="h-8 text-[13px]" disabled={!valid || pending} onClick={() => save()}>
               {t("Save")}
             </Button>
           </footer>
         </Tabs>
       ) : (
         <p className="m-auto text-muted-foreground">
-          {id ? t("This runbook no longer exists.") : t("No runbooks yet. Add one to get started.")}
+          {list.isLoading
+            ? t("Loading runbooks…")
+            : rules.length && filtered.length === 0
+              ? t("Nothing matches.")
+              : id
+                ? t("This runbook no longer exists.")
+                : t("No runbooks yet. Add one to get started.")}
         </p>
       )}
       {dialog}
@@ -447,6 +493,11 @@ function MatchTest({ rules, accountId }: { rules: RunbookMatch; accountId?: stri
   return (
     <div className="grid gap-3">
       <p className="text-xs text-muted-foreground">{t("Local test only. No AI calls or reruns.")}</p>
+      {jobs.isError && (
+        <Button variant="outline" onClick={() => jobs.refetch()}>
+          {t("Retry")}
+        </Button>
+      )}
       <Choice
         label={t("Job History")}
         options={{

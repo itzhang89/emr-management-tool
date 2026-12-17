@@ -1,3 +1,4 @@
+import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
@@ -15,8 +16,13 @@ export function ToolPermissions({
   onChange: (tools: string[] | null) => void;
 }) {
   const t = useT();
+  const { data: account } = useActiveAwsAccount();
   const [search, setSearch] = useState("");
-  const tools = useQuery({ queryKey: ["mcp-tools"], queryFn: () => tauriClient.listMcpTools(), staleTime: 10000 });
+  const tools = useQuery({
+    queryKey: ["mcp-tools", account?.id, account?.region],
+    queryFn: () => tauriClient.listMcpTools(),
+    staleTime: 10000
+  });
   const available = tools.data ?? [];
   const names = available.map((x) => x.name);
   const selected = value ?? names;
