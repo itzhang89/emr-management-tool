@@ -1,3 +1,4 @@
+import { formatModShortcut } from "@/lib/keyboardShortcut";
 import { useState } from "react";
 import type { EditorView } from "@codemirror/view";
 import { Button } from "@/components/ui/button";
@@ -43,11 +44,15 @@ const levels = [
 ] as const;
 
 export function TemplateDiagnostics({
+  visual,
+  onLocate,
   issues,
   editor,
   line,
   column
 }: {
+  visual?: boolean;
+  onLocate?: (offset: number) => boolean;
   issues: TemplateIssue[];
   editor: React.RefObject<EditorView | null>;
   line: number;
@@ -68,15 +73,16 @@ export function TemplateDiagnostics({
                     type="button"
                     className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-1 text-left"
                     onClick={() => {
+                      if (visual && onLocate?.(from)) return;
                       const view = editor.current;
                       view?.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
-                      view?.focus();
+                      requestAnimationFrame(() => view?.focus());
                     }}
                   >
                     <span className={color}>{t(label)}</span>
                     <span className="break-all">{message}</span>
                   </button>
-                  {fix && (
+                  {fix && !visual && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -94,7 +100,7 @@ export function TemplateDiagnostics({
           )}
         </div>
       )}
-      <div className="flex h-9 items-center justify-between px-3 tabular-nums">
+      <div className="flex h-8 items-center justify-between px-3 tabular-nums">
         {issues.length ? (
           <button
             type="button"
@@ -115,7 +121,13 @@ export function TemplateDiagnostics({
           <span className="text-job-success">{t("Local validation passed")}</span>
         )}
         <span>
-          JSON · Ln {line}, Col {column}
+          {visual ? (
+            t("Tab · Switch views") + " · " + formatModShortcut("S") + " " + t("Save") + " · Esc " + t("Cancel")
+          ) : (
+            <>
+              JSON · Ln {line}, Col {column}
+            </>
+          )}
         </span>
       </div>
     </div>

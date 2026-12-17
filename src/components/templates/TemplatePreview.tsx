@@ -18,6 +18,7 @@ import {
 import type { JobConfigTemplate, TemplateResolveContext } from "@/types/domain";
 import { JsonTemplateEditor } from "./JsonTemplateEditor";
 import { TemplateWorkspace, type WorkspaceLayout } from "./TemplateWorkspace";
+import { TemplatePreviewClusterHelp } from "./TemplatePreviewClusterHelp";
 import { TemplateOnlineChecks } from "./TemplateOnlineChecks";
 import { TemplateVariableFields } from "./TemplateVariableFields";
 
@@ -92,6 +93,7 @@ export function TemplatePreview({
             {account?.name}
           </span>
           <ClusterPicker {...selection} current={cluster} select={selectCluster} className="h-8 w-48 text-table" />
+          <TemplatePreviewClusterHelp />
           <Button
             className="ml-auto h-8 shrink-0"
             size="sm"

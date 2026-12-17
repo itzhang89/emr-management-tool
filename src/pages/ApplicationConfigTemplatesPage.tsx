@@ -11,7 +11,6 @@ import {
   Braces,
   ChevronRight,
   CornerDownLeft,
-  SlidersHorizontal,
   ArrowDown,
   ArrowUp,
   CircleHelp,
@@ -61,8 +60,10 @@ import { useTemplates } from "@/hooks/useTemplates";
 import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import { TemplateWorkspace } from "@/components/templates/TemplateWorkspace";
-import { SparkParametersDialog } from "@/components/templates/SparkParametersDialog";
-import { existingSparkDefaults, sparkEdits, type SparkDefaultsPatch } from "@/services/templateSpark";
+import { TemplateVisualForm } from "@/components/templates/TemplateVisualForm";
+import { useEksReleases } from "@/components/templates/TemplateChoices";
+import { updateOverrides, setTemplateField } from "@/services/templateForm";
+import { sparkEdits, type SparkDefaultsPatch } from "@/services/templateSpark";
 import { TemplatePreview } from "@/components/templates/TemplatePreview";
 import { TemplateDiagnostics, FieldHelp } from "@/components/templates/TemplateDiagnostics";
 import { checkTemplate } from "@/services/emrTemplateChecks";
@@ -475,7 +476,18 @@ function JobConfigTemplateEditor({
   const resourceTemplates = useTemplates();
   const template = editing?.template;
   const now = new Date().toISOString();
-  const [initial] = useState(() => createEditorSnapshot(template));
+  const catalog = useEksReleases();
+  const latest = catalog.data?.[0];
+  const [initial, setInitial] = useState(() => createEditorSnapshot(template ?? {
+    payloadTemplate: defaultExamplePayload("Spark JAR", latest)
+  }));
+  const [incomplete,setIncomplete] = useState<Record<string,boolean>>({});
+  const pending = Object.values(incomplete).some(Boolean);
+  const markInvalid = (key:string,value:boolean)=>setIncomplete(state=>({...state,[key]:value}));
+  const form = useRef<HTMLDivElement>(null);
+  const target = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const [search,setSearch]=useState("");
+  const [formField,setFormField]=useState("");
   const [name, setName] = useState(initial.name);
   const [scope, setScope] = useState<NonNullable<JobConfigTemplate["scope"]>>(initial.scope ?? "private");
   const [description, setDescription] = useState(initial.description ?? "");
@@ -501,30 +513,38 @@ function JobConfigTemplateEditor({
   };
 
   const editor = useRef<EditorView | null>(null);
-  const [width, setWidth] = useState(364);
+  const [width, setWidth] = useState(320);
   const [showVariables, setShowVariables] = useState(true);
-  const dirty =
+  const dirty = pending ||
     JSON.stringify(createEditorSnapshot({ name, description, scope, payloadTemplate, customVariables, defaultResourceTemplateId })) !==
       JSON.stringify(initial);
   useWorkspaceDraft(dirty);
   const referenced = useMemo(() => new Set(scanTemplateVariables(payloadTemplate).map((item) => item.name)), [payloadTemplate]);
   const unknown = [...referenced].filter((key) => !knownVariables.includes(key));
-  const [sparkOpen, setSparkOpen] = useState(false);
   const layout = { width, onResize: setWidth, expanded: showVariables, toggle: () => setShowVariables(value => !value) };
-  const [preview, setPreview] = useState(false);
+  const [view, setView] = useState("form");
+  const preview = view === "preview";
   const previewScroll = useRef(0);
   const changeView = (value: string) => {
+    if(pending && value!=="form")return;
     if (value === "preview") previewScroll.current = editor.current?.scrollDOM.scrollTop ?? 0;
-    setPreview(value === "preview");
+    setView(value);
   };
-  const [starter, setStarter] = useState<Starter>("PySpark");
+  const [starter, setStarter] = useState<Starter>("Spark JAR");
+  useEffect(()=>{
+    if(template || !latest || payloadTemplate!==initial.payloadTemplate || pending)return;
+    const next=setTemplateField(payloadTemplate,["releaseLabel"],latest);
+    if(next===payloadTemplate)return;
+    setInitial(state=>({...state,payloadTemplate:next}));
+    setPayloadTemplate(next);
+  },[latest,template,initial.payloadTemplate,payloadTemplate,pending]);
   const [help, setHelp] = useState(false);
   const [cursor, setCursor] = useState({ field: "", line: 1, column: 1 });
   const [testValues, setTestValues] = useState<TemplateResolveContext["customVariables"]>();
   const [clusterId, setClusterId] = useState<string>();
   const checks = useMemo(() => checkTemplate(payloadTemplate, customVariables, accountVariableNames),
     [payloadTemplate, customVariables, accountVariableNames, t]);
-  const blocked = checks.issues.some(issue => issue.severity === "error");
+  const blocked = pending || checks.issues.some(issue => issue.severity === "error");
   const driver = useMemo(() => checks.format ? JSON.parse(payloadTemplate)?.jobDriver?.sparkSubmitJobDriver : undefined,
     [payloadTemplate, checks.format]);
   const canEditSpark = driver && typeof driver === "object" && !Array.isArray(driver) &&
@@ -534,7 +554,23 @@ function JobConfigTemplateEditor({
   const canApply = canEditSpark && !blocked;
   const applySpark = (change: Parameters<typeof sparkEdits>[1], defaults?: SparkDefaultsPatch) => {
     const changes = sparkEdits(payloadTemplate, change, defaults);
-    if (changes.length) editor.current?.dispatch({ changes, userEvent: "input.complete" });
+    if (!changes.length) return;
+    if (view === "json" && editor.current) {
+      editor.current.dispatch({ changes, userEvent: "input.complete" });
+    } else {
+      const state = EditorState.create({ doc: payloadTemplate });
+      const updated=state.update({ changes }).state.doc.toString();
+      if(defaults && Object.values(defaults).includes(null)){
+        const overrides=JSON.parse(updated).configurationOverrides;
+        if(overrides?.applicationConfiguration){
+          overrides.applicationConfiguration=overrides.applicationConfiguration.filter((group: Record<string,unknown>)=>
+            group.classification!=="spark-defaults" || !!group.configurations || Object.keys(group.properties??{}).length>0);
+          setPayloadTemplate(updateOverrides(updated,overrides));
+          return;
+        }
+      }
+      setPayloadTemplate(updated);
+    }
   };
   const chooseResource = (id: string) => {
     const resource = resources.find(item => item.id === id);
@@ -550,13 +586,31 @@ function JobConfigTemplateEditor({
   const cancel = () => requestLeave(dirty, () => onOpenChange(false));
   const save = () => {
     if (saving || blocked || !name.trim()) return;
-    void onSave({ ...draft, id: template?.id ?? crypto.randomUUID() });
+    const args=driver?.entryPointArguments;
+    const cleaned=Array.isArray(args) && args.some(arg=>typeof arg==="string" && !arg.trim())
+      ? setTemplateField(payloadTemplate,["jobDriver","sparkSubmitJobDriver","entryPointArguments"],args.filter(arg=>typeof arg!=="string" || arg.trim()))
+      : payloadTemplate;
+    void onSave({ ...draft, payloadTemplate:cleaned, id: template?.id ?? crypto.randomUUID() });
   };
   const insert = (key: string) => {
-    const view = editor.current;
-    if (!view) return;
-    view.dispatch(view.state.replaceSelection("${" + key + "}"), { scrollIntoView: true });
-    view.focus();
+    if(view==="form"){
+      const input=target.current;
+      const token="${"+key+"}";
+      if(!input || !form.current?.contains(input) || input.closest("details:not([open])")){
+        void navigator.clipboard.writeText(token).then(()=>toast.success(t("Copied"))).catch(()=>toast.error(t("Copy failed")));
+        return;
+      }
+      input.focus();
+      const start=input.selectionStart??input.value.length;
+      const end=input.selectionEnd??start;
+      input.setRangeText(token,start,end,"end");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+      return;
+    }
+    const cm = editor.current;
+    if (!cm) return;
+    cm.dispatch(cm.state.replaceSelection("${" + key + "}"), { scrollIntoView: true });
+    cm.focus();
   };
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -567,9 +621,16 @@ function JobConfigTemplateEditor({
         if (!event.repeat) cancel();
         return;
       }
-      if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey && (preview || !blocked)) {
+      if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        // Form controls retain their normal tab order. The view tabs cycle when focused.
+        if (pending || (event.target instanceof Element && event.target.closest("[data-template-form]"))) return;
+        const views = blocked ? ["form", "json"] : ["form", "json", "preview"];
+        const next = views[(views.indexOf(view) + (event.shiftKey ? -1 : 1) + views.length) % views.length];
         event.preventDefault();
-        if (!event.repeat) changeView(preview ? "json" : "preview");
+        if (!event.repeat) {
+          changeView(next);
+          document.querySelector<HTMLButtonElement>('[data-template-view="' + next + '"]')?.focus();
+        }
         return;
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
@@ -580,6 +641,20 @@ function JobConfigTemplateEditor({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   });
+  function locateIssue(offset:number) {
+    const prefix=payloadTemplate.slice(0,offset+1);
+    const field=Array.from(prefix.matchAll(/"([a-zA-Z]+)"\s*:/g)).at(-1)?.[1];
+    const control=form.current?.querySelector<HTMLElement>('[data-emr-field="'+field+'"]');
+    if(!control || control.hasAttribute("readonly")){
+      changeView("json");
+      return false;
+    }
+    const section=control.closest("details");
+    if(section)section.open=true;
+    control.focus();
+    control.scrollIntoView?.({block:"nearest"});
+    return true;
+  }
   const referenceGroups = [
     { title: t("Account Variables"), names: accountVariableNames },
     { title: t("Built-in variables"), names: BUILTIN_TEMPLATE_VARIABLES }
@@ -600,10 +675,11 @@ function JobConfigTemplateEditor({
         <h1 className="truncate text-sm font-semibold">{name || title}</h1>
         {dirty && <span className="shrink-0 text-xs text-muted-foreground">· {t("Unsaved")}</span>}
         <kbd className="ml-auto rounded border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title={t("Switch template view")}>Tab</kbd>
-        <Tabs value={preview ? "preview" : "json"} onValueChange={changeView}>
+        <Tabs value={view} onValueChange={changeView}>
           <TabsList className="h-9">
-            <TabsTrigger className="h-7 text-table" value="json">{t("Template JSON")}</TabsTrigger>
-            <TabsTrigger className="h-7 text-table" value="preview" disabled={blocked}>{t("Rendered preview")}</TabsTrigger>
+            <TabsTrigger className="h-7 text-table" value="form" data-template-view="form">{t("Visual editor")}</TabsTrigger>
+            <TabsTrigger className="h-7 text-table" value="json" disabled={pending} data-template-view="json">{t("Template JSON")}</TabsTrigger>
+            <TabsTrigger className="h-7 text-table" value="preview" data-template-view="preview" disabled={blocked}>{t("Rendered preview")}</TabsTrigger>
           </TabsList>
         </Tabs>
         <Button variant="outline" size="sm" onClick={cancel} aria-keyshortcuts="Escape" title="Esc">
@@ -656,12 +732,16 @@ function JobConfigTemplateEditor({
       </div>
       {preview && <TemplatePreview initialScroll={previewScroll.current} layout={layout} template={draft} values={testValues} onChange={setTestValues} clusterId={clusterId} selectCluster={setClusterId} />}
       <TemplateWorkspace layout={layout} hidden={preview}
-        toolbar={<>
+        toolbar={view==="form" ? <>
+          <Label className="mr-auto">{t("EMR on EKS job configuration")}</Label>
+          <span className="text-xs text-muted-foreground">{t("Shift + + adds a row · F2 edits a choice")}</span>
+        </> : <>
+
             {template ? <Label>{t("Payload JSON")}</Label> : (
               <Select value={starter} onValueChange={(kind: Starter) => {
-                if (payloadTemplate !== defaultExamplePayload(starter) && !window.confirm(t("Replace the current JSON with this starter?"))) return;
+                if (payloadTemplate !== defaultExamplePayload(starter,latest) && !window.confirm(t("Replace the current JSON with this starter?"))) return;
                 setStarter(kind);
-                const base = defaultExamplePayload(kind);
+                const base = defaultExamplePayload(kind,latest);
                 if (recommendation && kind !== "Blank JSON") {
                   const state = EditorState.create({ doc: base });
                   setPayloadTemplate(state.update({ changes: sparkEdits(base, recommendation.resources) }).state.doc.toString());
@@ -675,10 +755,6 @@ function JobConfigTemplateEditor({
               </Select>
             )}
             <div className="ml-auto flex shrink-0 items-center gap-1 [&_button:not([role=checkbox])]:h-8 [&_button:not([role=checkbox])]:px-2 [&_button]:text-table [&_svg]:size-3.5">
-              <Button size="sm" variant="ghost" disabled={!canEditSpark} onClick={() => setSparkOpen(true)}
-                aria-label={t("Spark parameters")} title={t("Spark parameters")}>
-                <SlidersHorizontal /><span className="hidden @[460px]:inline">Spark</span>
-              </Button>
               <Button
                 aria-label={t("Format JSON")} title={t("Format JSON")}
                 size="sm"
@@ -700,7 +776,7 @@ function JobConfigTemplateEditor({
                   );
                   if (!confirmed) return;
                   applyEditorSnapshot(initial);
-                  setStarter("PySpark");
+                  setStarter("Spark JAR");
                   setTestValues(undefined);
                   setClusterId(undefined);
                   setVariableEditorKey((key) => key + 1);
@@ -711,7 +787,8 @@ function JobConfigTemplateEditor({
               </Button>
             </div>
         </>}
-        footer={<TemplateDiagnostics issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />}
+        footer={pending ? <div className="border-t px-3 py-2 text-xs text-destructive">{t("Complete or remove unfinished parameters before switching views or saving.")}</div> :
+          <TemplateDiagnostics visual={view==="form"} onLocate={locateIssue} issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />}
         side={<>
           <Tabs value={help ? "help" : "variables"} onValueChange={value => setHelp(value === "help")}>
             <TabsList className="h-9 w-full">
@@ -719,9 +796,11 @@ function JobConfigTemplateEditor({
               <TabsTrigger value="help" className="h-7 flex-1 text-table">{t("Field help")}</TabsTrigger>
             </TabsList>
           </Tabs>
-          {help && <FieldHelp field={cursor.field} />}
+          {help && <FieldHelp field={view==="form" ? formField : cursor.field} />}
           <div hidden={help} className="space-y-3">
+            <Input type="search" aria-label={t("Search variables")} placeholder={t("Search variables")} className="h-8" value={search} onChange={event=>setSearch(event.target.value)}/>
             <VariableEditor
+              search={search}
               key={variableEditorKey}
               variables={customVariables}
               onChange={next => { setCustomVariables(next); setTestValues(undefined); }}
@@ -732,11 +811,11 @@ function JobConfigTemplateEditor({
             {referenceGroups.map(
               ({ title: label, names }) =>
                 names.length > 0 && (
-                  <details key={label} className="border-t pt-2 text-table">
+                  <details open={view==="form" || !!search} key={label} className="border-t pt-2 text-table">
                     <summary className="cursor-pointer py-1 font-medium">
                       {label} · {names.length}
                     </summary>
-                    {names.map((key) => (
+                    {names.filter(key=>key.toLowerCase().includes(search.toLowerCase())).map((key) => (
                       <Button
                         key={key}
                         variant="ghost"
@@ -754,6 +833,19 @@ function JobConfigTemplateEditor({
           </div>
         </>}
       >
+        <div data-template-form ref={form} hidden={view!=="form"} className="workspace-scroll h-full overflow-auto" onFocusCapture={event=>{
+          const field=event.target;
+          if((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && !field.readOnly)target.current=field;
+          const key=field.closest<HTMLElement>("[data-emr-field]")?.dataset.emrField;
+          if(key)setFormField(key);
+        }}>
+          <TemplateVisualForm key={variableEditorKey} template={draft} values={testValues} clusterId={clusterId}
+            catalog={catalog} invalid={markInvalid}
+            update={(path,value)=>setPayloadTemplate(current=>setTemplateField(current,path,value))}
+            changeOverrides={next=>setPayloadTemplate(current=>updateOverrides(current,next))}
+            applySpark={applySpark} openJson={()=>changeView("json")}/>
+        </div>
+        <div hidden={view!=="json"} className="h-full">
             <JsonTemplateEditor
               editorRef={editor}
               value={payloadTemplate}
@@ -769,22 +861,22 @@ function JobConfigTemplateEditor({
               fillHeight
               className="rounded-none border-0"
             />
+        </div>
       </TemplateWorkspace>
       {discardDialog}
-      {sparkOpen && <SparkParametersDialog value={driver?.sparkSubmitParameters ?? ""} close={() => setSparkOpen(false)}
-        existing={blocked ? undefined : existingSparkDefaults(payloadTemplate)}
-        apply={(value, defaults) => { applySpark(value, defaults); setSparkOpen(false); }} />}
     </section>
   );
 }
 
 function VariableEditor({
+  search,
   onInsert,
   referenced,
   unknown,
   variables,
   onChange
 }: {
+  search:string;
   onInsert: (key: string) => void;
   referenced: Set<string>;
   unknown: string[];
@@ -847,6 +939,7 @@ function VariableEditor({
       )}
       {rows.map((variable, index) => (
         <div
+          hidden={!variable.name.toLowerCase().includes(search.toLowerCase())}
           ref={expanded === variable.editorId ? added : null}
           key={variable.editorId}
           className="rounded-lg border"
@@ -1000,10 +1093,10 @@ function VariableRow({
           <DefaultValueField variable={variable} onChange={onChange} />
         </div>
         <div className="col-span-2 flex shrink-0 flex-wrap items-center gap-1">
-          <label className="flex items-center gap-1.5 whitespace-nowrap text-sm">
-            <Checkbox checked={Boolean(variable.required)} onCheckedChange={(checked) => onChange({ required: Boolean(checked) })} />
+          <div className="flex items-center gap-1.5 whitespace-nowrap text-sm">
+            <Checkbox aria-label={t("Required")} checked={Boolean(variable.required)} onCheckedChange={(checked) => onChange({ required: Boolean(checked) })} />
             {t("Required")}
-          </label>
+          </div>
           <VariableDescriptionControl
             variableName={variable.name}
             description={variable.description}
@@ -1217,8 +1310,8 @@ function DefaultValueField({
     const defaultOutput = formatBooleanValue(defaultValue, format);
 
     return (
-      <label className="flex h-10 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md border px-3 text-sm">
-        <Checkbox
+      <div className="flex h-10 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md border px-3 text-sm">
+        <Checkbox aria-label={t("Default")}
           checked={defaultValue}
           onCheckedChange={(checked) =>
             onChange({
@@ -1229,7 +1322,7 @@ function DefaultValueField({
         />
         <span className="shrink-0 text-muted-foreground">{t("Default")}</span>
         <span className="min-w-0 truncate font-mono text-foreground">{defaultOutput}</span>
-      </label>
+      </div>
     );
   }
 
@@ -1345,7 +1438,7 @@ function createEditorSnapshot(template?: Partial<TemplateEditorSnapshot>): Templ
     name: template?.name ?? "",
     scope: template?.scope ?? "private",
     description: template?.description ?? "",
-    payloadTemplate: template?.payloadTemplate ?? defaultExamplePayload(),
+    payloadTemplate: template?.payloadTemplate ?? defaultExamplePayload("Spark JAR"),
     customVariables: template?.customVariables ?? [],
     defaultResourceTemplateId: template?.defaultResourceTemplateId
   };

@@ -232,15 +232,15 @@ function VariableField({
       <Field label={label} description={definition.description} className={className} style={style}>
         <div className="flex flex-wrap gap-x-4 gap-y-2 rounded-md border p-3">
           {options.map((option) => (
-            <label key={option} className="flex items-center gap-2 text-sm">
-              <Checkbox
+            <div key={option} className="flex items-center gap-2 text-sm">
+              <Checkbox aria-label={option}
                 checked={selected.includes(option)}
                 onCheckedChange={(checked) => {
                   onChange(checked ? [...selected, option] : selected.filter((item) => item !== option));
                 }}
               />
               {option}
-            </label>
+            </div>
           ))}
         </div>
       </Field>

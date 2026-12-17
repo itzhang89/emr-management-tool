@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { useAccountTemplateVariables } from "@/hooks/useAccountTemplateVariables";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useT } from "@/i18n";
@@ -72,10 +71,10 @@ export function TemplateExportDialog({ template, onClose }: { template: JobConfi
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
-          <Label className="flex min-h-7 items-center gap-2">
-            <Checkbox checked={include} disabled={busy || unavailable} onCheckedChange={(checked) => setInclude(checked === true)} />
+          <div className="flex min-h-7 items-center gap-2">
+            <Checkbox aria-label={t("Include account variables") + " (" + names.length + ")"} checked={include} disabled={busy || unavailable} onCheckedChange={(checked) => setInclude(checked === true)} />
             {t("Include account variables")} ({names.length})
-          </Label>
+          </div>
           <p className="text-xs leading-5 text-muted-foreground">
             {variables.isError
               ? t("Could not load account template variables.")
@@ -155,10 +154,10 @@ export function TemplateImportButton({
 
   return (
     <>
-      <Label className="mr-1 flex min-h-7 shrink-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
-        <Checkbox checked={include} disabled={busy || disabled} onCheckedChange={(checked) => setInclude(checked === true)} />
+      <div className="mr-1 flex min-h-7 shrink-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
+        <Checkbox aria-label={t("Import account variables")} checked={include} disabled={busy || disabled} onCheckedChange={(checked) => setInclude(checked === true)} />
         {t("Import account variables")}
-      </Label>
+      </div>
       <Button type="button" size="sm" variant="outline" disabled={busy || disabled} onClick={read}>
         <Upload data-icon="inline-start" />
         {t("Import")}
