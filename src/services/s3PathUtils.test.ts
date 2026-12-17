@@ -116,6 +116,20 @@ describe("listS3PathOptions", () => {
     ).toEqual(["data-bucket/logs/archive/", "data-bucket/logs/artifacts/"]);
   });
 
+  it("includes S3 objects only when the picker is selecting files", () => {
+    const context = { mode: "folder", bucket: "data-bucket", parentPrefix: "logs/", needle: "" } as const;
+    const entries = [
+      { key: "logs/lib.jar", kind: "file" as const },
+      { key: "logs/scripts/", kind: "folder" as const },
+      { key: "logs/scripts/job.py", kind: "file" as const }
+    ];
+    expect(listS3PathOptions(context, bucketNames, entries).map(option => option.type)).toEqual(["folder"]);
+    expect(listS3PathOptions(context, bucketNames, entries, true)).toMatchObject([
+      { type: "file", pathInput: "data-bucket/logs/lib.jar" },
+      { type: "folder", pathInput: "data-bucket/logs/scripts/" }
+    ]);
+  });
+
   it("filters the next level by prefix only", () => {
     expect(
       listS3PathOptions({ mode: "folder", bucket: "data-bucket", parentPrefix: "", needle: "lo" }, bucketNames, objects).map(

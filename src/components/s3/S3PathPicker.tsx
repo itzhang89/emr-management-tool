@@ -1,4 +1,4 @@
-import { ArrowUp, Folder, FolderOpen } from "lucide-react";
+import { ArrowUp, File, Folder, FolderOpen } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -99,7 +99,8 @@ export function S3PathPickerDialog({
   initialPath,
   onSelect,
   appendAwsUsername,
-  onAppendAwsUsernameChange
+  onAppendAwsUsernameChange,
+  selectFile = false
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -107,15 +108,18 @@ export function S3PathPickerDialog({
   onSelect: (path: string) => void;
   appendAwsUsername?: boolean;
   onAppendAwsUsernameChange?: (value: boolean) => void;
+  selectFile?: boolean;
 }) {
   const t = useT();
-  const picker = useS3PathPicker({ open, initialPath, appendAwsUsername });
+  const picker = useS3PathPicker({ open, initialPath, appendAwsUsername, includeFiles: selectFile });
   const iamUsername = useS3IamUsername(open && Boolean(onAppendAwsUsernameChange) && picker.appendUser);
   const awsUsername = iamUsername.isFetching || iamUsername.error ? undefined : iamUsername.data;
   const effectivePath = resolveAthenaOutputLocation(picker.currentPath, awsUsername, picker.appendUser);
   const usernameUnavailable = picker.appendUser && !awsUsername;
 
+  const hasFile = !!picker.parsedPathInput?.prefix && !picker.parsedPathInput.prefix.endsWith("/");
   const confirmSelection = () => {
+    if (selectFile && !hasFile) return;
     if (!picker.parsedPathInput?.bucket) {
       toast.error("Select an S3 bucket first.");
       return;
@@ -130,8 +134,8 @@ export function S3PathPickerDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg overflow-hidden">
         <DialogHeader>
-          <DialogTitle>{t("Select S3 path")}</DialogTitle>
-          <DialogDescription>{t("Browse buckets and folders, or type a path directly.")}</DialogDescription>
+          <DialogTitle>{t(selectFile ? "Select S3 file" : "Select S3 path")}</DialogTitle>
+          <DialogDescription>{t(selectFile ? "Browse buckets and folders to choose a file." : "Browse buckets and folders, or type a path directly.")}</DialogDescription>
         </DialogHeader>
 
         <div className="min-w-0 space-y-3 overflow-hidden">
@@ -210,7 +214,7 @@ export function S3PathPickerDialog({
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
                   onClick={() => picker.selectOption(item.pathInput)}
                 >
-                  <Folder className="size-4 shrink-0 text-muted-foreground" />
+                  {item.type === "file" ? <File className="size-4 shrink-0 text-muted-foreground" /> : <Folder className="size-4 shrink-0 text-muted-foreground" />}
                   <span className="truncate font-mono text-xs">{item.label}</span>
                 </button>
               ))}
@@ -218,7 +222,7 @@ export function S3PathPickerDialog({
                 <p className="px-2 py-1 text-sm text-muted-foreground">
                   {picker.context.mode === "bucket"
                     ? t("No matching buckets.")
-                    : t("No matching folders under this prefix.")}
+                    : t(selectFile ? "No matching files or folders." : "No matching folders under this prefix.")}
                 </p>
               ) : null}
             </div>
@@ -252,7 +256,7 @@ export function S3PathPickerDialog({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t("Cancel")}
           </Button>
-          <Button type="button" onClick={confirmSelection}>
+          <Button type="button" disabled={selectFile && !hasFile} onClick={confirmSelection}>
             {t("Use path")}
           </Button>
         </DialogFooter>

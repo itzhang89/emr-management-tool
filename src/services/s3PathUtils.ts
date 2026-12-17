@@ -70,7 +70,7 @@ export type S3PathSuggestionContext =
 
 export type S3PathOption =
   | { type: "bucket"; name: string; pathInput: string; label: string }
-  | { type: "folder"; bucket: string; key: string; pathInput: string; label: string };
+  | { type: "folder" | "file"; bucket: string; key: string; pathInput: string; label: string };
 
 export const S3_PATH_SUGGESTION_LIMIT = 12;
 
@@ -126,7 +126,8 @@ export function parsePathInputForSuggestions(value: string): S3PathSuggestionCon
 export function listS3PathOptions(
   context: S3PathSuggestionContext,
   bucketNames: string[],
-  objects: Array<{ key: string; kind: "folder" | "file" }>
+  objects: Array<{ key: string; kind: "folder" | "file" }>,
+  includeFiles = false
 ): S3PathOption[] {
   if (context.mode === "bucket") {
     return bucketNames
@@ -144,11 +145,19 @@ export function listS3PathOptions(
   const items: S3PathOption[] = [];
 
   for (const object of objects) {
-    if (object.kind !== "folder") continue;
+    if (object.kind === "file" && !includeFiles) continue;
     if (context.parentPrefix && !object.key.startsWith(context.parentPrefix)) continue;
     const relative = object.key.startsWith(context.parentPrefix)
       ? object.key.slice(context.parentPrefix.length)
       : object.key;
+    if (object.kind === "file") {
+      if (!relative || relative.includes("/") || !relative.toLowerCase().startsWith(context.needle)) continue;
+      items.push({
+        type: "file", bucket: context.bucket, key: object.key,
+        pathInput: `${context.bucket}/${object.key}`, label: relative
+      });
+      continue;
+    }
     const segment = relative.split("/").filter(Boolean)[0];
     if (!segment || seen.has(segment)) continue;
     if (context.needle && !segment.toLowerCase().startsWith(context.needle)) continue;
