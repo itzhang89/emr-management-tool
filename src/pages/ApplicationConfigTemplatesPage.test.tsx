@@ -1,7 +1,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -294,6 +294,44 @@ describe("ApplicationConfigTemplatesPage", () => {
       .toMatchObject({entryPointArguments:["abc"],sparkSubmitParameters:"--conf spark.executor.cores=1"});
   });
 
+  it("expands arguments and submit parameters and limits only collapsible groups to ten rows", async () => {
+    const user = userEvent.setup();
+    const payload = JSON.parse(defaultExamplePayload());
+    const keys = Array.from({ length: 12 }, (_, i) => "spark.test." + i);
+    payload.jobDriver.sparkSubmitJobDriver.entryPointArguments = keys;
+    payload.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters = keys.map(key => "--conf " + key + "=1").join(" ");
+    payload.configurationOverrides.applicationConfiguration = [
+      { classification: "spark-defaults", properties: Object.fromEntries(keys.map(key => [key, "1"])) }
+    ];
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: JSON.stringify(payload) }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    for (const [field, mode, text] of [
+      ["Argument 12", "Batch edit", "One argument per line"],
+      ["Spark key 12", "Raw text", "sparkSubmitParameters"]
+    ]) {
+      expect(screen.getByLabelText(field).closest("[style*='min-height']")).toHaveStyle({ minHeight: "484px" });
+      const toggle = screen.getByRole("button", { name: mode });
+      await user.click(toggle);
+      expect(screen.getByLabelText(text).parentElement!.parentElement).toHaveStyle({ height: "484px" });
+      await user.click(toggle);
+    }
+    await user.click(screen.getByText("Application configuration"));
+    const group = screen.getByRole("button", { name: "spark-defaults 12" });
+    const table = () => screen.getByLabelText("spark-defaults · Spark key 1").closest(".workspace-scroll")!;
+    expect(table().parentElement).toHaveStyle({ height: "404px" });
+    fireEvent.scroll(table(), { target: { scrollTop: 60 } });
+    await user.click(group);
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(table()).not.toBeVisible();
+    await user.click(group);
+    expect(table()).toBeVisible();
+    const toggle = screen.getByRole("button", { name: "spark-defaults · Batch edit" });
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(table().scrollTop).toBe(60);
+  });
+
   it("validates batch edits and preserves values and nested environment properties", async () => {
     const user = userEvent.setup();
     listTemplates.mockReturnValue([{ ...example, payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu") }]);
@@ -309,7 +347,10 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await user.clear(field);
     await user.paste("spark.driver.extraJavaOptions=-Da=b -Dc=d\n\nspark.log.level=WARN");
+    const frame = field.parentElement!.parentElement!;
+    const height = frame.style.height;
     await user.click(screen.getByRole("button", { name: "spark-defaults · Table view" }));
+    expect(frame.style.height).toBe(height);
     expect(screen.getByLabelText("spark-defaults · Spark value 1")).toHaveValue("-Da=b -Dc=d");
     await user.click(screen.getByRole("button", { name: "Add group" }));
     await user.click(screen.getByRole("button", { name: "spark-env" }));

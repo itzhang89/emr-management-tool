@@ -1,3 +1,4 @@
+import { ParameterEditorBody, parameterTextClass } from "./ParameterEditorBody";
 import { useState, useRef, useEffect } from "react";
 import { tauriClient } from "@/services/tauriClient";
 import { parseS3ObjectUri } from "@/services/s3PathUtils";
@@ -127,91 +128,102 @@ function ArgumentsEditor({ values, onChange }: { values: string[]; onChange: (va
         <Label className="mr-auto">
           {t("Entry point arguments")} · {values.length}
         </Label>
-        <Button variant="ghost" size="sm" onClick={() => setBatch(!batch)}>
+        <Button variant="ghost" size="sm" className="w-24" onClick={() => setBatch(!batch)}>
           {t(batch ? "Table view" : "Batch edit")}
         </Button>
-        {!batch && (
-          <Button variant="outline" size="sm" onClick={() => add(values.length)}>
-            <Plus className="size-4" />
-            {t("Add argument")}
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          className={batch ? "invisible" : undefined}
+          aria-hidden={batch}
+          disabled={batch}
+          onClick={() => add(values.length)}
+        >
+          <Plus className="size-4" />
+          {t("Add argument")}
+        </Button>
       </div>
-      {batch ? (
-        <Textarea
-          aria-label={t("One argument per line")}
-          placeholder={t("One argument per line")}
-          className="min-h-28 font-mono text-xs"
-          value={values.join("\n")}
-          onChange={(event) => onChange(event.target.value ? event.target.value.split("\n") : [])}
-        />
-      ) : (
-        values.map((value, index) => (
-          <div
-            key={index}
-            className="group flex items-center gap-1"
-            onDragOver={(event) => {
-              if (drag.current !== undefined) event.preventDefault();
-            }}
-            onDrop={(event) => {
-              if (drag.current === undefined) return;
-              event.preventDefault();
-              const next = [...values];
-              next.splice(index, 0, ...next.splice(drag.current, 1));
-              drag.current = undefined;
-              onChange(next);
-            }}
-          >
-            <span
-              draggable
-              className="flex cursor-grab items-center text-xs text-muted-foreground"
-              onDragStart={(event) => {
-                event.dataTransfer.setData("text/plain", String(index));
-                drag.current = index;
+      <ParameterEditorBody textMode={batch} count={values.length}>
+        {batch ? (
+          <Textarea
+            aria-label={t("One argument per line")}
+            placeholder={t("One argument per line")}
+            className={parameterTextClass}
+            value={values.join("\n")}
+            onChange={(event) => onChange(event.target.value ? event.target.value.split("\n") : [])}
+          />
+        ) : !values.length ? (
+          <p className="py-1 text-center text-table text-muted-foreground">
+            {t("No arguments yet. Use Shift + + to add one.")}
+          </p>
+        ) : (
+          values.map((value, index) => (
+            <div
+              key={index}
+              className="group flex items-center gap-1"
+              onDragOver={(event) => {
+                if (drag.current !== undefined) event.preventDefault();
               }}
-              onDragEnd={() => {
-                drag.current = undefined;
-              }}
-            >
-              <GripVertical className="size-3.5" />
-              {index + 1}
-            </span>
-            <Input
-              data-emr-field="entryPointArguments"
-              title={value}
-              aria-label={t("Argument {index}", { index: index + 1 })}
-              value={value}
-              className="h-8 min-w-0 font-mono text-xs"
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !isImeComposing(event)) {
-                  event.preventDefault();
-                  const following = list.current?.querySelectorAll("input")[index + 1];
-                  if (following) following.focus();
-                  else event.currentTarget.blur();
-                }
-              }}
-              onPaste={(event) => {
-                const text = event.clipboardData.getData("text/plain");
-                if (!text.includes("\n")) return;
+              onDrop={(event) => {
+                if (drag.current === undefined) return;
                 event.preventDefault();
                 const next = [...values];
-                next.splice(index, 1, ...text.replace(/\r?\n$/, "").split(/\r?\n/));
+                next.splice(index, 0, ...next.splice(drag.current, 1));
+                drag.current = undefined;
                 onChange(next);
               }}
-              onChange={(event) => onChange(values.map((item, i) => (i === index ? event.target.value : item)))}
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 text-muted-foreground group-hover:text-foreground"
-              aria-label={t("Remove argument")}
-              onClick={() => onChange(values.filter((_, i) => i !== index))}
             >
-              <Trash2 className="size-3.5" />
-            </Button>
-          </div>
-        ))
-      )}
+              <span
+                draggable
+                className="flex cursor-grab items-center text-xs text-muted-foreground"
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("text/plain", String(index));
+                  drag.current = index;
+                }}
+                onDragEnd={() => {
+                  drag.current = undefined;
+                }}
+              >
+                <GripVertical className="size-3.5" />
+                {index + 1}
+              </span>
+              <Input
+                data-emr-field="entryPointArguments"
+                title={value}
+                aria-label={t("Argument {index}", { index: index + 1 })}
+                value={value}
+                className="h-8 min-w-0 font-mono text-xs"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !isImeComposing(event)) {
+                    event.preventDefault();
+                    const following = list.current?.querySelectorAll("input")[index + 1];
+                    if (following) following.focus();
+                    else event.currentTarget.blur();
+                  }
+                }}
+                onPaste={(event) => {
+                  const text = event.clipboardData.getData("text/plain");
+                  if (!text.includes("\n")) return;
+                  event.preventDefault();
+                  const next = [...values];
+                  next.splice(index, 1, ...text.replace(/\r?\n$/, "").split(/\r?\n/));
+                  onChange(next);
+                }}
+                onChange={(event) => onChange(values.map((item, i) => (i === index ? event.target.value : item)))}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 text-muted-foreground group-hover:text-foreground"
+                aria-label={t("Remove argument")}
+                onClick={() => onChange(values.filter((_, i) => i !== index))}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
+          ))
+        )}
+      </ParameterEditorBody>
     </div>
   );
 }

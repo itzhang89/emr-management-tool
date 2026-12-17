@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { ParameterEditorBody, parameterTextClass } from "./ParameterEditorBody";
+import { useId, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -269,6 +270,8 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
   const parsed = existing
     ? Object.entries(existing).map(([key, value]) => ({ key, value }))
     : sparkRows(value)?.filter((row) => !dedicated.has(row.key));
+  const groupId = useId();
+  const [collapsed, setCollapsed] = useState(false);
   const [raw, setRaw] = useState(false);
   const [focusId, focus] = useState<string>();
   const [draft, setDraft] = useState(() => ({
@@ -287,6 +290,11 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
       return sparkRowError(row, defaults);
     });
   const errors = validate(rows ?? []);
+  const heading = (
+    <>
+      {title} <span className="font-normal text-muted-foreground">{rows?.filter((row) => !blank(row)).length}</span>
+    </>
+  );
   // Preserve unfinished rows while a separate control edits the same Spark string.
   if (source !== draft.source && !errors.some(Boolean)) {
     setDraft({ source, rows: parsed?.map(newRow) });
@@ -330,6 +338,7 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
       className="space-y-1.5"
       onKeyDown={(event) => {
         if (
+          !collapsed &&
           !raw &&
           !event.defaultPrevented &&
           !isImeComposing(event) &&
@@ -346,7 +355,21 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-table font-semibold">
-          {title} <span className="font-normal text-muted-foreground">{rows?.filter((row) => !blank(row)).length}</span>
+          {defaults ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1 px-1 text-table font-semibold"
+              aria-expanded={!collapsed}
+              aria-controls={groupId}
+              onClick={() => setCollapsed(!collapsed)}
+            >
+              <ChevronDown className={collapsed ? "size-4 -rotate-90" : "size-4"} />
+              {heading}
+            </Button>
+          ) : (
+            heading
+          )}
         </h3>
         {onRemove && (
           <Button
@@ -361,49 +384,91 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
           </Button>
         )}
         <span className="mr-auto" />
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={defaults ? title + " · " + modeLabel : modeLabel}
-          disabled={errors.some(Boolean) || !rows || (!raw && multiline)}
-          title={multiline ? t("Edit these complex parameters directly in JSON.") : undefined}
-          onClick={() => {
-            if (raw && defaults && rows) {
-              setDraft({
-                source,
-                rows: rows.filter((row) => !blank(row)).map(({ id, key, value }) => ({ id, key, value }))
-              });
-            }
-            setRaw(!raw);
-          }}
-        >
-          {modeLabel}
-        </Button>
-        {!raw && rows && (
-          <Button
-            size="sm"
-            variant="outline"
-            title="Shift + +"
-            aria-label={defaults ? title + " · " + t("Add parameter") : t("Add parameter")}
-            onClick={add}
-          >
-            <Plus className="size-4" />
-            {t("Add parameter")}
-          </Button>
+        {collapsed && errors.some(Boolean) && (
+          <span className="text-xs text-destructive">
+            {t("Errors")} · {errors.filter(Boolean).length}
+          </span>
+        )}
+        {!collapsed && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-24"
+              aria-label={defaults ? title + " · " + modeLabel : modeLabel}
+              disabled={errors.some(Boolean) || !rows || (!raw && multiline)}
+              title={multiline ? t("Edit these complex parameters directly in JSON.") : undefined}
+              onClick={() => {
+                if (raw && defaults && rows) {
+                  setDraft({
+                    source,
+                    rows: rows.map(({ id, key, value }) => ({ id, key, value }))
+                  });
+                }
+                focus(undefined);
+                setRaw(!raw);
+              }}
+            >
+              {modeLabel}
+            </Button>
+            {rows && (
+              <Button
+                size="sm"
+                variant="outline"
+                className={raw ? "invisible" : undefined}
+                aria-hidden={raw}
+                disabled={raw}
+                title="Shift + +"
+                aria-label={defaults ? title + " · " + t("Add parameter") : t("Add parameter")}
+                onClick={add}
+              >
+                <Plus className="size-4" />
+                {t("Add parameter")}
+              </Button>
+            )}
+          </>
         )}
       </div>
-      {defaults && raw && rows ? (
-        <>
-          <Textarea
-            aria-label={title + " · " + t("Batch edit")}
-            aria-invalid={errors.some(Boolean)}
-            spellCheck={false}
-            className="min-h-28 font-mono text-xs"
-            value={rows.map((row) => row.raw ?? (blank(row) ? "" : row.key + "=" + row.value)).join("\n")}
-            onChange={(event) => update(event.target.value.split("\n").map(propertyLine))}
-          />
-          <p className="text-xs text-muted-foreground">{t("One key=value per line. Blank lines are ignored.")}</p>
-          {errors.map(
+      <div id={groupId} hidden={collapsed} className="space-y-1.5">
+        <ParameterEditorBody textMode={raw || !rows} count={rows?.length ?? 3} maxRows={defaults ? 10 : undefined}>
+          {defaults && raw && rows ? (
+            <>
+              <Textarea
+                aria-label={title + " · " + t("Batch edit")}
+                aria-invalid={errors.some(Boolean)}
+                spellCheck={false}
+                placeholder={t("One key=value per line. Blank lines are ignored.")}
+                title={t("One key=value per line. Blank lines are ignored.")}
+                className={parameterTextClass}
+                value={rows.map((row) => row.raw ?? (blank(row) ? "" : row.key + "=" + row.value)).join("\n")}
+                onChange={(event) => update(event.target.value.split("\n").map(propertyLine))}
+              />
+              {rows.length > 1 && (
+                <p className="text-xs text-muted-foreground">{t("One key=value per line. Blank lines are ignored.")}</p>
+              )}
+            </>
+          ) : raw || !rows ? (
+            <Textarea
+              aria-label="sparkSubmitParameters"
+              className={parameterTextClass}
+              value={value}
+              onChange={(event) => onChange(event.target.value, {})}
+            />
+          ) : (
+            <ParameterList
+              label={defaults ? title + " · " : ""}
+              rows={rows}
+              update={update}
+              options={options}
+              defaults={defaults}
+              errors={errors}
+              focusId={focusId}
+            />
+          )}
+        </ParameterEditorBody>
+        {defaults &&
+          raw &&
+          errors.map(
             (reason, i) =>
               reason && (
                 <p key={i} className="text-xs text-destructive">
@@ -411,37 +476,19 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
                 </p>
               )
           )}
-        </>
-      ) : raw || !rows ? (
-        <Textarea
-          aria-label="sparkSubmitParameters"
-          className="min-h-28 font-mono text-xs"
-          value={value}
-          onChange={(event) => onChange(event.target.value, {})}
-        />
-      ) : (
-        <ParameterList
-          label={defaults ? title + " · " : ""}
-          rows={rows}
-          update={update}
-          options={options}
-          defaults={defaults}
-          errors={errors}
-          focusId={focusId}
-        />
-      )}
-      {errors.some(Boolean) && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setDraft({ source, rows: parsed?.map(newRow) });
-            onInvalid(false);
-          }}
-        >
-          {t("Reset Spark changes")}
-        </Button>
-      )}
+        {errors.some(Boolean) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setDraft({ source, rows: parsed?.map(newRow) });
+              onInvalid(false);
+            }}
+          >
+            {t("Reset Spark changes")}
+          </Button>
+        )}
+      </div>
     </section>
   );
 }

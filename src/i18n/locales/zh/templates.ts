@@ -95,6 +95,7 @@ const templates: TranslationDictionary = {
   "Custom value": "自定义值或变量",
   "Value or variable": "填写参数值或 ${variable}",
   "Remove property": "移除此属性",
+  "No arguments yet. Use Shift + + to add one.": "暂无入口参数，点击「添加参数」或按 Shift ＋ 加号键添加。",
   "No parameters yet. Use Shift + + to add one.": "暂无参数，点击「添加参数」或按 Shift ＋ 加号键添加。",
   "Click to choose a value. Double-click or press F2 to enter a custom value or variable.": "枚举值单击选择，双击或按 F2 输入自定义值或变量。",
   "Replace existing Spark properties?": "替换已有的 Spark 配置？",
