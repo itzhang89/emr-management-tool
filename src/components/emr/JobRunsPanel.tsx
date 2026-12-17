@@ -351,7 +351,14 @@ export function JobRunsPanel({
 
   const analyzeJob = (job: JobRunSummary) => {
     if (!onOpenAiAssistant) return;
+    if (!accountId || !activeAccount.data?.region) return;
     setPendingAiAnalyze({
+      accountId,
+      region: activeAccount.data.region,
+      accountName: activeAccount.data.name,
+      createdAt: job.createdAt,
+      durationSeconds: job.durationSeconds,
+      virtualClusterName: job.virtualClusterName,
       jobId: job.id,
       jobName: job.name,
       virtualClusterId: job.virtualClusterId

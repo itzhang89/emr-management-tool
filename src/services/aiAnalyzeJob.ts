@@ -1,16 +1,11 @@
-/**
- * Turning a failed job on the Job History page into a Chat analysis: a stable
- * conversation title derived from the job's name, and the question to send.
- *
- * A job rerun keeps the logical name but appends a timestamp/date of the run
- * (or an AWS-style suffix), so if we titled conversations by the raw name every
- * rerun would get its own conversation. These helpers strip that trailing run
- * marker so repeated attempts of the same job land in one conversation, which is
- * then reused (its context cleared) on the next Analyze click.
- */
+import type { ChatSession, JobAnalysisContext } from "@/types/domain";
+import { getEffectiveLocale } from "@/i18n/store";
+
+export const EMR_ASSISTANT = "emr-failure-analysis";
 
 export interface JobAnalyzeIntent {
   jobId: string;
+  accountId?: string;
   jobName?: string;
   virtualClusterId?: string;
 }
@@ -22,8 +17,7 @@ export interface JobAnalyzeIntent {
 // date with an optional time ("_260903", "_260903_0245"). Anchored at the end and
 // reapplied until nothing more falls off, so stacked spellings all reduce the name
 // to its logical part.
-const FULL_DATE_SUFFIX =
-  "\\d{4}[-_.\\/]\\d{1,2}[-_.\\/]\\d{1,2}(?:[Tt _-]\\d{1,2}(?:[:._-]?\\d{1,2}){1,2}(?:Z|UTC)?)?";
+const FULL_DATE_SUFFIX = "\\d{4}[-_.\\/]\\d{1,2}[-_.\\/]\\d{1,2}(?:[Tt _-]\\d{1,2}(?:[:._-]?\\d{1,2}){1,2}(?:Z|UTC)?)?";
 // Listed before the shorthand date so "20260831" is read as a compact timestamp,
 // not as a yyMMdd date that would leave "31" behind.
 const COMPACT_SUFFIX = "\\d{8,14}(?:[-_.~]\\d{1,6})*";
@@ -64,15 +58,54 @@ export function sameJobTitle(a: string | undefined, b: string | undefined): bool
 
 /** The question the assistant is sent for a failed job. */
 export function jobAnalysisPrompt(intent: JobAnalyzeIntent, language = "en"): string {
-  if (language === "zh") {
+  const scoped = intent.accountId && intent.virtualClusterId;
+  if (language === "zh" || (language === "question" && getEffectiveLocale() === "zh")) {
     const cluster = intent.virtualClusterId ? `，虚拟集群 ${intent.virtualClusterId}` : "";
-    return `请分析作业 ${intent.jobId}${cluster} 的失败原因。按需检查控制器和 Driver 日志，给出关键证据、修复建议和是否适合重跑。`;
+    const account = scoped ? `，仅使用账户 ${intent.accountId}` : "";
+    return `请分析作业 ${intent.jobId}${cluster}${account} 的失败原因。按需检查控制器和 Driver 日志，给出关键证据、修复建议和是否适合重跑。`;
   }
-  const location = intent.virtualClusterId
-    ? ` It ran in virtual cluster ${intent.virtualClusterId}.`
-    : "";
-  return (
-    `Job ${intent.jobId} failed. Find out why it failed and explain the root cause.` +
-    `${location} Locate the job across my accounts and inspect its controller and driver logs as needed.`
+  const cluster = intent.virtualClusterId ? ` in virtual cluster ${intent.virtualClusterId}` : "";
+  const account = scoped ? ` Use only account ${intent.accountId}.` : "";
+  return `Job ${intent.jobId}${cluster} failed.${account} Check controller and driver logs as needed. Explain the root cause, evidence, fixes and whether to rerun.`;
+}
+
+// A session owns one transcript. Group it by immutable AWS metadata, never by an editable title.
+export function jobThreadKey(session: ChatSession) {
+  const job = session.job;
+  return job
+    ? JSON.stringify([
+        session.assistantId,
+        job.accountId,
+        job.region,
+        job.virtualClusterId,
+        jobTitleKey(jobGroupName(job.jobName, job.jobId))
+      ])
+    : session.id;
+}
+
+export function findJobAnalysis(sessions: ChatSession[], job: JobAnalysisContext) {
+  return sessions.find(
+    (s) =>
+      s.assistantId === EMR_ASSISTANT &&
+      s.job?.accountId === job.accountId &&
+      s.job.region === job.region &&
+      s.job.virtualClusterId === job.virtualClusterId &&
+      s.job.jobId === job.jobId
   );
+}
+
+export function threadRows(sessions: ChatSession[], activeId: string | null) {
+  const rows = new Map<string, ChatSession>();
+  for (const session of sessions) {
+    const key = jobThreadKey(session);
+    if (!rows.has(key) || session.id === activeId) rows.set(key, session);
+  }
+  return [...rows.values()];
+}
+
+export function jobRuns(sessions: ChatSession[], current: ChatSession) {
+  const key = jobThreadKey(current);
+  return sessions
+    .filter((s) => s.job && jobThreadKey(s) === key)
+    .sort((a, b) => Date.parse(b.job!.createdAt) - Date.parse(a.job!.createdAt));
 }

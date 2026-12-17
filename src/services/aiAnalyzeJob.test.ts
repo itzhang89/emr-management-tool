@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  EMR_ASSISTANT,
+  findJobAnalysis,
+  threadRows,
+  jobRuns,
   jobAnalysisPrompt,
   jobSessionTitle,
   sameJobTitle,
@@ -77,5 +81,48 @@ describe("jobAnalysisPrompt", () => {
     const prompt = jobAnalysisPrompt({ jobId: "job-1" });
     expect(prompt).not.toContain("virtual cluster");
     expect(prompt).toContain("job-1");
+  });
+});
+
+describe("run-aware EMR conversations", () => {
+  const job = {
+    jobId: "one",
+    jobName: "load_20261201",
+    region: "eu-central-1",
+    accountId: "prod",
+    virtualClusterId: "vc-1",
+    createdAt: "2026-12-01"
+  };
+  const first = {
+    id: "s1",
+    assistantId: EMR_ASSISTANT,
+    title: "renamed",
+    job,
+    createdAt: "",
+    updatedAt: "",
+    messageCount: 2
+  };
+  const next = { ...first, id: "s2", job: { ...job, jobId: "two", jobName: "load_20261202", createdAt: "2026-12-02" } };
+  it("groups by job name independently of title, but reopens only the requested run", () => {
+    const sessions = [next, first];
+    expect(threadRows(sessions, null)).toEqual([next]);
+    expect(threadRows(sessions, first.id)).toEqual([first]);
+    expect(jobRuns([first, next], first)).toEqual([next, first]);
+    expect(findJobAnalysis(sessions, job)).toBe(first);
+    expect(jobAnalysisPrompt(job, "zh")).toContain("仅使用账户 prod");
+  });
+  it("does not merge an unrelated account, cluster, region, assistant or legacy transcript", () => {
+    const others = [
+      { ...first, id: "a", job: null },
+      { ...first, id: "b", assistantId: "other" },
+      ...[{ region: "us-east-1" }, { accountId: "dev" }, { virtualClusterId: "vc-2" }].map((diff, i) => ({
+        ...first,
+        id: String(i),
+        job: { ...job, ...diff }
+      }))
+    ];
+    expect(findJobAnalysis(others, job)).toBeUndefined();
+    expect(jobRuns([first, ...others], first)).toEqual([first]);
+    expect(threadRows([first, ...others], null)).toHaveLength(6);
   });
 });

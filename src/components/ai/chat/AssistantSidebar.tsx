@@ -1,3 +1,4 @@
+import { threadRows } from "@/services/aiAnalyzeJob";
 import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
@@ -66,21 +67,25 @@ export function AssistantSidebar({
     return assistants
       .map((assistant) => {
         const own = sessions.filter((session) => session.assistantId === assistant.id);
-        if (!needle) return { assistant, sessions: own, matched: true };
+        if (!needle) return { assistant, sessions: threadRows(own, activeSessionId), matched: true };
 
         const assistantMatches = (assistant.builtIn ? t(assistant.name) : assistant.name)
           .toLowerCase()
           .includes(needle);
-        const matching = own.filter((session) => session.title.toLowerCase().includes(needle));
+        const matching = own.filter((session) =>
+          [session.title, session.job?.jobName, session.job?.jobId, session.job?.virtualClusterName].some((value) =>
+            value?.toLowerCase().includes(needle)
+          )
+        );
         return {
           assistant,
           // An assistant whose own name matches keeps all of its sessions.
-          sessions: assistantMatches ? own : matching,
+          sessions: threadRows(assistantMatches ? own : matching, activeSessionId),
           matched: assistantMatches || matching.length > 0
         };
       })
       .filter((group) => group.matched);
-  }, [assistants, sessions, filter, t]);
+  }, [assistants, sessions, filter, t, activeSessionId]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 pr-1">
@@ -216,7 +221,15 @@ export function AssistantSidebar({
                           onClick={() => onSelectSession(session.id)}
                           aria-current={session.id === activeSessionId}
                           aria-label={session.title}
-                          title={session.title}
+                          title={
+                            session.job
+                              ? [
+                                  session.title,
+                                  session.job.virtualClusterName ?? session.job.virtualClusterId,
+                                  session.job.jobId
+                                ].join(" · ")
+                              : session.title
+                          }
                           className="flex h-full min-w-0 flex-1 items-center gap-1 px-2 text-left text-[13px]"
                         >
                           <span className="flex-1 truncate">{session.title}</span>

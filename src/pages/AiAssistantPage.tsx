@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useT } from "@/i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type {JobNavigation} from "@/components/ai/chat/JobContext";
 import { ChatPanel } from "@/components/ai/chat/ChatPanel";
 import { LlmSettingsPanel } from "@/components/ai/settings/LlmSettingsPanel";
 import { McpServerPanel } from "@/components/ai/server/McpServerPanel";
@@ -46,7 +47,7 @@ function AssistantSettings() {
   );
 }
 
-export function AiAssistantPage() {
+export function AiAssistantPage(nav:JobNavigation) {
   const t = useT();
   const [tab, setTab] = useState("chat");
   const [section, setSection] = useState("providers");
@@ -87,6 +88,7 @@ export function AiAssistantPage() {
         className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card data-[state=inactive]:hidden"
       >
         <ChatPanel
+          {...nav}
           visible={tab === "chat"}
           onConfigureModels={(id) => {
             setProvider(id ?? null);

@@ -229,6 +229,18 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
         .map_err(|error| AppError::storage(error.to_string()))?;
     }
 
+    let has_job: i64 = sqlx::query_scalar(
+        "select count(*) from pragma_table_info('chat_sessions') where name = 'job_context'",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    if has_job == 0 {
+        sqlx::query("alter table chat_sessions add column job_context text")
+            .execute(pool)
+            .await
+            .map_err(|error| AppError::storage(error.to_string()))?;
+    }
     seed_built_in_assistants(pool).await
 }
 
@@ -668,6 +680,9 @@ pub async fn list_sessions(pool: &SqlitePool) -> AppResult<Vec<ChatSession>> {
     Ok(rows
         .into_iter()
         .map(|row| ChatSession {
+            job: row
+                .get::<Option<String>, _>("job_context")
+                .and_then(|raw| serde_json::from_str(&raw).ok()),
             id: row.get("id"),
             assistant_id: row.get("assistant_id"),
             title: row.get("title"),
@@ -682,8 +697,19 @@ pub async fn list_sessions(pool: &SqlitePool) -> AppResult<Vec<ChatSession>> {
 /// The name a conversation starts with, until its first message earns it one.
 pub const DEFAULT_SESSION_TITLE: &str = "New conversation";
 
+#[cfg(test)]
 pub async fn create_session(
     pool: &SqlitePool,
+    assistant_id: &str,
+    title: Option<&str>,
+    model_id: Option<&str>,
+) -> AppResult<String> {
+    create_session_with_job(pool, None, assistant_id, title, model_id).await
+}
+
+pub async fn create_session_with_job(
+    pool: &SqlitePool,
+    job: Option<&crate::models::JobAnalysisContext>,
     assistant_id: &str,
     title: Option<&str>,
     model_id: Option<&str>,
@@ -698,14 +724,15 @@ pub async fn create_session(
         .unwrap_or(DEFAULT_SESSION_TITLE);
 
     sqlx::query(
-        "insert into chat_sessions (id, assistant_id, title, model_id, created_at, updated_at)
-         values (?1, ?2, ?3, ?4, ?5, ?5)",
+        "insert into chat_sessions (id, assistant_id, title, model_id, created_at, updated_at, job_context)
+         values (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
     )
     .bind(&id)
     .bind(assistant_id)
     .bind(title)
     .bind(model_id)
     .bind(&now)
+    .bind(job.map(serde_json::to_string).transpose().map_err(|e| AppError::storage(e.to_string()))?)
     .execute(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
@@ -1520,6 +1547,43 @@ mod tests {
             .expect("create sqlite memory pool");
         migrate(&pool).await.expect("migrate chat schema");
         pool
+    }
+
+    #[tokio::test]
+    async fn job_metadata_survives_rename_and_migration() {
+        let pool = test_pool().await;
+        let legacy = session(&pool).await;
+        let job = crate::models::JobAnalysisContext {
+            job_id: "run".into(),
+            job_name: "etl".into(),
+            account_id: "acct".into(),
+            region: "eu-central-1".into(),
+            virtual_cluster_id: "vc".into(),
+            created_at: "2026-01-01".into(),
+            duration_seconds: None,
+            account_name: None,
+            virtual_cluster_name: None,
+        };
+        let id =
+            create_session_with_job(&pool, Some(&job), BUILT_IN_ASSISTANT_ID, Some("etl"), None)
+                .await
+                .unwrap();
+        update_session(&pool, &id, Some("renamed"), None)
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let all = list_sessions(&pool).await.unwrap();
+        assert!(all.iter().find(|s| s.id == legacy).unwrap().job.is_none());
+        assert_eq!(
+            all.iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .job
+                .as_ref()
+                .unwrap()
+                .job_id,
+            "run"
+        );
     }
 
     async fn session(pool: &SqlitePool) -> String {

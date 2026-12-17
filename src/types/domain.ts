@@ -1031,7 +1031,20 @@ export interface ChatAssistant {
   updatedAt: string;
 }
 
+export interface JobAnalysisContext {
+  jobId: string;
+  jobName: string;
+  accountId: string;
+  region: string;
+  accountName?: string | null;
+  virtualClusterId: string;
+  virtualClusterName?: string | null;
+  createdAt: string;
+  durationSeconds?: number | null;
+}
+
 export interface ChatSession {
+  job?: JobAnalysisContext | null;
   id: string;
   assistantId: string;
   title: string;
@@ -1127,6 +1140,7 @@ export interface UpdateChatAssistantRequest {
 }
 
 export interface CreateChatSessionRequest {
+  job?: JobAnalysisContext;
   assistantId: string;
   title?: string;
   modelId?: string;

@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { AssistantFormDialog } from "@/components/ai/chat/AssistantFormDialog";
+import { JobContext, type JobNavigation } from "./JobContext";
 import { AssistantSidebar } from "@/components/ai/chat/AssistantSidebar";
 import { Composer } from "@/components/ai/chat/Composer";
 import { MessageList } from "@/components/ai/chat/MessageList";
@@ -28,7 +29,7 @@ import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { isClearContextKey, isImeComposing } from "@/lib/keyboardShortcut";
 import { replyPreferences } from "@/services/aiPreferences";
 import { dbAnalysisPrompt, dbSessionTitle } from "@/services/aiAnalyzeDb";
-import { jobAnalysisPrompt, jobGroupName, sameJobTitle } from "@/services/aiAnalyzeJob";
+import { jobAnalysisPrompt, jobGroupName, EMR_ASSISTANT, findJobAnalysis, jobRuns } from "@/services/aiAnalyzeJob";
 import { useSessionStore } from "@/stores/sessionStore";
 import {
   useChatAssistants,
@@ -59,12 +60,7 @@ function resolveEffectiveModelId(
   activeAssistant: ChatAssistant | null | undefined,
   options: ModelOption[]
 ): string | null {
-  return (
-    activeSession?.modelId ??
-    activeAssistant?.defaultModelId ??
-    defaultModelOption(options)?.id ??
-    null
-  );
+  return activeSession?.modelId ?? activeAssistant?.defaultModelId ?? defaultModelOption(options)?.id ?? null;
 }
 
 /**
@@ -76,13 +72,16 @@ function resolveEffectiveModelId(
  * would show for an outside client.
  */
 export function ChatPanel({
-  visible=true, onConfigureModels
-}: {
-  visible?:boolean;
+  visible = true,
+  onConfigureModels,
+  ...nav
+}: JobNavigation & {
+  visible?: boolean;
   /** Jump to the Providers tab, optionally with a specific provider preselected. */
   onConfigureModels: (providerId?: string) => void;
 }) {
   const t = useT();
+  const { account } = nav;
   const assistants = useChatAssistants();
   const sessions = useChatSessions();
   const createSession = useCreateChatSession();
@@ -115,14 +114,32 @@ export function ChatPanel({
 
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-
-  const sessionList = sessions.data ?? [];
+  const selectionKey = JSON.stringify(["ai-last", account?.id, account?.region]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() =>
+    account ? localStorage.getItem(selectionKey) : null
+  );
+  const sessionList = useMemo(
+    () =>
+      (sessions.data ?? []).filter(
+        (s) => !s.job || (s.job.accountId === account?.id && s.job.region === account.region)
+      ),
+    [sessions.data, account?.id, account?.region]
+  );
+  useEffect(() => {
+    if (!account || !sessions.data) return;
+    if (activeSessionId && sessionList.some((s) => s.id === activeSessionId))
+      localStorage.setItem(selectionKey, activeSessionId);
+    else localStorage.removeItem(selectionKey);
+  }, [account, activeSessionId, selectionKey, sessions.data, sessionList]);
   const assistantList = assistants.data ?? [];
 
   const activeSession = useMemo(
     () => sessionList.find((session) => session.id === activeSessionId) ?? null,
     [sessionList, activeSessionId]
+  );
+  const runs = useMemo(
+    () => (activeSession?.job ? jobRuns(sessionList, activeSession) : []),
+    [sessionList, activeSession]
   );
   const activeAssistant = useMemo(
     () => assistantList.find((assistant) => assistant.id === activeSession?.assistantId),
@@ -154,9 +171,9 @@ export function ChatPanel({
     assistant: ChatAssistant | null;
   }>({ open: false, assistant: null });
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<
-    { kind: "session" | "assistant"; id: string; name: string } | null
-  >(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: "session" | "assistant"; id: string; name: string } | null>(
+    null
+  );
   // A message queued for deletion, or null when the confirm dialog is closed.
   const [messageDeleteTarget, setMessageDeleteTarget] = useState<ChatMessage | null>(null);
   // The composer's draft, owned here so "Edit" on a past question can load its
@@ -168,18 +185,13 @@ export function ChatPanel({
 
   const conversation = useChatConversation(activeSession?.id ?? null, activeSession?.assistantId);
 
-  // Job History → AI: an "Analyze" click on a FAILED job stores the job here and
-  // opens the Chat tab. On mount this consumes that intent — reuses the
-  // conversation for that job's name (clearing its context first so the model
-  // does not carry the previous run's history), or starts a new one named after
-  // the job — then auto-sends the question.
+  // Each job run gets an isolated conversation, even when grouped under the same logical job.
   const pendingAiAnalyze = useSessionStore((state) => state.pendingAiAnalyze);
   // DBHub workspace → AI: always a *new* session with the user's instruction.
   const pendingDbAnalyze = useSessionStore((state) => state.pendingDbAnalyze);
   const [queuedAnalyze, setQueuedAnalyze] = useState<{
     sessionId: string;
     text: string;
-    clearContext: boolean;
   } | null>(null);
   const [pendingNewSession, setPendingNewSession] = useState<{
     sessionId: string;
@@ -204,40 +216,33 @@ export function ChatPanel({
     if (!data) return;
     useSessionStore.getState().setPendingAiAnalyze(undefined);
 
-    if (assistantList.length === 0) {
-      toast.error("No assistant is available to analyze the job.");
+    if (data.accountId !== account?.id || data.region !== account.region) {
+      toast.error(t("The job belongs to another account or region."));
       return;
     }
-    if (noModels) {
-      // Chat is already showing its "configure a provider" empty state — the
-      // fix this needs — so drop the intent rather than firing into nothing.
-      toast.error("No model is configured yet. Configure one in Providers, then press Analyze again.");
-      return;
-    }
-
-    const title = jobGroupName(data.jobName, data.jobId);
-    const text = jobAnalysisPrompt(data, replyPreferences("emr-failure-analysis").language);
-
-    const existing = sessionList.find((session) => sameJobTitle(session.title, title));
+    const existing = findJobAnalysis(sessionList, data);
     if (existing) {
       setActiveSessionId(existing.id);
-      setQueuedAnalyze({ sessionId: existing.id, text, clearContext: true });
       return;
     }
-
-    const assistantId =
-      assistantList.find((assistant) => assistant.id === "emr-failure-analysis")?.id ??
-      (assistantList.find((assistant) => assistant.builtIn) ?? assistantList[0]).id;
+    const assistantId = EMR_ASSISTANT;
+    if (!assistantList.some((a) => a.id === assistantId)) {
+      toast.error(t("EMR failure analysis is unavailable."));
+      return;
+    }
+    const title = jobGroupName(data.jobName, data.jobId);
+    const text = jobAnalysisPrompt(data, replyPreferences(assistantId).language);
+    if (noModels) {
+      toast.error(t("Configure a provider"));
+      return;
+    }
     // The new conversation runs on the last model used in any conversation, when
     // one still exists and is still selectable; otherwise it falls back to the
     // default. (Handpicked options are a `ModelOption.id`, the same key a session
     // stores and the session's own model picker writes.)
-    const modelId =
-      findModelOption(modelOptions, lastUsedModelId)?.id ??
-      defaultModelOption(modelOptions)?.id ??
-      null;
+    const modelId = findModelOption(modelOptions, lastUsedModelId)?.id ?? defaultModelOption(modelOptions)?.id ?? null;
     createSession
-      .mutateAsync({ assistantId, title, modelId: modelId ?? undefined })
+      .mutateAsync({ assistantId, job: data, title, modelId: modelId ?? undefined })
       .then((sessionId) => setPendingNewSession({ sessionId, text }))
       .catch((error: Error) => toast.error(error?.message || "Failed to start the AI analysis"));
   }, [
@@ -264,18 +269,13 @@ export function ChatPanel({
     useSessionStore.getState().setPendingDbAnalyze(undefined);
 
     if (noModels) {
-      toast.error(
-        "No model is configured yet. Configure one in Providers, then press Analyze again."
-      );
+      toast.error("No model is configured yet. Configure one in Providers, then press Analyze again.");
       return;
     }
 
     const title = dbSessionTitle(data);
     const text = dbAnalysisPrompt(data);
-    const modelId =
-      findModelOption(modelOptions, lastUsedModelId)?.id ??
-      defaultModelOption(modelOptions)?.id ??
-      null;
+    const modelId = findModelOption(modelOptions, lastUsedModelId)?.id ?? defaultModelOption(modelOptions)?.id ?? null;
 
     void (async () => {
       try {
@@ -291,9 +291,7 @@ export function ChatPanel({
         });
         setPendingNewSession({ sessionId, text });
       } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : "Failed to start the database analysis"
-        );
+        toast.error(error instanceof Error ? error.message : "Failed to start the database analysis");
       }
     })();
   }, [
@@ -317,7 +315,7 @@ export function ChatPanel({
     const { sessionId, text } = pendingNewSession;
     setPendingNewSession(null);
     setActiveSessionId(sessionId);
-    setQueuedAnalyze({ sessionId, text, clearContext: false });
+    setQueuedAnalyze({ sessionId, text });
   }, [pendingNewSession, sessionList]);
 
   const streamingActive = conversation.streaming !== null;
@@ -331,9 +329,7 @@ export function ChatPanel({
     setQueuedAnalyze(null);
     void (async () => {
       const current = conversationRef.current;
-      if (queued.clearContext) {
-        await current.clearContext();
-      }
+
       try {
         await current.send(queued.text);
       } catch (error) {
@@ -344,20 +340,22 @@ export function ChatPanel({
 
   // Keep the selection on a session that still exists after a delete.
   useEffect(() => {
-    if (activeSessionId && !sessionList.some((session) => session.id === activeSessionId)) {
+    if (sessions.data && activeSessionId && !sessionList.some((session) => session.id === activeSessionId)) {
       setActiveSessionId(null);
     }
-  }, [sessionList, activeSessionId]);
+  }, [sessionList, activeSessionId, sessions.data]);
 
   // An in-progress edit belongs to one conversation; switching conversations
   // abandons it so the next conversation does not open mid-edit.
+  const drafts = useRef(new Map<string, string>());
   const previousSessionRef = useRef(activeSession?.id ?? null);
   useEffect(() => {
     const sessionId = activeSession?.id ?? null;
     if (previousSessionRef.current !== sessionId) {
+      if (previousSessionRef.current && !editingMessage) drafts.current.set(previousSessionRef.current, composerText);
       previousSessionRef.current = sessionId;
       setEditingMessage(null);
-      setComposerText("");
+      setComposerText(sessionId ? (drafts.current.get(sessionId) ?? "") : "");
     }
   }, [activeSession]);
 
@@ -390,9 +388,7 @@ export function ChatPanel({
   const handleClearContext = async () => {
     const cleared = await conversation.clearContext();
     toast[cleared ? "success" : "info"](
-      cleared
-        ? t("Context cleared. Earlier messages stay visible.")
-        : t("Nothing to clear yet.")
+      cleared ? t("Context cleared. Earlier messages stay visible.") : t("Nothing to clear yet.")
     );
   };
 
@@ -410,16 +406,21 @@ export function ChatPanel({
   const activeSessionRef = useRef(activeSession);
   activeSessionRef.current = activeSession;
   useEffect(() => {
-    if(!visible)return;
+    if (!visible) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if(event.defaultPrevented||isImeComposing(event)||document.querySelector('[role="dialog"],[role="menu"],[role="listbox"]'))return;
-      if((event.metaKey||event.ctrlKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==="f"){
+      if (
+        event.defaultPrevented ||
+        isImeComposing(event) ||
+        document.querySelector('[role="dialog"],[role="menu"],[role="listbox"]')
+      )
+        return;
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         setSidebarVisible(true);
-        requestAnimationFrame(()=>document.querySelector<HTMLInputElement>("#ai-filter")?.select());
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#ai-filter")?.select());
         return;
       }
-      if(event.key==="Escape"&&isStreamingRef.current){
+      if (event.key === "Escape" && isStreamingRef.current) {
         event.preventDefault();
         void conversationRef.current.cancel();
         return;
@@ -643,11 +644,7 @@ export function ChatPanel({
                 aria-label={sidebarVisible ? t("Hide the sidebar") : t("Show the sidebar")}
                 onClick={() => setSidebarVisible((visible) => !visible)}
               >
-                {sidebarVisible ? (
-                  <PanelLeftClose className="size-4" />
-                ) : (
-                  <PanelLeftOpen className="size-4" />
-                )}
+                {sidebarVisible ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent>{sidebarVisible ? t("Hide sidebar") : t("Show sidebar")}</TooltipContent>
@@ -657,9 +654,7 @@ export function ChatPanel({
             <>
               <button
                 type="button"
-                onDoubleClick={() =>
-                  setRenaming({ id: activeSession.id, title: activeSession.title })
-                }
+                onDoubleClick={() => setRenaming({ id: activeSession.id, title: activeSession.title })}
                 className="min-w-0 flex-1 truncate rounded px-1 text-left text-sm font-medium hover:bg-muted/60"
                 title={t("Double-click to rename")}
               >
@@ -672,8 +667,7 @@ export function ChatPanel({
                   updateSession.mutate(
                     { id: activeSession.id, modelId },
                     {
-                      onError: (error: Error) =>
-                        toast.error(error.message || "Failed to change the model")
+                      onError: (error: Error) => toast.error(error.message || "Failed to change the model")
                     }
                   )
                 }
@@ -681,12 +675,27 @@ export function ChatPanel({
               />
             </>
           ) : (
-            <span className="flex-1 text-sm text-muted-foreground">
-              {t("No conversation selected")}
-            </span>
+            <span className="flex-1 text-sm text-muted-foreground">{t("No conversation selected")}</span>
           )}
         </div>
 
+        {activeSession?.job && (
+          <JobContext
+            nav={nav}
+            session={activeSession}
+            runs={runs}
+            onSelect={setActiveSessionId}
+            disabled={noModels || conversation.sending || streamingActive || conversation.isLoading || !!editingMessage}
+            onAnalyze={async (text) => {
+              try {
+                await conversation.clearContext();
+                await conversation.send(text);
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : t("Analysis failed"));
+              }
+            }}
+          />
+        )}
         {/* The transcript owns its own scrolling — see MessageList. */}
         <MessageList
           sessionId={activeSession?.id ?? null}
@@ -709,7 +718,9 @@ export function ChatPanel({
                 <div className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
                   <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
                   <p>
-                    {t("No model is configured yet. Chat sends your messages and tool results — including log excerpts — to the provider you configure. Until now this app sent nothing anywhere except AWS.")}
+                    {t(
+                      "No model is configured yet. Chat sends your messages and tool results — including log excerpts — to the provider you configure. Until now this app sent nothing anywhere except AWS."
+                    )}
                   </p>
                 </div>
                 <Button type="button" size="sm" onClick={() => onConfigureModels()}>
@@ -753,9 +764,7 @@ export function ChatPanel({
           </DialogHeader>
           <Input
             value={renaming?.title ?? ""}
-            onChange={(event) =>
-              setRenaming((current) => (current ? { ...current, title: event.target.value } : null))
-            }
+            onChange={(event) => setRenaming((current) => (current ? { ...current, title: event.target.value } : null))}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 if (isImeComposing(event)) return;
@@ -784,8 +793,7 @@ export function ChatPanel({
               {deleteTarget?.kind === "session" ? t("Delete conversation?") : t("Delete assistant?")}
             </DialogTitle>
             <DialogDescription>
-              {t("This permanently removes")}{" "}
-              <span className="font-medium text-foreground">{deleteTarget?.name}</span>
+              {t("This permanently removes")} <span className="font-medium text-foreground">{deleteTarget?.name}</span>
               {deleteTarget?.kind === "assistant"
                 ? t("and every conversation belonging to it, including any log excerpts stored with them.")
                 : t("and its messages, including any log excerpts stored with them.")}{" "}
@@ -808,15 +816,14 @@ export function ChatPanel({
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={messageDeleteTarget !== null}
-        onOpenChange={(open) => !open && setMessageDeleteTarget(null)}
-      >
+      <Dialog open={messageDeleteTarget !== null} onOpenChange={(open) => !open && setMessageDeleteTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{t("Delete this message?")}</DialogTitle>
             <DialogDescription>
-              {t("The message and any answer it produced are removed. Tool results that read job logs are stored locally, so this also clears whatever they brought back. This cannot be undone.")}
+              {t(
+                "The message and any answer it produced are removed. Tool results that read job logs are stored locally, so this also clears whatever they brought back. This cannot be undone."
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

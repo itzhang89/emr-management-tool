@@ -1,3 +1,4 @@
+import { useSessionStore } from "@/stores/sessionStore";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -157,12 +158,12 @@ function message(overrides: Partial<ChatMessage> = {}): ChatMessage {
   };
 }
 
-function renderPanel(onConfigureModels = vi.fn()) {
+function renderPanel(onConfigureModels = vi.fn(), account?:{id:string; region:string}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <ChatPanel onConfigureModels={onConfigureModels} />
+        <ChatPanel account={account} onConfigureModels={onConfigureModels} />
       </TooltipProvider>
     </QueryClientProvider>
   );
@@ -177,6 +178,19 @@ describe("ChatPanel", () => {
     listChatSessions.mockResolvedValue([session()]);
     listChatMessages.mockResolvedValue([]);
     listLlmProviders.mockResolvedValue([provider()]);
+  });
+
+  it("opens a stored run from history without another send or context reset",async()=>{
+    const job={accountId:"prod",region:"us-east-1",jobId:"job-123",virtualClusterId:"vc",jobName:"etl",createdAt:"2026-12-01"};
+    listChatAssistants.mockResolvedValue([assistant({id:"emr-failure-analysis"})]);
+    listChatSessions.mockResolvedValue([session({job,assistantId:"emr-failure-analysis",messageCount:2})]);
+    listChatMessages.mockResolvedValue([message({role:"assistant",content:"Stored analysis"})]);
+    useSessionStore.getState().setPendingAiAnalyze(job);
+    renderPanel(vi.fn(),{id:job.accountId,region:job.region});
+    expect(await screen.findByText("Stored analysis")).toBeInTheDocument();
+    expect(screen.getByRole("combobox",{name:"Analyzed runs"})).toBeInTheDocument();
+    expect(chatSend).not.toHaveBeenCalled();
+    expect(clearChatContext).not.toHaveBeenCalled();
   });
 
   it("lists assistants with their conversations indented beneath", async () => {

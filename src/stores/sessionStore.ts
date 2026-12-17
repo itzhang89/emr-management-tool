@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import type { DbAnalyzeIntent } from "@/services/aiAnalyzeDb";
-import type { JobAnalyzeIntent } from "@/services/aiAnalyzeJob";
+import type { JobAnalysisContext } from "@/types/domain";
 import type { StartJobPayloadJson } from "@/services/startJobPayload";
 import type { StartJobRunRequest } from "@/types/domain";
 
 /** A failed job the user asked the AI assistant to analyze from Job History. */
-export type PendingAiAnalyze = JobAnalyzeIntent;
+export type PendingAiAnalyze = JobAnalysisContext;
 
 interface SessionState {
   region: string;

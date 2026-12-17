@@ -6,6 +6,13 @@ import type { TranslationDictionary } from "@/i18n/types";
  * Settings page. Keys are the exact English source text.
  */
 const ai: TranslationDictionary = {
+  "The job belongs to another account or region.": "该作业属于其他账户或区域。",
+  "EMR failure analysis is unavailable.": "EMR 故障分析助手不可用。",
+  "Failed to prepare rerun": "无法加载重新运行所需的配置",
+  "Analyzed runs": "已分析的运行记录",
+  "Job actions": "作业操作",
+  "Analyze again": "重新分析",
+  "Analysis failed": "分析失败",
   "Collapse": "收起",
   "Manage assistants": "助手管理",
   "AI settings": "AI 设置",

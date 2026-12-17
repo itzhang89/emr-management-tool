@@ -1483,7 +1483,22 @@ pub struct ChatAssistant {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct JobAnalysisContext {
+    pub job_id: String,
+    pub job_name: String,
+    pub account_id: String,
+    pub account_name: Option<String>,
+    pub region: String,
+    pub virtual_cluster_id: String,
+    pub virtual_cluster_name: Option<String>,
+    pub created_at: String,
+    pub duration_seconds: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatSession {
+    pub job: Option<JobAnalysisContext>,
     pub id: String,
     pub assistant_id: String,
     pub title: String,
@@ -1638,6 +1653,7 @@ pub struct UpdateChatAssistantRequest {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateChatSessionRequest {
+    pub job: Option<JobAnalysisContext>,
     pub assistant_id: String,
     pub title: Option<String>,
     pub model_id: Option<String>,

@@ -87,8 +87,9 @@ pub async fn list_chat_sessions() -> AppResult<Vec<ChatSession>> {
 #[tauri::command]
 pub async fn create_chat_session(request: CreateChatSessionRequest) -> AppResult<String> {
     let pool = crate::db::repository::pool().await?;
-    crate::db::chat::create_session(
+    crate::db::chat::create_session_with_job(
         &pool,
+        request.job.as_ref(),
         &request.assistant_id,
         request.title.as_deref(),
         request.model_id.as_deref(),

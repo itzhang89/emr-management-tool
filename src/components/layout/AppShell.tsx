@@ -396,7 +396,7 @@ export function AppShell() {
           <DbHubPage glueDrafts={glueDrafts} onTabChange={setDbHubTabIntent} key={activeAccount?.id} onOpenS3={openS3Folder} initialTab={dbHubTabIntent} onOpenAiAssistant={openAiAssistantPage} />
         );
       case "ai":
-        return <AiAssistantPage />;
+        return <AiAssistantPage key={JSON.stringify([activeAccount?.id,activeAccount?.region])} account={activeAccount} onOpenSubmit={openSubmitPage} onOpenLogs={openLogsPage} onOpenS3={openS3Object} />;
       case "secrets":
         return <SecretsPage />;
       case "settings":
@@ -404,7 +404,7 @@ export function AppShell() {
       default:
         return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [activeAccount?.id, glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
+  }, [activeAccount?.id, activeAccount?.region, glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
     s3ObjectIntent, openS3Object, openS3Folder, consumeS3ObjectIntent]);
 
   return (

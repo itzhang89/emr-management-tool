@@ -452,6 +452,10 @@ describe("JobHistoryPage", () => {
     expect(failure.getByRole("button", { name: "View driver logs" })).toBeInTheDocument();
     await user.click(failure.getByRole("button", { name: "AI analysis" }));
     expect(useSessionStore.getState().pendingAiAnalyze).toEqual({
+      accountId: "acct-test",
+      region: "us-east-1",
+      createdAt: expect.any(String),
+      accountName: "Test",
       jobId: "job-running",
       jobName: "running-etl",
       virtualClusterId: "vc-1"
