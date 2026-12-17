@@ -11,16 +11,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCreateLlmProvider, useDuplicateLlmProvider } from "@/hooks/useLlmConfig";
 import { useT } from "@/i18n";
-import { LLM_PROTOCOLS } from "@/services/llmProtocols";
+import { defaultBaseUrl, LLM_PROTOCOLS } from "@/services/llmProtocols";
 import type { LlmProtocol, LlmProvider } from "@/types/domain";
 
 /**
@@ -47,6 +41,7 @@ export function ProviderFormDialog({
   const duplicateProvider = useDuplicateLlmProvider();
   const [name, setName] = useState("");
   const [protocol, setProtocol] = useState<LlmProtocol>("openai");
+  const [address, setAddress] = useState<string>();
   const duplicating = duplicateOf != null;
 
   useEffect(() => {
@@ -54,6 +49,7 @@ export function ProviderFormDialog({
     // A copy suggests a name derived from its source, so the user only has to
     // amend it.
     setName(duplicateOf ? `${duplicateOf.name} copy` : "");
+    setAddress(undefined);
     setProtocol(duplicateOf?.protocol ?? "openai");
   }, [open, duplicateOf]);
 
@@ -77,7 +73,10 @@ export function ProviderFormDialog({
       duplicateProvider.mutate({ id: duplicateOf.id, name: trimmed }, handlers);
       return;
     }
-    createProvider.mutate({ name: trimmed, protocol }, handlers);
+    createProvider.mutate(
+      { name: trimmed, protocol, ...(address !== undefined ? { baseUrl: address.trim() } : {}) },
+      handlers
+    );
   };
 
   const pending = createProvider.isPending || duplicateProvider.isPending;
@@ -89,7 +88,9 @@ export function ProviderFormDialog({
           <DialogTitle>{duplicating ? t("Duplicate provider") : t("Add provider")}</DialogTitle>
           <DialogDescription>
             {duplicating
-              ? t("The copy keeps the protocol, address, custom header names, and models. It gets no API key — add its own.")
+              ? t(
+                  "The copy keeps the protocol, address, custom header names, and models. It gets no API key — add its own."
+                )
               : t("Name it whatever you call it, then fill in its address and key.")}
           </DialogDescription>
         </DialogHeader>
@@ -127,6 +128,13 @@ export function ProviderFormDialog({
                   ))}
                 </SelectContent>
               </Select>
+              <Label htmlFor="new-provider-url">{t("API address")}</Label>
+              <Input
+                className="font-mono text-xs"
+                id="new-provider-url"
+                value={address ?? defaultBaseUrl(protocol)}
+                onChange={(e) => setAddress(e.target.value)}
+              />
               <p className="text-xs text-muted-foreground">
                 {t(LLM_PROTOCOLS.find((option) => option.value === protocol)?.hint ?? "")}
               </p>

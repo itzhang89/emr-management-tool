@@ -464,6 +464,16 @@ pub async fn create_provider(
     name: &str,
     protocol: LlmProtocol,
 ) -> AppResult<String> {
+    create_provider_at(pool, name, protocol, protocol.default_base_url()).await
+}
+
+pub async fn create_provider_at(
+    pool: &SqlitePool,
+    name: &str,
+    protocol: LlmProtocol,
+    address: &str,
+) -> AppResult<String> {
+    let url = normalise_base_url(address)?;
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::validation("Provider name is required."));
@@ -487,8 +497,7 @@ pub async fn create_provider(
     .bind(&id)
     .bind(name)
     .bind(protocol.as_str())
-    // A hand-made provider still gets the protocol's usual address as a start.
-    .bind(protocol.default_base_url())
+    .bind(url)
     .bind(next_order)
     .bind(&now)
     .execute(pool)

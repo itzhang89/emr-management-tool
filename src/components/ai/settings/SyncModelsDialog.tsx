@@ -123,7 +123,7 @@ export function SyncModelsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[80vh] max-w-lg flex-col">
+      <DialogContent className="flex h-[580px] max-h-[80vh] max-w-xl flex-col rounded-xl p-5">
         <DialogHeader>
           <DialogTitle>{t("Import models")}</DialogTitle>
           <DialogDescription>
@@ -161,7 +161,7 @@ export function SyncModelsDialog({
               </Button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+            <div className="min-h-0 flex-1 space-y-3 workspace-scroll overflow-y-auto pr-1">
               {grouped.length === 0 ? (
                 <p className="py-4 text-sm text-muted-foreground">
                   {t("No models match that filter.")}

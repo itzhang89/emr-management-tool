@@ -170,7 +170,7 @@ export function ModelFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] max-w-md flex-col">
+      <DialogContent className="flex max-h-[85vh] max-w-xl flex-col rounded-xl p-5">
         <DialogHeader>
           <DialogTitle>{editing ? t("Edit model") : t("Add model")}</DialogTitle>
           <DialogDescription>
@@ -185,7 +185,7 @@ export function ModelFormDialog({
             submit();
           }}
         >
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
+          <div className="min-h-0 flex-1 space-y-3 workspace-scroll overflow-y-auto pr-1">
             <section className="space-y-3">
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 {t("Basics")}

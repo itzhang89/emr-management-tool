@@ -53,8 +53,12 @@ pub async fn create_provider(
     pool: &SqlitePool,
     name: &str,
     protocol: LlmProtocol,
+    address: Option<&str>,
 ) -> AppResult<String> {
-    crate::db::llm::create_provider(pool, name, protocol).await
+    match address {
+        Some(url) => crate::db::llm::create_provider_at(pool, name, protocol, url).await,
+        None => crate::db::llm::create_provider(pool, name, protocol).await,
+    }
 }
 
 pub async fn update_provider(

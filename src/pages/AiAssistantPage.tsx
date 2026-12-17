@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { StoredConversations } from "@/components/ai/settings/StoredConversations";
 import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { Copy, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -169,12 +171,17 @@ export function AiAssistantPage(nav: JobNavigation) {
   const [provider, setProvider] = useState<string | null>(null);
   const clear = useCallback(() => setProvider(null), []);
   const panels = [
-    ["providers", t("Providers"), <LlmSettingsPanel preselectProviderId={provider} onPreselectHandled={clear} />],
+    [
+      "providers",
+      t("Providers"),
+      <LlmSettingsPanel onDirty={setDirty} preselectProviderId={provider} onPreselectHandled={clear} />
+    ],
     ["assistants", t("Manage assistants"), <AssistantSettings />],
     ["preferences", t("Reply preferences"), <ReplySettings />],
     ["redact", t("Redaction"), <RedactionPanel />],
     ["server", t("MCP Server"), <McpServerPanel />],
-    ["audit", t("Audit"), <McpAuditPanel />]
+    ["audit", t("Audit"), <McpAuditPanel />],
+    ["data", t("Local data"), <StoredConversations />]
   ] as const;
   return (
     <Tabs
@@ -232,15 +239,22 @@ export function AiAssistantPage(nav: JobNavigation) {
           onValueChange={(next) => requestLeave(dirty, () => setSection(next))}
           className="flex h-full gap-4"
         >
-          <TabsList className="h-fit w-44 shrink-0 flex-col items-stretch gap-1 rounded-xl border bg-card p-2">
+          <TabsList className="h-fit w-40 shrink-0 flex-col items-stretch gap-1 rounded-xl border bg-card p-2">
             {panels.map(([id, label]) => (
-              <TabsTrigger
-                key={id}
-                value={id}
-                className="h-9 justify-start rounded-md text-[13px] hover:bg-muted data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none"
-              >
-                {label}
-              </TabsTrigger>
+              <Fragment key={id}>
+                {["providers", "redact", "data"].includes(id) && (
+                  <span className="px-3 pb-1 pt-2 text-[11px] text-muted-foreground">
+                    {id === "providers" ? t("Basics") : id === "redact" ? t("Tools & security") : t("Data management")}
+                  </span>
+                )}
+                <TabsTrigger
+                  key={id}
+                  value={id}
+                  className="h-9 justify-start rounded-md text-[13px] hover:bg-muted data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none"
+                >
+                  {label}
+                </TabsTrigger>
+              </Fragment>
             ))}
           </TabsList>
           {panels.map(([id, , panel]) => (

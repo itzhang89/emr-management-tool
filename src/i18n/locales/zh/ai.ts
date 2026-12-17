@@ -6,6 +6,12 @@ import type { TranslationDictionary } from "@/i18n/types";
  * Settings page. Keys are the exact English source text.
  */
 const ai: TranslationDictionary = {
+  "More": "更多",
+  "Local data": "本地数据",
+  "Data management": "数据管理",
+  "Tools & security": "工具与安全",
+  "Manage": "管理",
+  "Copy model ID": "复制模型 ID",
   "Advice only": "仅建议",
   "Automatic rerun": "自动重跑",
   "Awaiting approval": "待授权",

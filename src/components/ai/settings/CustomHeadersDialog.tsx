@@ -88,7 +88,7 @@ export function CustomHeadersDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[80vh] max-w-lg flex-col">
+      <DialogContent className="flex max-h-[80vh] max-w-xl flex-col rounded-xl p-5">
         <DialogHeader>
           <DialogTitle>{t("Custom headers for {name}", { name: provider.name })}</DialogTitle>
           <DialogDescription>
@@ -103,7 +103,7 @@ export function CustomHeadersDialog({
             submit();
           }}
         >
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+          <div className="min-h-0 flex-1 space-y-2 workspace-scroll overflow-y-auto pr-1">
             {rows.length === 0 ? (
               <p className="rounded-md border border-dashed p-4 text-xs text-muted-foreground">
                 {t("No custom headers. Most providers need none — the protocol's own auth header is added automatically.")}

@@ -105,7 +105,7 @@ export function ProviderList({
                   className={cn(
                     "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors",
                     active
-                      ? "bg-accent text-accent-foreground"
+                      ? "bg-primary/10 text-primary font-medium"
                       : "text-muted-foreground hover:bg-muted"
                   )}
                 >
@@ -118,7 +118,7 @@ export function ProviderList({
         </Popover>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+      <div className="min-h-0 flex-1 space-y-1 workspace-scroll overflow-y-auto pr-1">
         {providers.length === 0 ? (
           <p className="px-2 py-1 text-xs text-muted-foreground">{t("No providers yet.")}</p>
         ) : visible.length === 0 ? (
@@ -132,7 +132,7 @@ export function ProviderList({
                 key={provider.id}
                 className={cn(
                   "group flex w-full items-center gap-1 rounded-md transition-colors",
-                  isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60"
+                  isSelected ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted/60"
                 )}
               >
                 <button
@@ -140,7 +140,7 @@ export function ProviderList({
                   onClick={() => onSelect(provider.id)}
                   aria-current={isSelected}
                   className={cn(
-                    "flex min-w-0 flex-1 items-center gap-2 rounded-md py-2 pl-2 pr-1 text-left text-sm transition-colors",
+                    "flex min-w-0 flex-1 items-center gap-2 rounded-md py-2 pl-2 pr-1 text-left text-[13px] transition-colors",
                     !usable && "opacity-60"
                   )}
                 >
@@ -162,7 +162,7 @@ export function ProviderList({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-6 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                      className="size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                       aria-label={t("Duplicate {name}", { name: provider.name })}
                       onClick={() => onDuplicate(provider)}
                     >
@@ -178,7 +178,7 @@ export function ProviderList({
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
+                      className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
                       aria-label={t("Delete {name}", { name: provider.name })}
                       onClick={() => onDelete(provider)}
                     >

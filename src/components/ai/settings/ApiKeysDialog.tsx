@@ -1,3 +1,4 @@
+import {Confirm} from "../Controls"
 import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, CircleX, Eye, EyeOff, KeyRound, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -38,6 +39,7 @@ export function ApiKeysDialog({
 }) {
   const t = useT();
   const addKey = useAddLlmApiKey();
+  const [removing,remove]=useState<{id:string;masked:string}>()
   const deleteKey = useDeleteLlmApiKey();
   const probeKeys = useProbeLlmApiKeys();
   const [value, setValue] = useState("");
@@ -79,7 +81,7 @@ export function ApiKeysDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[80vh] max-w-lg flex-col">
+      <DialogContent className="flex max-h-[80vh] max-w-xl flex-col rounded-xl p-5">
         <DialogHeader>
           <DialogTitle>{t("API keys for {name}", { name: provider.name })}</DialogTitle>
           <DialogDescription>
@@ -186,7 +188,7 @@ export function ApiKeysDialog({
           </Button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 workspace-scroll overflow-y-auto">
           {provider.apiKeys.length === 0 ? (
             <p className="rounded-md border border-dashed p-4 text-xs text-muted-foreground">
               {t("No keys yet. This provider cannot be used until one is added.")}
@@ -198,12 +200,7 @@ export function ApiKeysDialog({
                   key={key.id}
                   apiKey={key}
                   isActive={key.id === active?.id}
-                  onDelete={() =>
-                    deleteKey.mutate(key.id, {
-                      onError: (error: Error) =>
-                        toast.error(error.message || "Failed to remove the key")
-                    })
-                  }
+                  onDelete={()=>remove(key)}
                   deleting={deleteKey.isPending}
                 />
               ))}
@@ -211,6 +208,7 @@ export function ApiKeysDialog({
           )}
         </div>
 
+{removing&&<Confirm title={t("Remove this key")} description={provider.name+" · "+removing.masked} action={t("Delete")} onClose={()=>remove(undefined)} onConfirm={()=>deleteKey.mutate(removing.id,{onError:e=>toast.error(String(e))})}/>}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t("Done")}

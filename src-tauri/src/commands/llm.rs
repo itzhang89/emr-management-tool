@@ -30,6 +30,7 @@ pub async fn create_llm_provider(request: CreateLlmProviderRequest) -> AppResult
         &pool,
         &request.name,
         request.protocol.unwrap_or(LlmProtocol::Openai),
+        request.base_url.as_deref(),
     )
     .await
 }

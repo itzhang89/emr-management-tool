@@ -1329,6 +1329,7 @@ pub struct LlmProvider {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateLlmProviderRequest {
+    pub base_url: Option<String>,
     pub name: String,
     pub protocol: Option<LlmProtocol>,
 }

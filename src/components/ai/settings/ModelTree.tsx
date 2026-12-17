@@ -1,3 +1,7 @@
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Input } from "@/components/ui/input";
+import { Choice, Confirm } from "../Controls";
+import { Ellipsis, Copy } from "lucide-react";
 import { useState } from "react";
 import {
   AudioLines,
@@ -58,7 +62,15 @@ export function ModelTree({
   syncing: boolean;
 }) {
   const t = useT();
-  const grouped = groupBySeries(models);
+  const [query, search] = useState(""),
+    [kind, filter] = useState("all");
+  const grouped = groupBySeries(
+    models.filter(
+      (m) =>
+        (kind === "all" || m.modelType === kind) &&
+        [m.modelId, m.series, m.displayName].join(" ").toLowerCase().includes(query.toLowerCase().trim())
+    )
+  );
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   const toggleGroup = (group: string) => {
@@ -74,19 +86,13 @@ export function ModelTree({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3 rounded-xl border bg-card p-3">
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-medium">{t("Models")}</p>
         <div className="flex gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onSyncModels}
-                disabled={!canSync || syncing}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={onSyncModels} disabled={!canSync || syncing}>
                 <RefreshCw className={cn("mr-1.5 size-3.5", syncing && "animate-spin")} />
                 {syncing ? t("Fetching...") : t("Fetch model list")}
               </Button>
@@ -97,18 +103,30 @@ export function ModelTree({
                 : t("Add an API address and key to this provider first")}
             </TooltipContent>
           </Tooltip>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onAddModel}
-            aria-label={t("Add model")}
-          >
+          <Button type="button" variant="ghost" size="sm" onClick={onAddModel} aria-label={t("Add model")}>
             <Plus className="size-3.5" />
           </Button>
         </div>
       </div>
 
+      {models.length > 0 && (
+        <div className="flex gap-2">
+          <Input
+            className="h-8 flex-1"
+            placeholder={t("Filter by model id or series")}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <Choice
+            className="h-8 w-32 text-xs"
+            label={t("Model type")}
+            options={{ all: t("All"), ...Object.fromEntries(models.map((m) => [m.modelType, m.modelType])) }}
+            value={kind}
+            onChange={filter}
+          />
+        </div>
+      )}
+      {models.length > 0 && !grouped.length && <p className="text-xs text-muted-foreground">{t("Nothing matches.")}</p>}
       {models.length === 0 ? (
         <p className="rounded-md border border-dashed p-4 text-xs text-muted-foreground">
           {t("No models yet. Fetch the list this provider offers, or add one by name.")}
@@ -153,10 +171,12 @@ export function ModelTree({
 function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
   const t = useT();
   const updateModel = useUpdateLlmModel();
+  const [confirm, ask] = useState(false);
+  const [menu, open] = useState(false);
   const deleteModel = useDeleteLlmModel();
 
   return (
-    <div className="flex items-center gap-2 py-1.5 pl-9 pr-2">
+    <div className="flex items-center gap-2 py-1 pl-5 pr-2 hover:bg-muted/50">
       <span className="min-w-0 flex-1 truncate font-mono text-xs">{model.modelId}</span>
       {model.displayName && (
         <span className="hidden truncate text-xs text-muted-foreground sm:block">{model.displayName}</span>
@@ -173,6 +193,9 @@ function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
         ))}
       </span>
 
+      <span className="text-xs tabular-nums text-muted-foreground" title={t("Context window")}>
+        {model.contextWindow?.toLocaleString() ?? "—"}
+      </span>
       {model.isDefault ? (
         <Badge variant="secondary" className="shrink-0 text-[10px]">
           {t("Default")}
@@ -191,10 +214,7 @@ function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
                 updateModel.mutate(
                   { id: model.id, isDefault: true },
                   {
-                    onSuccess: () =>
-                      toast.success(
-                        t("{model} is now the default", { model: model.modelId })
-                      ),
+                    onSuccess: () => toast.success(t("{model} is now the default", { model: model.modelId })),
                     onError: (error: Error) => toast.error(error.message || "Failed to set the default")
                   }
                 )
@@ -207,42 +227,60 @@ function ModelRow({ model, onEdit }: { model: LlmModel; onEdit: () => void }) {
         </Tooltip>
       )}
 
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 shrink-0"
-            aria-label={t("Edit {model}", { model: model.modelId })}
-            onClick={onEdit}
-          >
-            <Settings2 className="size-3.5" />
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-7"
+        aria-label={t("Edit {model}", { model: model.modelId })}
+        onClick={onEdit}
+      >
+        <Settings2 />
+      </Button>
+      <Popover open={menu} onOpenChange={open}>
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label={t("More")} className="size-7">
+            <Ellipsis />
           </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t("Edit capabilities and token limits")}</TooltipContent>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="grid w-48 p-1">
           <Button
-            type="button"
+            size="sm"
             variant="ghost"
-            size="icon"
-            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-            aria-label={t("Remove {model}", { model: model.modelId })}
-            disabled={deleteModel.isPending}
-            onClick={() =>
-              deleteModel.mutate(model.id, {
-                onError: (error: Error) => toast.error(error.message || "Failed to remove the model")
-              })
-            }
+            className="justify-start"
+            onClick={() => {
+              open(false);
+              navigator.clipboard.writeText(model.modelId).then(
+                () => toast.success(t("Copied to clipboard")),
+                () => toast.error(t("Copy failed"))
+              );
+            }}
           >
-            <Trash2 className="size-3.5" />
+            <Copy />
+            {t("Copy model ID")}
           </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t("Remove from this provider")}</TooltipContent>
-      </Tooltip>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="justify-start text-destructive"
+            onClick={() => {
+              open(false);
+              ask(true);
+            }}
+          >
+            <Trash2 />
+            {t("Remove from this provider")}
+          </Button>
+        </PopoverContent>
+      </Popover>
+      {confirm && (
+        <Confirm
+          title={t("Remove from this provider")}
+          description={model.modelId}
+          action={t("Delete")}
+          onClose={() => ask(false)}
+          onConfirm={() => deleteModel.mutate(model.id, { onError: (e) => toast.error(String(e)) })}
+        />
+      )}
     </div>
   );
 }

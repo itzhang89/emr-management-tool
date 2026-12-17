@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LoaderCircle, Trash2 } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,13 +17,10 @@ import { ProviderFormDialog } from "@/components/ai/settings/ProviderFormDialog"
 import { ProviderList } from "@/components/ai/settings/ProviderList";
 import { SyncModelsDialog } from "@/components/ai/settings/SyncModelsDialog";
 import { useT } from "@/i18n";
-import { useDeleteAllChatSessions } from "@/hooks/useChat";
-import {
-  useDeleteLlmProvider,
-  useLlmProviders,
-  useSyncLlmModels,
-  useUpdateLlmProvider
-} from "@/hooks/useLlmConfig";
+import { useDiscardChanges } from "@/components/layout/DiscardChanges";
+import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { useDeleteLlmProvider, useLlmProviders, useSyncLlmModels } from "@/hooks/useLlmConfig";
 import type { LlmModel, LlmModelCandidate, LlmProvider } from "@/types/domain";
 
 /**
@@ -40,24 +37,31 @@ import type { LlmModel, LlmModelCandidate, LlmProvider } from "@/types/domain";
  * case is pasting a key into a row that already knows the right address.
  */
 export function LlmSettingsPanel({
+  onDirty,
   preselectProviderId,
   onPreselectHandled
 }: {
   /** A provider the Chat tab wants selected (the one behind an errored reply). */
+  onDirty?: (v: boolean) => void;
   preselectProviderId?: string | null;
   /** Called once the preselection is applied, so the parent can clear it. */
   onPreselectHandled?: () => void;
 }) {
   const t = useT();
   const providers = useLlmProviders();
-  const updateProvider = useUpdateLlmProvider();
+  const [dirty, setDirty] = useState(false);
+  const [picker, pick] = useState(false);
+  const { requestLeave, dialog } = useDiscardChanges();
+  useWorkspaceDraft(dirty);
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
   const deleteProvider = useDeleteLlmProvider();
   const syncModels = useSyncLlmModels();
 
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
-  const [providerDialog, setProviderDialog] = useState<{ duplicateOf: LlmProvider | null } | null>(
-    null
-  );
+  const [providerDialog, setProviderDialog] = useState<{ duplicateOf: LlmProvider | null } | null>(null);
   const [modelDialog, setModelDialog] = useState<{ model: LlmModel | null } | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   const [candidates, setCandidates] = useState<LlmModelCandidate[]>([]);
@@ -129,34 +133,53 @@ export function LlmSettingsPanel({
     );
   }
 
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden">
-      <div className="grid min-h-0 min-w-0 flex-1 gap-6 overflow-hidden lg:grid-cols-[minmax(180px,20%)_minmax(0,1fr)]">
-        <ProviderList
-          providers={providerList}
-          selectedId={selected?.id ?? null}
-          onSelect={setSelectedProviderId}
-          onAdd={() => setProviderDialog({ duplicateOf: null })}
-          onDuplicate={(provider) => setProviderDialog({ duplicateOf: provider })}
-          onDelete={(provider) => setDeleteTarget(provider)}
-        />
+  const providerPicker = (
+    <ProviderList
+      providers={providerList}
+      selectedId={selected?.id ?? null}
+      onSelect={(id) => {
+        pick(false);
+        if (id !== selected?.id) requestLeave(dirty, () => setSelectedProviderId(id));
+      }}
+      onAdd={() => {
+        pick(false);
+        setProviderDialog({ duplicateOf: null });
+      }}
+      onDuplicate={(provider) => setProviderDialog({ duplicateOf: provider })}
+      onDelete={(provider) => setDeleteTarget(provider)}
+    />
+  );
 
-        <div className="min-h-0 min-w-0 space-y-4 overflow-y-auto">
+  return (
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 @[750px]:grid @[750px]:grid-cols-[200px_minmax(0,1fr)]">
+        <div className="hidden min-h-0 flex-col rounded-xl border bg-card p-2 @[750px]:flex [&>div]:flex-1">
+          {providerPicker}
+        </div>
+        <Popover open={picker} onOpenChange={pick}>
+          <PopoverTrigger asChild>
+            <Button variant="outline" className="justify-between @[750px]:hidden">
+              {selected?.name ?? t("Providers")} ▾
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="flex h-96 flex-col p-2 [&>div]:flex-1">{providerPicker}</PopoverContent>
+        </Popover>
+        <div className="workspace-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto">
           {!selected ? (
             <p className="text-sm text-muted-foreground">
               {t("Add a provider to configure its API address and models.")}
             </p>
           ) : (
             <>
-
-              <ProviderCard provider={selected} />
+              <ProviderCard key={selected.id} onDirty={setDirty} provider={selected} />
 
               <ModelTree
+                key={selected.id}
                 models={selected.models}
                 onAddModel={() => setModelDialog({ model: null })}
                 onEditModel={(model) => setModelDialog({ model })}
                 onSyncModels={startSync}
-                canSync={selected.apiKeys.length > 0 && selected.baseUrl.length > 0}
+                canSync={!dirty && selected.apiKeys.length > 0 && selected.baseUrl.length > 0}
                 syncing={syncModels.isPending}
               />
             </>
@@ -168,7 +191,7 @@ export function LlmSettingsPanel({
         duplicateOf={providerDialog?.duplicateOf ?? null}
         open={providerDialog !== null}
         onOpenChange={(open) => !open && setProviderDialog(null)}
-        onCreated={setSelectedProviderId}
+        onCreated={(id) => requestLeave(dirty, () => setSelectedProviderId(id))}
       />
 
       {selected && (
@@ -194,93 +217,23 @@ export function LlmSettingsPanel({
           <DialogHeader>
             <DialogTitle>{t("Delete provider?")}</DialogTitle>
             <DialogDescription>
-              {t("This removes")}{" "}
-              <span className="font-medium text-foreground">{deleteTarget?.name}</span>
+              {t("This removes")} <span className="font-medium text-foreground">{deleteTarget?.name}</span>
               {t(", its models, and its stored API keys from this app. This cannot be undone.")}
-              {deleteTarget?.builtIn
-                ? ` ${t("A deleted preset is not restored on the next start.")}`
-                : ""}
+              {deleteTarget?.builtIn ? ` ${t("A deleted preset is not restored on the next start.")}` : ""}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
               {t("Cancel")}
             </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deleteProvider.isPending}
-              onClick={confirmDelete}
-            >
+            <Button type="button" variant="destructive" disabled={deleteProvider.isPending} onClick={confirmDelete}>
               {t("Delete")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <StoredConversations />
-    </div>
-  );
-}
-
-/**
- * Conversation history lives in the local SQLite database, and tool output means
- * that includes log excerpts. This is the one action that clears all of it, kept
- * next to the provider config because that is where a user thinking about what
- * this feature stores and sends will look.
- */
-function StoredConversations() {
-  const t = useT();
-  const deleteAll = useDeleteAllChatSessions();
-  const [confirming, setConfirming] = useState(false);
-
-  return (
-    <div className="shrink-0 space-y-2 border-t pt-4">
-      <p className="text-sm font-medium">{t("Stored conversations")}</p>
-      <p className="text-xs text-muted-foreground">
-        {t("Chat history is saved locally, including any log excerpts tools returned. Assistants are presets and are kept.")}
-      </p>
-      <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(true)}>
-        <Trash2 className="mr-1.5 size-3.5" />
-        {t("Clear all conversations")}
-      </Button>
-
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("Clear all conversations?")}</DialogTitle>
-            <DialogDescription>
-              {t("This permanently removes every chat session and message from this app, including stored log excerpts. Your assistants and provider settings are kept. This cannot be undone.")}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
-              {t("Cancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deleteAll.isPending}
-              onClick={() =>
-                deleteAll.mutate(undefined, {
-                  onSuccess: (removed) => {
-                    toast.success(
-                      removed === 1
-                        ? t("1 conversation cleared")
-                        : t("{count} conversations cleared", { count: removed })
-                    );
-                    setConfirming(false);
-                  },
-                  onError: (error: Error) =>
-                    toast.error(error.message || "Failed to clear conversations")
-                })
-              }
-            >
-              {t("Clear all")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {dialog}
     </div>
   );
 }

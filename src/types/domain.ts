@@ -920,6 +920,7 @@ export interface LlmProvider {
 }
 
 export interface CreateLlmProviderRequest {
+  baseUrl?: string;
   name: string;
   protocol?: LlmProtocol;
 }

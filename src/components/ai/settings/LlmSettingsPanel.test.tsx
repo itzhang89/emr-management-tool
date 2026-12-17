@@ -1,3 +1,4 @@
+import {StoredConversations} from "./StoredConversations"
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -142,12 +143,12 @@ function preset(overrides: Partial<LlmProvider> = {}): LlmProvider {
   };
 }
 
-function renderPanel() {
+function renderPanel(local=false) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <LlmSettingsPanel />
+        {local?<StoredConversations/>:<LlmSettingsPanel/>}
       </TooltipProvider>
     </QueryClientProvider>
   );
@@ -190,7 +191,7 @@ describe("LlmSettingsPanel", () => {
     expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
   });
 
-  it("saves the address when the field loses focus, with no Save button", async () => {
+  it("keeps changes on blur until explicitly saved", async () => {
     const user = userEvent.setup();
     renderPanel();
 
@@ -198,6 +199,8 @@ describe("LlmSettingsPanel", () => {
     await user.clear(urlField);
     await user.type(urlField, "https://gateway.example/v1");
     await user.tab();
+ expect(updateLlmProvider).not.toHaveBeenCalled();
+ await user.click(screen.getByRole("button",{name:"Save"}));
 
     await waitFor(() =>
       expect(updateLlmProvider).toHaveBeenCalledWith({
@@ -205,17 +208,17 @@ describe("LlmSettingsPanel", () => {
         baseUrl: "https://gateway.example/v1"
       })
     );
-    // Committing on blur is the whole point — there is no button to press.
+
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
 
-  it("saves the address on Enter without leaving the field", async () => {
+  it("saves the address with the workspace shortcut", async () => {
     const user = userEvent.setup();
     renderPanel();
 
     const urlField = await screen.findByLabelText(/api address/i);
     await user.clear(urlField);
-    await user.type(urlField, "https://gateway.example/v1{Enter}");
+    await user.type(urlField, "https://gateway.example/v1{Control>}s{/Control}");
 
     await waitFor(() =>
       expect(updateLlmProvider).toHaveBeenCalledWith({
@@ -225,7 +228,7 @@ describe("LlmSettingsPanel", () => {
     );
   });
 
-  it("reverts the field and reports the error when a commit is rejected", async () => {
+  it("retains edits when saving fails", async () => {
     const user = userEvent.setup();
     updateLlmProvider.mockRejectedValue(new Error("API address must start with http://"));
     renderPanel();
@@ -234,11 +237,9 @@ describe("LlmSettingsPanel", () => {
     await user.clear(urlField);
     await user.type(urlField, "gateway.example{Enter}");
 
-    // Without a Save button, a rejected value must not stay on screen looking
-    // stored.
-    await waitFor(() =>
-      expect(urlField).toHaveValue("https://generativelanguage.googleapis.com/v1beta")
-    );
+await user.click(screen.getByRole("button",{name:"Save"}));
+await waitFor(()=>expect(updateLlmProvider).toHaveBeenCalled())
+expect(urlField).toHaveValue("gateway.example")
   });
 
   it("leaves the stored value alone when a field is edited and escaped", async () => {
@@ -270,6 +271,7 @@ describe("LlmSettingsPanel", () => {
 
     await user.click(await screen.findByRole("combobox", { name: "Protocol" }));
     await user.click(screen.getByRole("option", { name: "Anthropic" }));
+ await user.click(screen.getByRole("button",{name:"Save"}));
 
     await waitFor(() =>
       expect(updateLlmProvider).toHaveBeenCalledWith({
@@ -286,6 +288,7 @@ describe("LlmSettingsPanel", () => {
 
     await user.click(await screen.findByRole("combobox", { name: "Protocol" }));
     await user.click(screen.getByRole("option", { name: "OpenAI" }));
+ await user.click(screen.getByRole("button",{name:"Save"}));
 
     await waitFor(() =>
       expect(updateLlmProvider).toHaveBeenCalledWith({ id: "prov-1", protocol: "openai" })
@@ -649,7 +652,7 @@ describe("LlmSettingsPanel", () => {
   it("clears stored conversations after confirming", async () => {
     const user = userEvent.setup();
     deleteAllChatSessions.mockResolvedValue(3);
-    renderPanel();
+    renderPanel(true);
 
     await user.click(await screen.findByRole("button", { name: /clear all conversations/i }));
 
