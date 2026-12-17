@@ -1,5 +1,5 @@
 import { Copy, Edit2, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PersistMount } from "@/components/layout/PersistMount";
 import { AccountTemplateVariablesEditor } from "@/components/templates/AccountTemplateVariablesEditor";
@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
+import { isImeComposing } from "@/lib/keyboardShortcut";
 import { useT } from "@/i18n";
 import { useCreateTemplate, useDeleteTemplate, useDuplicateTemplate, useTemplates, useUpdateTemplate } from "@/hooks/useTemplates";
 import { ApplicationConfigTemplatesPage } from "@/pages/ApplicationConfigTemplatesPage";
@@ -31,10 +32,31 @@ function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?
   const [tab, setTab] = useState(initial === "resources" ? "resources" : "appConfig");
   const [variablesDirty, setVariablesDirty] = useState(false);
   const [editing, setEditing] = useState(initial === "create");
+  const tabList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editing) return;
+    const cycle = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Tab" || event.defaultPrevented || isImeComposing(event) ||
+        event.metaKey || event.ctrlKey || event.altKey ||
+        document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')
+      ) return;
+      const tabs = Array.from(tabList.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+      const index = tabs.findIndex(button => button.dataset.state === "active");
+      if (index < 0) return;
+      event.preventDefault();
+      // Radix activates the focused trigger and keeps focus out of hidden panels.
+      if (!event.repeat) tabs[(index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length].focus();
+    };
+    window.addEventListener("keydown", cycle);
+    return () => window.removeEventListener("keydown", cycle);
+  }, [editing]);
+
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
       {!editing && (
         <TabsList
+          ref={tabList}
           aria-label={t("Templates")}
           className="h-10 w-full shrink-0 justify-start gap-6 rounded-none border-b bg-transparent p-0"
         >
@@ -51,6 +73,7 @@ function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?
               {label}
             </TabsTrigger>
           ))}
+          <span className="ml-auto text-xs font-normal text-muted-foreground">{t("Tab / Shift+Tab · Switch tabs")}</span>
         </TabsList>
       )}
       <TabsContent value="appConfig" forceMount hidden={tab !== "appConfig"} className="mt-0 min-h-0 flex-1">

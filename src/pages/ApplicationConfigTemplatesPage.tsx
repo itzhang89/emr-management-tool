@@ -151,30 +151,36 @@ function AccountTemplatesPanel({
     return (template.scope ?? "private") === filter;
   });
 
+  const selectedIndex = items.findIndex(item => item.id === selectedId);
   useEffect(() => {
-    if (!embedded || editing) return;
+    if (editing || !items.length) return;
     const handleKey = (event: KeyboardEvent) => {
+      const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
       if (
-        event.defaultPrevented ||
-        isImeComposing(event) ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.shiftKey ||
-        (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
-        event.target !== document.body ||
-        table.current?.closest("[hidden]") ||
-        document.querySelector('[role="dialog"]')
-      )
+        (!arrow && event.key !== "Enter" && event.key.toLowerCase() !== "e") ||
+        event.defaultPrevented || isImeComposing(event) ||
+        event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        !table.current || table.current.closest("[hidden]") ||
+        document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')
+      ) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('textarea,[contenteditable="true"],[role="combobox"],input') &&
+          !(arrow && target.matches('input[type="search"]'))) return;
+      if (!arrow) {
+        if (selectedIndex < 0 || (event.key === "Enter" && target?.closest('button:not([role="tab"]),a'))) return;
+        event.preventDefault();
+        if (!event.repeat) setEditing({ template: items[selectedIndex] });
         return;
-      const row = table.current?.querySelector<HTMLTableRowElement>('tbody tr[tabindex="0"]');
-      if (!row) return;
+      }
       event.preventDefault();
-      row.focus();
+      const next = selectedIndex < 0 ? 0 : selectedIndex + (event.key === "ArrowDown" ? 1 : -1);
+      const row = table.current.tBodies[0]?.rows[Math.max(0, Math.min(next, items.length - 1))];
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView?.({ block: "nearest" });
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [embedded, editing]);
+  }, [editing, items, selectedIndex]);
 
   const [exporting, setExporting] = useState<JobConfigTemplate>();
 
@@ -266,7 +272,7 @@ function AccountTemplatesPanel({
                 return (
                   <TableRow
                     key={template.id}
-                    tabIndex={(items.some((item) => item.id === selectedId) ? template.id === selectedId : index === 0) ? 0 : -1}
+                    tabIndex={index === Math.max(0, selectedIndex) ? 0 : -1}
                     className={cn(
                       "scroll-mt-10 hover:bg-primary/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                       selectedId === template.id && "bg-primary/10"
@@ -274,18 +280,6 @@ function AccountTemplatesPanel({
                     onFocus={() => select(template.id)}
                     onClick={(event) => {
                       if (!(event.target as Element).closest("button")) event.currentTarget.focus();
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
-                      if (event.key === "Enter") setEditing({ template });
-                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-                      event.preventDefault();
-                      const row =
-                        event.key === "ArrowUp" ? event.currentTarget.previousElementSibling : event.currentTarget.nextElementSibling;
-                      if (row instanceof HTMLElement) {
-                        row.focus();
-                        row.scrollIntoView?.({ block: "nearest" });
-                      }
                     }}
                   >
                     <TableCell>
@@ -419,7 +413,7 @@ function AccountTemplatesPanel({
           </Table>
           <div className="flex justify-between border-t bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
             <span>{t("{count} templates", { count: items.length })}</span>
-            <span>{t("↑↓ Select · Enter Edit")}</span>
+            <span>{t("↑↓ Select · Enter / E Edit")}</span>
           </div>
         </div>
       </div>
@@ -568,6 +562,11 @@ function JobConfigTemplateEditor({
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event) ||
         document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')) return;
+      if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        if (!event.repeat) cancel();
+        return;
+      }
       if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey && (preview || !blocked)) {
         event.preventDefault();
         if (!event.repeat) changeView(preview ? "json" : "preview");
@@ -607,7 +606,7 @@ function JobConfigTemplateEditor({
             <TabsTrigger className="h-7 text-table" value="preview" disabled={blocked}>{t("Rendered preview")}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button variant="outline" size="sm" onClick={cancel}>
+        <Button variant="outline" size="sm" onClick={cancel} aria-keyshortcuts="Escape" title="Esc">
           {t("Cancel")}
         </Button>
         <Button size="sm" disabled={saving || blocked || !name.trim()} title={formatModShortcut("S")} onClick={save}>

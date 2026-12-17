@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { tauriClient } from "@/services/tauriClient";
 import { saveTextFile } from "@/services/fileDownload";
+import { TemplatesPage } from "@/pages/TemplatesPage";
 import { ApplicationConfigTemplatesPage } from "@/pages/ApplicationConfigTemplatesPage";
 import { defaultExamplePayload } from "@/services/jobConfigExamples";
 import type { JobConfigTemplate } from "@/types/domain";
@@ -39,6 +40,10 @@ vi.mock("@/services/fileDownload", () => ({
 }));
 
 vi.mock("@/hooks/useTemplates", () => ({
+  useCreateTemplate: () => ({}),
+  useUpdateTemplate: () => ({}),
+  useDeleteTemplate: () => ({}),
+  useDuplicateTemplate: () => ({}),
   useTemplates: () => ({
     data: {
       resourceTemplates: [{ id: "tiny", name: "Tiny", resources: { driverCores: 1, driverMemory: "1g", executorCores: 1, executorMemory: "2g", executorInstances: 2 }, builtIn: true, createdAt: "", updatedAt: "" }]
@@ -60,6 +65,7 @@ vi.mock("@/hooks/useAwsSettings", () => ({
 }));
 
 vi.mock("@/hooks/useAccountTemplateVariables", () => ({
+  useSaveAccountTemplateVariables: () => ({}),
   useAccountTemplateVariables: (accountId?: string) => ({
     data: accountId === "active-account" ? { ACCOUNT_BUCKET: { value: "example-bucket" } } : undefined
   })
@@ -100,6 +106,51 @@ describe("ApplicationConfigTemplatesPage", () => {
       </QueryClientProvider>
     );
   }
+
+  it("cycles template tabs in both directions and scopes selection and editing to the active panel", async () => {
+    const user = userEvent.setup();
+    listTemplates.mockReturnValue([example, { ...example, id: "other", name: "Other" }]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider><TemplatesPage /></TooltipProvider>
+      </QueryClientProvider>
+    );
+    const active = () => screen.getByRole("tab", { selected: true });
+    await user.tab({ shift: true });
+    expect(active()).toHaveTextContent("Account Variables");
+    await user.tab({ shift: true });
+    expect(active()).toHaveTextContent("Resource Templates");
+    await user.keyboard("{ArrowDown}e");
+    expect(active()).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(active()).toHaveTextContent("Application Config");
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("row", { name: /example/ })).toHaveFocus();
+    await user.keyboard("{ArrowDown}e");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Other");
+    await user.tab();
+    expect(screen.getByRole("tab", { name: "Rendered preview" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Edit Other" })).toBeVisible();
+    await user.keyboard("{ArrowUp}");
+    await user.tab();
+    await user.tab({ shift: true });
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "-draft");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByDisplayValue("example-draft")).toBeInTheDocument();
+  });
+
+  it("selects the first filtered template on ArrowDown without stealing typed e", async () => {
+    const user = userEvent.setup();
+    listTemplates.mockReturnValue([example, { ...example, id: "other", name: "Other" }]);
+    renderPage();
+    await user.type(screen.getByRole("searchbox"), "other");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("row", { name: /Other/ })).toHaveFocus();
+  });
 
   it("lists application config templates", () => {
     renderPage();
