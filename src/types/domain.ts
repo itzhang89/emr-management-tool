@@ -792,6 +792,7 @@ export interface McpAuditEntry {
 
 /** Match rules for a remediation runbook. */
 export interface RunbookMatch {
+  accountIds?: string[];
   jobNameRegex?: string | null;
   errorContains?: string | null;
   currentStatusPrefix?: string | null;
@@ -817,6 +818,7 @@ export interface RemediationRunbook {
 }
 
 export interface RemediationRunbookInput {
+  allAccounts?: boolean;
   name: string;
   enabled?: boolean;
   approved?: boolean;

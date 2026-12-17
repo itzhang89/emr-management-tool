@@ -295,6 +295,8 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     mcpStatus: () => call<McpStatus>("mcp_status"),
     listMcpAuditEntries: (limit?: number) => call<McpAuditEntry[]>("list_mcp_audit_entries", { limit }),
     listMcpTools: () => call<McpToolInfo[]>("list_mcp_tools"),
+    testRemediationRule: (request: { matchRules: RemediationRunbookInput["matchRules"]; context: Record<string,string>; accountId?: string }) =>
+      call<(boolean | null)[]>("test_remediation_rule",request),
     listRemediationRunbooks: () => call<RemediationRunbook[]>("list_remediation_runbooks"),
     createRemediationRunbook: (request: RemediationRunbookInput) =>
       call<RemediationRunbook>("create_remediation_runbook", request),

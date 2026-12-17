@@ -80,7 +80,7 @@ describe("EMR analysis follow-ups", () => {
     expect("axb_20261216").not.toMatch(new RegExp(draft.matchRules.jobNameRegex!));
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <RunbooksPanel initial={{ draft }} />
+        <RunbooksPanel accountId="a" initial={{ draft }} />
       </QueryClientProvider>
     );
     expect(await screen.findByDisplayValue("OOMKilled")).toBeInTheDocument();
@@ -89,6 +89,7 @@ describe("EMR analysis follow-ups", () => {
     await waitFor(() =>
       expect(tauriClient.createRemediationRunbook).toHaveBeenCalledWith(
         expect.objectContaining({
+          matchRules: expect.objectContaining({ accountIds: ["a"] }),
           approved: false,
           enabled: false,
           actions: [{ type: "advise", message: "Inspect memory" }]

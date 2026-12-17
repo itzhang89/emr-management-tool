@@ -5,12 +5,15 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 
-use crate::error::{AppError, AppResult};
 use crate::db::parse_timestamp;
+use crate::error::{AppError, AppResult};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunbookMatch {
+    // Absent on legacy rules. An empty collection must never widen the scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_ids: Option<Vec<String>>,
     #[serde(default)]
     pub job_name_regex: Option<String>,
     #[serde(default)]
@@ -21,10 +24,12 @@ pub struct RunbookMatch {
     pub project_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum RunbookAction {
-    Advise { message: String },
+    Advise {
+        message: String,
+    },
     /// When the parent runbook is `approved`, Chat may auto-call start_job_run.
     /// When not approved, match_runbooks only surfaces advise actions.
     RerunEmrJob,
@@ -50,6 +55,8 @@ pub struct RemediationRunbook {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemediationRunbookInput {
+    #[serde(default)]
+    pub all_accounts: bool,
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -123,6 +130,7 @@ async fn seed_examples(pool: &SqlitePool) -> AppResult<()> {
             approved: false,
             priority: 10,
             match_rules: RunbookMatch {
+                account_ids: None,
                 job_name_regex: None,
                 error_contains: None,
                 current_status_prefix: Some("consecutive failures".into()),
@@ -144,6 +152,7 @@ async fn seed_examples(pool: &SqlitePool) -> AppResult<()> {
             approved: false,
             priority: 20,
             match_rules: RunbookMatch {
+                account_ids: None,
                 job_name_regex: Some("_streaming$".into()),
                 error_contains: None,
                 current_status_prefix: Some("streaming job is failed".into()),
@@ -162,6 +171,7 @@ async fn seed_examples(pool: &SqlitePool) -> AppResult<()> {
             approved: false,
             priority: 30,
             match_rules: RunbookMatch {
+                account_ids: None,
                 job_name_regex: None,
                 error_contains: Some("lag".into()),
                 current_status_prefix: None,
@@ -272,6 +282,7 @@ pub async fn delete_runbook(pool: &SqlitePool, id: &str) -> AppResult<()> {
 
 pub async fn match_runbooks(
     pool: &SqlitePool,
+    account_id: Option<&str>,
     context: &MatchRunbooksContext,
 ) -> AppResult<Vec<MatchedRunbook>> {
     let mut matched = Vec::new();
@@ -279,7 +290,7 @@ pub async fn match_runbooks(
         if !runbook.enabled {
             continue;
         }
-        if !rules_match(&runbook.match_rules, context) {
+        if !rules_match(&runbook.match_rules, account_id, context) {
             continue;
         }
         let advice = runbook
@@ -304,42 +315,75 @@ pub async fn match_runbooks(
     Ok(matched)
 }
 
-fn rules_match(rules: &RunbookMatch, context: &MatchRunbooksContext) -> bool {
-    let mut any_rule = false;
-    if let Some(prefix) = rules.current_status_prefix.as_deref() {
-        any_rule = true;
-        let status = context.current_status.as_deref().unwrap_or("");
-        if !status.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()) {
-            return false;
+pub fn validate_match(rules: &RunbookMatch) -> AppResult<()> {
+    let mut fields = [
+        rules.current_status_prefix.as_deref(),
+        rules.error_contains.as_deref(),
+        rules.project_name.as_deref(),
+        rules.job_name_regex.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .peekable();
+    if fields.peek().is_none() || fields.any(|v| v.trim().is_empty()) {
+        return Err(AppError::validation(
+            "Enter at least one non-empty match condition.",
+        ));
+    }
+    if let Some(pattern) = &rules.job_name_regex {
+        regex::Regex::new(pattern).map_err(|e| AppError::validation(e.to_string()))?;
+    }
+    if let Some(ids) = &rules.account_ids {
+        if ids.is_empty() || ids.iter().any(|s| s.trim().is_empty()) {
+            return Err(AppError::validation("Select an AWS account."));
         }
     }
-    if let Some(needle) = rules.error_contains.as_deref() {
-        any_rule = true;
-        let hay = context.error_summary.as_deref().unwrap_or("");
-        if !hay.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()) {
-            return false;
-        }
-    }
-    if let Some(project) = rules.project_name.as_deref() {
-        any_rule = true;
-        if context.project_name.as_deref() != Some(project) {
-            return false;
-        }
-    }
-    if let Some(pattern) = rules.job_name_regex.as_deref() {
-        any_rule = true;
-        let name = context.job_name.as_deref().unwrap_or("");
-        match regex::Regex::new(pattern) {
-            Ok(re) => {
-                if !re.is_match(name) {
-                    return false;
-                }
-            }
-            Err(_) => return false,
-        }
-    }
-    // An empty match object would match everything — refuse that as too broad.
-    any_rule
+    Ok(())
+}
+
+pub fn checks(
+    rules: &RunbookMatch,
+    account_id: Option<&str>,
+    context: &MatchRunbooksContext,
+) -> [Option<bool>; 5] {
+    [
+        rules
+            .account_ids
+            .as_ref()
+            .map(|ids| account_id.is_some_and(|id| ids.iter().any(|s| s == id))),
+        rules.current_status_prefix.as_ref().map(|p| {
+            context
+                .current_status
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .starts_with(&p.to_ascii_lowercase())
+        }),
+        rules.error_contains.as_ref().map(|s| {
+            context
+                .error_summary
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .contains(&s.to_ascii_lowercase())
+        }),
+        rules
+            .project_name
+            .as_ref()
+            .map(|p| context.project_name.as_ref() == Some(p)),
+        rules.job_name_regex.as_ref().map(|p| {
+            regex::Regex::new(p)
+                .is_ok_and(|re| re.is_match(context.job_name.as_deref().unwrap_or("")))
+        }),
+    ]
+}
+fn rules_match(
+    rules: &RunbookMatch,
+    account_id: Option<&str>,
+    context: &MatchRunbooksContext,
+) -> bool {
+    let results = checks(rules, account_id, context);
+    results[1..].iter().any(Option::is_some) && results.into_iter().flatten().all(|ok| ok)
 }
 
 fn row_to_runbook(row: sqlx::sqlite::SqliteRow) -> AppResult<RemediationRunbook> {
@@ -382,6 +426,7 @@ mod tests {
         let pool = pool().await;
         let matched = match_runbooks(
             &pool,
+            None,
             &MatchRunbooksContext {
                 job_name: Some("sales__load".into()),
                 current_status: Some("consecutive failures 2".into()),
@@ -394,7 +439,9 @@ mod tests {
         .await
         .unwrap();
         assert!(!matched.is_empty());
-        assert!(matched.iter().any(|item| item.runbook.id == "rb-consecutive-failures"));
+        assert!(matched
+            .iter()
+            .any(|item| item.runbook.id == "rb-consecutive-failures"));
         assert!(!matched[0].would_auto_rerun);
     }
 
@@ -410,6 +457,7 @@ mod tests {
         update_runbook(&pool, &runbook).await.unwrap();
         let matched = match_runbooks(
             &pool,
+            None,
             &MatchRunbooksContext {
                 current_status: Some("consecutive failures N times".into()),
                 job_name: None,
@@ -426,5 +474,27 @@ mod tests {
             .find(|item| item.runbook.id == "rb-consecutive-failures")
             .unwrap();
         assert!(hit.would_auto_rerun);
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    #[test]
+    fn legacy_is_global_but_scoped_rules_require_a_matching_account_and_a_condition() {
+        let mut rules: RunbookMatch =
+            serde_json::from_str(r#"{"currentStatusPrefix":"fail"}"#).unwrap();
+        let ctx: MatchRunbooksContext =
+            serde_json::from_str(r#"{"currentStatus":"FAILED"}"#).unwrap();
+        assert!(rules_match(&rules, Some("other"), &ctx));
+        rules.account_ids = Some(vec!["a".into(), "b".into()]);
+        assert!(rules_match(&rules, Some("b"), &ctx));
+        assert!(!rules_match(&rules, Some("c"), &ctx));
+        assert!(!rules_match(&rules, None, &ctx));
+        rules.current_status_prefix = None;
+        assert!(!rules_match(&rules, Some("a"), &ctx));
+        assert!(validate_match(&rules).is_err());
+        rules.job_name_regex = Some("(".into());
+        assert!(validate_match(&rules).is_err());
     }
 }

@@ -140,6 +140,7 @@ pub fn run() {
             commands::mcp::mcp_status,
             commands::mcp::list_mcp_audit_entries,
             commands::mcp::list_mcp_tools,
+            commands::runbooks::test_remediation_rule,
             commands::runbooks::list_remediation_runbooks,
             commands::runbooks::create_remediation_runbook,
             commands::runbooks::update_remediation_runbook,

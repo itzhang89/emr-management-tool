@@ -1,3 +1,4 @@
+import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { Copy, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Confirm } from "@/components/ai/Controls";
@@ -160,6 +161,8 @@ function AssistantSettings() {
 }
 export function AiAssistantPage(nav: JobNavigation) {
   const t = useT();
+  const [dirty, setDirty] = useState(false);
+  const { requestLeave, dialog } = useDiscardChanges();
   const [rule, setRule] = useState<RuleIntent>();
   const [tab, setTab] = useState("chat");
   const [section, setSection] = useState("providers");
@@ -176,12 +179,15 @@ export function AiAssistantPage(nav: JobNavigation) {
   return (
     <Tabs
       value={tab}
-      onValueChange={(next) => {
-        setRule(undefined);
-        setTab(next);
-      }}
+      onValueChange={(next) =>
+        requestLeave(dirty, () => {
+          setRule(undefined);
+          setTab(next);
+        })
+      }
       className="flex h-[calc(100vh-3rem)] min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
     >
+      {dialog}
       <div className="flex items-center gap-5">
         <h1 className="text-xl font-bold tracking-tight">{t("AI Assistant")}</h1>
         <TabsList className="h-9 flex-1 justify-start bg-transparent p-0">
@@ -217,10 +223,15 @@ export function AiAssistantPage(nav: JobNavigation) {
         />
       </TabsContent>
       <TabsContent value="runbooks" className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden">
-        <RunbooksPanel initial={rule} />
+        <RunbooksPanel initial={rule} accountId={nav.account?.id} onDirty={setDirty} />
       </TabsContent>
       <TabsContent value="settings" className="mt-0 min-h-0 flex-1">
-        <Tabs orientation="vertical" value={section} onValueChange={setSection} className="flex h-full gap-4">
+        <Tabs
+          orientation="vertical"
+          value={section}
+          onValueChange={(next) => requestLeave(dirty, () => setSection(next))}
+          className="flex h-full gap-4"
+        >
           <TabsList className="h-fit w-44 shrink-0 flex-col items-stretch gap-1 rounded-xl border bg-card p-2">
             {panels.map(([id, label]) => (
               <TabsTrigger

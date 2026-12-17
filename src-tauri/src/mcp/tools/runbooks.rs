@@ -72,8 +72,16 @@ impl ProposeRerunJobResult {
 
 pub async fn match_runbooks(args: &MatchRunbooksArgs) -> AppResult<Vec<MatchedRunbook>> {
     let pool = repository::pool().await?;
-    runbooks::match_runbooks(
+    let account_id = if let Some(id) = args.job_id.as_deref() {
+        repository::get_job_history(&pool, id)
+            .await?
+            .and_then(|job| job.account_id)
+    } else {
+        repository::active_aws_account(&pool).await?.map(|a| a.id)
+    };
+    let mut matches = runbooks::match_runbooks(
         &pool,
+        account_id.as_deref(),
         &MatchRunbooksContext {
             job_name: args.job_name.clone(),
             error_summary: args.error_summary.clone(),
@@ -83,7 +91,12 @@ pub async fn match_runbooks(args: &MatchRunbooksArgs) -> AppResult<Vec<MatchedRu
             job_id: args.job_id.clone(),
         },
     )
-    .await
+    .await?;
+    // Local profile identifiers are not part of an assistant's diagnosis.
+    for item in &mut matches {
+        item.runbook.match_rules.account_ids = None;
+    }
+    Ok(matches)
 }
 
 pub async fn propose_rerun_job(
@@ -91,8 +104,19 @@ pub async fn propose_rerun_job(
     args: &ProposeRerunJobArgs,
 ) -> AppResult<ProposeRerunJobResult> {
     let pool = repository::pool().await?;
+    let history = repository::get_job_history(&pool, &args.job_id).await?;
+    let Some(account_id) = history
+        .as_ref()
+        .and_then(|j| j.account_id.as_deref())
+        .filter(|id| !id.trim().is_empty())
+    else {
+        return Ok(ProposeRerunJobResult::refused(
+            "Cannot verify the original job account.",
+        ));
+    };
     let matched = runbooks::match_runbooks(
         &pool,
+        Some(account_id),
         &MatchRunbooksContext {
             job_name: args.job_name.clone(),
             error_summary: args.error_summary.clone(),
@@ -112,12 +136,13 @@ pub async fn propose_rerun_job(
         ));
     }
 
-    let history = repository::get_job_history(&pool, &args.job_id).await?;
     let request = match resolve_rerun_request(app, &args.job_id, history.as_ref()).await {
         Ok(request) => request,
         Err(message) => return Ok(ProposeRerunJobResult::refused(&message)),
     };
 
+    let mut request = request;
+    request.account_id = Some(account_id.to_owned());
     let started = emr::submit_job(app.clone(), request).await?;
     let new_job_id = started.id.clone();
     Ok(ProposeRerunJobResult {
@@ -173,14 +198,11 @@ async fn resolve_rerun_request(
     )
     .await
     .map_err(|error| {
-        format!(
-            "Failed to describe job for auto-rerun: {error}. Use Job History → Rerun instead."
-        )
+        format!("Failed to describe job for auto-rerun: {error}. Use Job History → Rerun instead.")
     })?;
 
-    start_request_from_describe(&detailed).map_err(|message| {
-        format!("{message} Use Job History → Rerun instead.")
-    })
+    start_request_from_describe(&detailed)
+        .map_err(|message| format!("{message} Use Job History → Rerun instead."))
 }
 
 /// Build a StartJobRunRequest from describe details (sparkSubmit only).
@@ -228,10 +250,7 @@ fn start_request_from_describe(job: &JobRunSummary) -> Result<StartJobRunRequest
         .unwrap_or("")
         .to_string();
 
-    let execution_role_arn = details
-        .execution_role_arn
-        .clone()
-        .unwrap_or_default();
+    let execution_role_arn = details.execution_role_arn.clone().unwrap_or_default();
     let release_label = details.release_label.clone().unwrap_or_default();
     if execution_role_arn.trim().is_empty() || release_label.trim().is_empty() {
         return Err(
@@ -307,9 +326,15 @@ mod tests {
             "sparkSubmitParameters": "--class com.example.Main --conf spark.x=1"
         })))
         .expect("builds");
-        assert_eq!(request.job_driver.spark_submit_job_driver.entry_point, "s3://bucket/app.jar");
         assert_eq!(
-            request.job_driver.spark_submit_job_driver.entry_point_arguments,
+            request.job_driver.spark_submit_job_driver.entry_point,
+            "s3://bucket/app.jar"
+        );
+        assert_eq!(
+            request
+                .job_driver
+                .spark_submit_job_driver
+                .entry_point_arguments,
             Some(vec!["--date".into(), "2026-01-01".into()])
         );
 
