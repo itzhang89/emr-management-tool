@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
+import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tauriClient } from "@/services/tauriClient";
@@ -136,50 +136,53 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
 
   const isRunning = status?.running ?? false;
   const mcpPort = status?.mcpPort ?? +port;
-  const endpointUrl = (isRunning ? status?.endpointUrl : undefined) ?? `http://127.0.0.1:${mcpPort}/mcp`;
 
   const startMcp = useMutation({
     mutationFn: () => tauriClient.mcpStart({ port: +port }),
-    onSuccess: (result: McpStatus) => {
+    onSuccess: async (result: McpStatus) => {
+      await queryClient.cancelQueries({ queryKey: ["mcp-status"] });
       queryClient.setQueryData(["mcp-status"], result);
       toast.success(t("MCP server started on port {port}", { port: result.mcpPort ?? +port }));
     },
-    onError: (err: Error) => {
-      void refetch();
-      toast.error(err.message || "Failed to start MCP server");
+    onError: async (err: Error) => {
+      toast.error(err.message || t("Failed to start MCP server"));
+      await refetch();
     }
   });
 
   const stopMcp = useMutation({
     mutationFn: () => tauriClient.mcpStop(),
-    onSuccess: () => {
-      queryClient.setQueryData(["mcp-status"], { running: false } as McpStatus);
+    onSuccess: async () => {
+      await queryClient.cancelQueries({ queryKey: ["mcp-status"] });
+      queryClient.setQueryData<McpStatus>(["mcp-status"], { running: false });
       toast.success(t("MCP server stopped"));
     },
     onError: (err: Error) => {
-      toast.error(err.message || "Failed to stop MCP server");
+      toast.error(err.message || t("Failed to stop MCP server"));
     }
   });
 
   const busy = startMcp.isPending || stopMcp.isPending;
 
-  const handleToggle = useCallback(
-    (checked: boolean) => {
-      if (checked) {
-        startMcp.mutate();
-      } else {
-        stopMcp.mutate();
-      }
-    },
-    [startMcp, stopMcp]
-  );
+  const endpointUrl = isRunning && !busy && !isError ? status?.endpointUrl : undefined;
+  const statusLabel = startMcp.isPending
+    ? t("Starting MCP server...")
+    : stopMcp.isPending
+      ? t("Stopping MCP server...")
+      : isError
+        ? t("MCP status unavailable")
+        : isLoading
+          ? t("Loading…")
+          : isRunning
+            ? t("Running")
+            : t("Stopped");
 
   useEffect(() => {
     if (isRunning && status?.mcpPort) setPort(String(status.mcpPort));
   }, [isRunning, status?.mcpPort]);
 
   const agent = AGENTS.find((a) => a.id === activeAgent) ?? AGENTS[0];
-  const agentConfig = useMemo(() => agent.build(endpointUrl), [agent, endpointUrl]);
+  const agentConfig = endpointUrl ? agent.build(endpointUrl) : "";
 
   const copyConfig = useCallback(() => {
     navigator.clipboard.writeText(agentConfig).then(
@@ -189,6 +192,7 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
   }, [agentConfig, agent.label, t]);
 
   const copyEndpoint = useCallback(() => {
+    if (!endpointUrl) return;
     navigator.clipboard.writeText(endpointUrl).then(
       () => toast.success(t("Copied to clipboard")),
       () => toast.error("Failed to copy")
@@ -205,26 +209,12 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
               {t("Audit")}
             </Button>
           )}
-          <Label htmlFor="mcp-toggle" className="text-xs">
-            {isError ? t("Unavailable") : isLoading ? t("Loading…") : isRunning ? t("Running") : t("Stopped")}
-          </Label>
-          <Switch
-            id="mcp-toggle"
-            checked={isRunning}
-            onCheckedChange={handleToggle}
-            disabled={busy || isLoading || isError || (!isRunning && !valid)}
-          />
         </header>
-        {isError && (
-          <Button variant="outline" onClick={() => refetch()}>
-            {t("Retry")}
-          </Button>
-        )}
         <div className="grid grid-cols-[110px_1fr] items-center gap-3 pt-3">
           <Label className="text-[13px]" htmlFor="mcp-port">
             {t("MCP Port")}
           </Label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Input
               id="mcp-port"
               className="h-8 w-28 font-mono"
@@ -235,37 +225,66 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
               disabled={busy || isLoading}
               onChange={(e) => setPort(e.target.value)}
             />
-            {!valid ? (
-              <span className="text-xs text-destructive">1024 – 65535</span>
-            ) : (
-              isRunning &&
-              +port !== mcpPort && (
-                <Button
-                  size="sm"
-                  className="h-8 text-[13px]"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => startMcp.mutate()}
-                >
-                  {t("Restart with new port")}
-                </Button>
-              )
-            )}
-          </div>
-          <span>{t("Endpoint")}</span>
-          <div className="flex items-center gap-2">
-            <code className="truncate text-xs">{!valid && !isRunning ? "—" : endpointUrl}</code>
             <Button
-              size="icon"
-              aria-label={t("Copy")}
-              disabled={!isRunning && !valid}
-              variant="ghost"
-              className="size-7"
-              onClick={copyEndpoint}
+              size="sm"
+              variant={isRunning ? "outline" : "default"}
+              className="h-8"
+              disabled={busy || isLoading || isError || (!isRunning && !valid)}
+              onClick={() => (isRunning ? stopMcp.mutate() : startMcp.mutate())}
             >
-              <Copy className="size-4 shrink-0 stroke-[1.75]" />
+              {isRunning ? t("Stop") : t("Start MCP server")}
             </Button>
+            {isRunning && valid && +port !== mcpPort && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                disabled={busy || isError}
+                onClick={() => startMcp.mutate()}
+              >
+                {t("Restart with new port")}
+              </Button>
+            )}
+            <span
+              role="status"
+              className={cn(
+                "inline-flex items-center gap-1.5 text-xs font-medium",
+                isError && !busy
+                  ? "text-destructive"
+                  : isRunning && !busy
+                    ? "text-job-success"
+                    : "text-muted-foreground"
+              )}
+            >
+              {busy && <LoaderCircle aria-hidden className="size-3.5 animate-spin" />}
+              {statusLabel}
+            </span>
+            {isError && !busy && (
+              <Button size="sm" variant="ghost" onClick={() => refetch()}>
+                {t("Retry")}
+              </Button>
+            )}
+            {!valid && <span className="text-xs text-destructive">1024 – 65535</span>}
           </div>
+          {endpointUrl && (
+            <>
+              <span>{t("Endpoint")}</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <code className="truncate text-xs" title={endpointUrl}>
+                  {endpointUrl}
+                </code>
+                <Button
+                  size="icon"
+                  aria-label={t("Copy")}
+                  variant="ghost"
+                  className="size-7 shrink-0"
+                  onClick={copyEndpoint}
+                >
+                  <Copy className="size-4 stroke-[1.75]" />
+                </Button>
+              </div>
+            </>
+          )}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
           {t("Local clients only. Chat works even when the MCP server is stopped.")}
@@ -273,42 +292,48 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
       </Card>
       <Card className="rounded-xl p-4 shadow-none">
         <h3 className="mb-3 text-sm font-semibold">{t("Configure Your AI Assistant")}</h3>
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            {AGENTS.map((a) => (
-              <Button
-                key={a.id}
-                type="button"
-                size="sm"
-                variant="ghost"
-                aria-pressed={activeAgent === a.id}
-                className="aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                onClick={() => setActiveAgent(a.id)}
-              >
-                {a.label}
-              </Button>
-            ))}
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <Label className="block">{agent.lang === "bash" ? t("Command") : t("Configuration")}</Label>
-                <p className="truncate font-mono text-xs text-muted-foreground">{agent.file}</p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={copyConfig} className="shrink-0">
-                <Copy className="mr-2 size-3" />
-                {t("Copy")}
-              </Button>
+        {endpointUrl ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              {AGENTS.map((a) => (
+                <Button
+                  key={a.id}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={activeAgent === a.id}
+                  className="aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                  onClick={() => setActiveAgent(a.id)}
+                >
+                  {a.label}
+                </Button>
+              ))}
             </div>
-            <Textarea
-              readOnly
-              value={agentConfig}
-              aria-label={t("Configuration")}
-              className="workspace-scroll h-32 resize-none bg-muted/50 font-mono text-xs"
-            />
-            <p className="text-xs text-muted-foreground">{t(agent.note)}</p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <Label className="block">{agent.lang === "bash" ? t("Command") : t("Configuration")}</Label>
+                  <p className="truncate font-mono text-xs text-muted-foreground">{agent.file}</p>
+                </div>
+                <Button variant="ghost" size="sm" onClick={copyConfig} className="shrink-0">
+                  <Copy className="mr-2 size-3" />
+                  {t("Copy")}
+                </Button>
+              </div>
+              <Textarea
+                readOnly
+                value={agentConfig}
+                aria-label={t("Configuration")}
+                className="workspace-scroll h-32 resize-none bg-muted/50 font-mono text-xs"
+              />
+              <p className="text-xs text-muted-foreground">{t(agent.note)}</p>
+            </div>
           </div>
-        </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {t("Start the MCP server to get the endpoint and client configuration.")}
+          </p>
+        )}
       </Card>
       <details onToggle={(e) => expand(e.currentTarget.open)} className="rounded-xl border bg-card p-4">
         <summary className="cursor-pointer text-sm font-medium">{t("Available tools")}</summary>
@@ -345,13 +370,6 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
           {t("Review enabled DBHub connections and masking rules before connecting an external client.")}
         </p>
       </details>
-
-      {busy && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle className="size-4 animate-spin" />
-          {startMcp.isPending ? t("Starting MCP server...") : t("Stopping MCP server...")}
-        </div>
-      )}
     </div>
   );
 }
