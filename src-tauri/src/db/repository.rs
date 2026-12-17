@@ -802,8 +802,8 @@ pub async fn insert_mcp_audit_entry(
     let result_json =
         serde_json::to_string(&entry.result).map_err(|e| AppError::storage(e.to_string()))?;
     sqlx::query(
-        "insert into mcp_audit (id, timestamp, status, tool, client, duration_ms, args_json, result_json, error, provider_id, model_id)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        "insert into mcp_audit (id, timestamp, status, tool, client, duration_ms, args_json, result_json, error, provider_id, model_id, account_id)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          on conflict(id) do nothing",
     )
     .bind(&entry.id)
@@ -817,6 +817,7 @@ pub async fn insert_mcp_audit_entry(
     .bind(&entry.error)
     .bind(&entry.provider_id)
     .bind(&entry.model_id)
+    .bind(&entry.account_id)
     .execute(pool)
     .await
     .map_err(|e| AppError::storage(e.to_string()))?;
@@ -1048,6 +1049,7 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
             .map_err(|error| AppError::storage(error.to_string()))?;
     }
 
+    migrate_mcp_audit_scope(pool).await?;
     migrate_legacy_job_config_templates(pool).await?;
     crate::db::llm::migrate(pool).await?;
     crate::db::chat::migrate(pool).await?;
@@ -1056,6 +1058,59 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
     crate::db::runbooks::migrate(pool).await?;
 
     Ok(())
+}
+
+async fn migrate_mcp_audit_scope(pool: &SqlitePool) -> AppResult<()> {
+    let migrated: bool = sqlx::query_scalar(
+        "select exists(select 1 from sqlite_master where type='index' and name='mcp_audit_account_timestamp')",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    if migrated {
+        return Ok(());
+    }
+
+    let mut tx = pool
+        .begin_with("begin immediate")
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    let has_scope: bool = sqlx::query_scalar(
+        "select exists(select 1 from pragma_table_info('mcp_audit') where name='account_id')",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|error| AppError::storage(error.to_string()))?;
+    if !has_scope {
+        sqlx::query("alter table mcp_audit add column account_id text")
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| AppError::storage(error.to_string()))?;
+        // Backfill only accounts explicitly identified in an existing tool result.
+        sqlx::query(
+            "with resolved as (
+                select id, case when json_valid(result_json) then case tool
+                    when 'find_job' then json_extract(result_json, '$.accountId')
+                    when 'analyze_job_failure' then json_extract(result_json, '$.account.id')
+                end end as owner
+                from mcp_audit
+                where tool in ('find_job', 'analyze_job_failure')
+            )
+            update mcp_audit set account_id = resolved.owner
+            from resolved join aws_accounts on aws_accounts.id = resolved.owner
+            where mcp_audit.id = resolved.id",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    }
+    sqlx::query("create index if not exists mcp_audit_account_timestamp on mcp_audit(account_id, timestamp desc, id desc)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    tx.commit()
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))
 }
 
 const JOB_CONFIG_TEMPLATES_SCHEMA: &str = "create table if not exists job_config_templates (
@@ -1146,6 +1201,48 @@ mod tests {
     };
     use chrono::{Duration, Utc};
     use sqlx::sqlite::SqlitePoolOptions;
+
+    #[tokio::test]
+    async fn audit_migration_only_backfills_accounts_confirmed_by_the_result() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        sqlx::query("create table mcp_audit(id text primary key, timestamp text, tool text, result_json text)")
+            .execute(&pool)
+            .await?;
+        sqlx::query("create table aws_accounts(id text primary key)")
+            .execute(&pool)
+            .await?;
+        sqlx::query("insert into aws_accounts values ('active-account'), ('other-account')")
+            .execute(&pool)
+            .await?;
+        for (id, tool, result) in [
+            ("analysis", "analyze_job_failure", r#"{"account":{"id":"other-account"}}"#),
+            ("find", "find_job", r#"{"accountId":"active-account"}"#),
+            ("invalid", "find_job", "not json"),
+            ("unknown", "list_job_log_objects", "{}"),
+        ] {
+            sqlx::query("insert into mcp_audit values (?1, '', ?2, ?3)")
+                .bind(id)
+                .bind(tool)
+                .bind(result)
+                .execute(&pool)
+                .await?;
+        }
+        super::migrate_mcp_audit_scope(&pool).await?;
+        super::migrate_mcp_audit_scope(&pool).await?;
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as("select id, account_id from mcp_audit order by id")
+            .fetch_all(&pool)
+            .await?;
+        assert_eq!(rows, [
+            ("analysis".into(), Some("other-account".into())),
+            ("find".into(), Some("active-account".into())),
+            ("invalid".into(), None),
+            ("unknown".into(), None),
+        ]);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn dashboard_history_reads_only_recent_results_and_all_running_jobs_in_scope() {

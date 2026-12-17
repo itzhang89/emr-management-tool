@@ -812,12 +812,12 @@ async fn run_rounds(
 
         let executed = run_tools(
             app,
+            pool,
             in_process,
             session_id,
             message_id,
             &calls,
-            &target.provider_id,
-            &target.model_id,
+            target,
             cancel,
         )
         .await;
@@ -966,14 +966,15 @@ async fn stream_once(
 ///
 /// Tools are read-only AWS queries, so they run without asking the user — but
 /// every call is emitted and every call is audited, so nothing happens invisibly.
+#[allow(clippy::too_many_arguments)]
 async fn run_tools(
     app: &AppHandle,
+    pool: &SqlitePool,
     in_process: &crate::mcp::in_process::InProcessClient,
     session_id: &str,
     message_id: &str,
     calls: &[PendingCall],
-    provider_id: &str,
-    model_id: &str,
+    target: &ResolvedTarget,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Vec<ChatToolCall> {
     let mut executed = Vec::with_capacity(calls.len());
@@ -988,6 +989,8 @@ async fn run_tools(
         if cancel.is_cancelled() {
             break;
         }
+
+        let invocation_account = crate::mcp::audit::active_account_id(pool).await;
 
         // Malformed arguments are reported to the model as a tool error rather
         // than aborting: it can correct itself on the next round.
@@ -1007,7 +1010,7 @@ async fn run_tools(
                     // carry its signature.
                     signature: signature.clone(),
                 };
-                call.audit_id = Some(audit_chat_call(provider_id, model_id, &call));
+                call.audit_id = Some(audit_chat_call(target, &call, invocation_account));
                 emit_tool_end(app, session_id, message_id, &call);
                 executed.push(call);
                 continue;
@@ -1058,7 +1061,7 @@ async fn run_tools(
             },
         };
 
-        call.audit_id = Some(audit_chat_call(provider_id, model_id, &call));
+        call.audit_id = Some(audit_chat_call(target, &call, invocation_account));
         emit_tool_end(app, session_id, message_id, &call);
         executed.push(call);
     }
@@ -1070,7 +1073,7 @@ async fn run_tools(
 /// that drove it. Written fire-and-forget through the shared MCP audit helper —
 /// the in-process `McpTools` server has auditing switched off, so nothing here
 /// is double-recorded. Tool-agnostic, so newly added tools are audited for free.
-fn audit_chat_call(provider_id: &str, model_id: &str, call: &ChatToolCall) -> String {
+fn audit_chat_call(target: &ResolvedTarget, call: &ChatToolCall, invocation_account: Option<String>) -> String {
     crate::mcp::audit::record(
         &call.tool,
         None,
@@ -1078,8 +1081,9 @@ fn audit_chat_call(provider_id: &str, model_id: &str, call: &ChatToolCall) -> St
         call.result.clone().unwrap_or(serde_json::Value::Null),
         call.error.clone(),
         call.duration_ms.unwrap_or(0),
-        Some(provider_id.to_string()),
-        Some(model_id.to_string()),
+        Some(target.provider_id.clone()),
+        Some(target.model_id.clone()),
+        invocation_account,
     )
 }
 

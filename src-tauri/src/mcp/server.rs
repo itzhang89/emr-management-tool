@@ -92,6 +92,14 @@ impl McpTools {
         A: Serialize,
         T: Serialize,
     {
+        let invocation_account = if self.audit_enabled {
+            match crate::db::repository::pool().await {
+                Ok(pool) => audit::active_account_id(&pool).await,
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
         let started = std::time::Instant::now();
         let outcome = call.await;
         let duration_ms = started.elapsed().as_millis() as i64;
@@ -102,34 +110,20 @@ impl McpTools {
         // disagree about what the caller was given.
         let result = serde_json::to_value(&value).unwrap_or_default();
 
-        self.write_audit(
-            tool,
-            serde_json::to_value(args).unwrap_or_default(),
-            result.clone(),
-            error,
-            duration_ms,
-        );
-        serde_json::to_string(&result).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
-    }
-
-    /// Record one invocation in the app's `mcp_audit` table — the same table the
-    /// Audit Log tab reads from — unless this server is the in-process transport,
-    /// whose Chat loop audits instead and knows the driving provider/model.
-    ///
-    /// A failed write can never break the tool call: the shared writer is
-    /// fire-and-forget, and results are sanitized centrally in `audit::record`
-    /// (raw log bodies are dropped), so callers just pass the value through.
-    fn write_audit(
-        &self,
-        tool: &str,
-        args: serde_json::Value,
-        result: serde_json::Value,
-        error: Option<String>,
-        duration_ms: i64,
-    ) {
         if self.audit_enabled {
-            audit::record(tool, None, args, result, error, duration_ms, None, None);
+            audit::record(
+                tool,
+                None,
+                serde_json::to_value(args).unwrap_or_default(),
+                result.clone(),
+                error,
+                duration_ms,
+                None,
+                None,
+                invocation_account,
+            );
         }
+        serde_json::to_string(&result).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
     }
 }
 

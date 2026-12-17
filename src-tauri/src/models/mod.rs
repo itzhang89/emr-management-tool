@@ -1080,6 +1080,7 @@ pub struct McpToolInfo {
 #[serde(rename_all = "camelCase")]
 pub struct McpAuditEntry {
     pub id: String,
+    pub account_id: Option<String>,
     pub timestamp: String,
     /// "success" | "error"
     pub status: String,

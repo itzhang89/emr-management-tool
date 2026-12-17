@@ -97,6 +97,7 @@ pub async fn mcp_status(app_state: TauriState<'_, AppState>) -> AppResult<McpSta
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditQuery {
+    pub account_id: String,
     pub status: Option<String>,
     pub hours: Option<i64>,
     pub tool: Option<String>,
@@ -127,25 +128,27 @@ pub async fn audit_page(request: AuditQuery) -> AppResult<AuditPage> {
 
 async fn read_page(pool: &sqlx::SqlitePool, q: AuditQuery) -> Result<AuditPage, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let latest: i64 = sqlx::query_scalar("select coalesce(max(rowid),0) from mcp_audit")
+    let latest: i64 = sqlx::query_scalar("select coalesce(max(rowid),0) from mcp_audit where account_id=?1")
+        .bind(&q.account_id)
         .fetch_one(&mut *tx)
         .await?;
     let anchor = q.anchor.unwrap_or(latest);
     let after = q
         .hours
         .map(|h| (chrono::Utc::now() - chrono::Duration::hours(h.clamp(1, 720))).to_rfc3339());
-    macro_rules! filter { () => {"from mcp_audit where (?1 is null or timestamp>=?1)
-        and (?2 is null or status=?2) and (?3 is null or tool=?3)
-        and (?4 is null or (?4='chat' and model_id is not null) or (?4='external' and model_id is null))
-        and (?5 is null or instr(lower(tool||' '||coalesce(client,'')||' '||coalesce(model_id,'')||' '||coalesce(error,'')||' '||id),lower(?5))>0)" }; }
-    let count_sql=concat!("select count(case when rowid<=?6 then 1 end) as total,count(case when rowid>?6 then 1 end) as newer ",filter!());
+    macro_rules! filter { () => {"from mcp_audit where account_id=?1 and (?2 is null or timestamp>=?2)
+        and (?3 is null or status=?3) and (?4 is null or tool=?4)
+        and (?5 is null or (?5='chat' and model_id is not null) or (?5='external' and model_id is null))
+        and (?6 is null or instr(lower(tool||' '||coalesce(client,'')||' '||coalesce(model_id,'')||' '||coalesce(error,'')||' '||id),lower(?6))>0)" }; }
+    let count_sql=concat!("select count(case when rowid<=?7 then 1 end) as total,count(case when rowid>?7 then 1 end) as newer ",filter!());
     let page_sql = concat!(
         "select id,timestamp,status,tool,client,duration_ms,provider_id,model_id ",
         filter!(),
-        " and rowid<=?6 order by timestamp desc,id desc limit ?7 offset ?8"
+        " and rowid<=?7 order by timestamp desc,id desc limit ?8 offset ?9"
     );
     let bind = |sql| {
         sqlx::query(sql)
+            .bind(&q.account_id)
             .bind(&after)
             .bind(&q.status)
             .bind(&q.tool)
@@ -159,7 +162,8 @@ async fn read_page(pool: &sqlx::SqlitePool, q: AuditQuery) -> Result<AuditPage, 
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&mut *tx)
         .await?;
-    let tools = sqlx::query_scalar("select distinct tool from mcp_audit order by tool")
+    let tools = sqlx::query_scalar("select distinct tool from mcp_audit where account_id=?1 order by tool")
+        .bind(&q.account_id)
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -178,18 +182,25 @@ async fn read_page(pool: &sqlx::SqlitePool, q: AuditQuery) -> Result<AuditPage, 
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditDetailQuery {
+    id: String,
+    account_id: Option<String>,
+}
+
 #[tauri::command]
-pub async fn audit_detail(
-    request: crate::models::ChatIdRequest,
-) -> AppResult<Option<crate::models::McpAuditEntry>> {
+pub async fn audit_detail(request: AuditDetailQuery) -> AppResult<Option<crate::models::McpAuditEntry>> {
     let pool = crate::db::repository::pool().await?;
-    let row = sqlx::query("select * from mcp_audit where id=?1")
+    let row = sqlx::query("select * from mcp_audit where id=?1 and (?2 is null or account_id=?2)")
         .bind(request.id)
+        .bind(request.account_id)
         .fetch_optional(&pool)
         .await
         .map_err(|e| AppError::storage(e.to_string()))?;
     Ok(row.map(|row| crate::models::McpAuditEntry {
         id: row.get("id"),
+        account_id: row.get("account_id"),
         timestamp: row.get("timestamp"),
         status: row.get("status"),
         tool: row.get("tool"),
@@ -212,23 +223,27 @@ mod audit_tests {
             .max_connections(1)
             .connect("sqlite::memory:")
             .await?;
-        sqlx::query("create table mcp_audit(id text,timestamp text,status text,tool text,client text,duration_ms integer,provider_id text,model_id text,error text)").execute(&pool).await?;
-        sqlx::query("insert into mcp_audit values('a','1','error','find_job',null,2,null,'model','denied'),('b','2','success','list',null,1,null,null,null)").execute(&pool).await?;
+        sqlx::query("create table mcp_audit(id text,timestamp text,status text,tool text,client text,duration_ms integer,provider_id text,model_id text,error text,account_id text)").execute(&pool).await?;
+        sqlx::query("insert into mcp_audit values('a','1','error','find_job',null,2,null,'model','denied','account-a'),('b','2','success','list',null,1,null,null,null,'account-a'),('c','3','error','other_tool',null,1,null,null,null,'account-b'),('d','4','error','legacy_tool',null,1,null,null,null,null)").execute(&pool).await?;
         let first = read_page(
             &pool,
             AuditQuery {
+                account_id: "account-a".into(),
                 limit: Some(1),
                 ..Default::default()
             },
         )
         .await?;
         assert_eq!(first.total, 2);
+        assert_eq!(first.anchor, 2);
+        assert_eq!(first.tools, ["find_job", "list"]);
         assert_eq!(first.entries.len(), 1);
         assert_eq!(first.entries[0]["id"], "b");
         assert!(first.entries[0].get("result").is_none());
         let filtered = read_page(
             &pool,
             AuditQuery {
+                account_id: "account-a".into(),
                 source: Some("chat".into()),
                 search: Some("DENIED".into()),
                 status: Some("error".into()),
@@ -240,6 +255,7 @@ mod audit_tests {
         let frozen = read_page(
             &pool,
             AuditQuery {
+                account_id: "account-a".into(),
                 anchor: Some(1),
                 ..Default::default()
             },

@@ -14,6 +14,7 @@ import { Choice } from "../Controls";
 import { useT } from "@/i18n";
 import { formatDuration, formatJson } from "@/lib/format";
 import { isImeComposing } from "@/lib/keyboardShortcut";
+import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { tauriClient } from "@/services/tauriClient";
 
@@ -31,21 +32,27 @@ function Status({ status }: { status: string }) {
     <span className="text-emerald-700 dark:text-emerald-400">● {t("Success")}</span>
   );
 }
+const detailTabs = ["overview", "args", "result"] as const;
+
 export function AuditDrawer({
   id,
+  accountId,
   onClose,
   prev,
   next
 }: {
   id: string;
+  accountId?: string;
   onClose: () => void;
   prev?: () => void;
   next?: () => void;
 }) {
   const t = useT();
+  const [tab, setTab] = useState<string>(detailTabs[0]);
+  const drawer = useRef<HTMLDivElement>(null);
   const detail = useQuery({
-    queryKey: ["audit-detail", id],
-    queryFn: () => tauriClient.auditDetail(id),
+    queryKey: ["audit-detail", accountId, id],
+    queryFn: () => tauriClient.auditDetail(id, accountId),
     gcTime: 0,
     retry: 1
   });
@@ -59,14 +66,31 @@ export function AuditDrawer({
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent
+        ref={drawer}
         aria-describedby={undefined}
         overlayClassName="bg-black/15"
-        className="inset-y-0 right-0 left-auto flex h-screen max-w-[560px] translate-x-0 translate-y-0 flex-col gap-3 rounded-none p-5"
-        onKeyDown={(e) => {
-          if (isImeComposing(e) || e.target instanceof HTMLInputElement) return;
-          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-            e.preventDefault();
-            (e.key === "ArrowUp" ? prev : next)?.();
+        className="inset-y-0 right-0 left-auto flex h-screen max-w-[560px] translate-x-0 translate-y-0 flex-col gap-3 rounded-none p-5 outline-none"
+        onKeyDown={(event) => {
+          const target = event.target;
+          if (
+            event.defaultPrevented ||
+            isImeComposing(event) ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]"))
+          )
+            return;
+          const key = event.key.toLowerCase();
+          if (key === "j" || key === "k" || key === "arrowup" || key === "arrowdown") {
+            const navigate = key === "j" || key === "arrowdown" ? next : prev;
+            if (!navigate) return;
+            event.preventDefault();
+            drawer.current?.focus({ preventScroll: true });
+            navigate();
+          } else if (/^[1-3]$/.test(key)) {
+            event.preventDefault();
+            setTab(detailTabs[Number(key) - 1]);
           }
         }}
       >
@@ -120,7 +144,7 @@ export function AuditDrawer({
                 {entry.error}
               </pre>
             )}
-            <Tabs defaultValue="overview" className="flex min-h-0 flex-1 flex-col gap-3">
+            <Tabs key={id} value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-3">
               <TabsList className="self-start">
                 <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
                 <TabsTrigger value="args">{t("Request arguments")}</TabsTrigger>
@@ -151,8 +175,18 @@ export function AuditDrawer({
             </Tabs>
           </>
         )}
-        <footer className="border-t pt-3 text-xs text-muted-foreground">
-          {(prev || next) && t("↑↓ Switch entries") + " · "}Esc {t("Close")}
+        <footer className="mt-auto flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t pt-3 text-xs text-muted-foreground [&_kbd]:rounded [&_kbd]:border [&_kbd]:bg-muted/50 [&_kbd]:px-1">
+          {(prev || next) && (
+            <span>
+              <kbd>J</kbd> <kbd>K</kbd> {t("Switch entries")}
+            </span>
+          )}
+          <span>
+            <kbd>1–3</kbd> {t("Switch detail tabs")}
+          </span>
+          <span>
+            <kbd>Esc</kbd> {t("Close")}
+          </span>
         </footer>
       </DialogContent>
     </Dialog>
@@ -160,6 +194,30 @@ export function AuditDrawer({
 }
 const defaults = { status: "all", hours: "24", tool: "all", source: "all", search: "" };
 export function McpAuditPanel() {
+  const t = useT();
+  const account = useActiveAwsAccount();
+  if (account.data) {
+    return <AccountAudit key={account.data.id} accountId={account.data.id} accountName={account.data.name} />;
+  }
+  return (
+    <div className="flex items-center gap-2 rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+      {account.isLoading ? (
+        t("Loading accounts...")
+      ) : account.isError ? (
+        <>
+          <span role="alert">{t("Could not load AWS accounts.")}</span>
+          <Button size="sm" variant="outline" onClick={() => account.refetch()}>
+            {t("Retry")}
+          </Button>
+        </>
+      ) : (
+        t("Activate an AWS account to view its audit records.")
+      )}
+    </div>
+  );
+}
+
+function AccountAudit({ accountId, accountName }: { accountId: string; accountName: string }) {
   const t = useT();
   const [filters, setFilters] = useState(defaults);
   const [auto, toggle] = useState(true),
@@ -173,6 +231,7 @@ export function McpAuditPanel() {
   const providers = useLlmProviders();
   const { status, hours, source, tool } = filters;
   const request = {
+    accountId,
     limit,
     offset: page * limit,
     anchor,
@@ -242,7 +301,12 @@ export function McpAuditPanel() {
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col gap-3 text-[13px]">
       <header className="flex items-center gap-2">
-        <h2 className="mr-auto text-sm font-semibold">{t("Audit")}</h2>
+        <div className="mr-auto flex min-w-0 items-center gap-2">
+          <h2 className="shrink-0 text-sm font-semibold">{t("Audit")}</h2>
+          <span className="truncate text-xs text-muted-foreground" title={accountName}>
+            {t("Current account: {name}", { name: accountName })}
+          </span>
+        </div>
         {list.data?.newer ? (
           <Button variant="ghost" size="sm" className="text-primary" onClick={reset}>
             {t("{count} new calls", { count: list.data.newer })}
@@ -429,6 +493,7 @@ export function McpAuditPanel() {
       {selected && open && (
         <AuditDrawer
           id={selected}
+          accountId={accountId}
           prev={index > 0 ? () => choose(index - 1) : undefined}
           next={index >= 0 && index < rows.length - 1 ? () => choose(index + 1) : undefined}
           onClose={() => show(false)}

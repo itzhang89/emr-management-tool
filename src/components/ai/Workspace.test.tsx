@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, it, expect, vi } from "vitest";
@@ -7,8 +7,7 @@ import { RunbooksPanel } from "./runbooks/RunbooksPanel";
 import { McpAuditPanel } from "./server/McpAuditPanel";
 import { AssistantFormDialog } from "./chat/AssistantFormDialog";
 import type { RemediationRunbook } from "@/types/domain";
-function mount(content: React.ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(content: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
   return userEvent.setup();
 }
@@ -103,8 +102,10 @@ describe("AI workspace", () => {
       )
     );
   });
-  it("opens only the selected audit payload after keyboard selection", async () => {
+  it("scopes audit requests to the active account and navigates details with J, K, and 1–3", async () => {
     vi.spyOn(api, "listLlmProviders").mockResolvedValue([]);
+    const account = { id: "a", name: "Example", region: "eu-central-1", isActive: true, accessKeyIdMasked: "" };
+    vi.spyOn(api, "listAwsAccounts").mockResolvedValue([account]);
     const row = {
       id: "record",
       tool: "find_job",
@@ -112,20 +113,47 @@ describe("AI workspace", () => {
       timestamp: new Date().toISOString(),
       durationMs: 26
     };
-    const page = vi
-      .spyOn(api, "auditPage")
-      .mockResolvedValue({ entries: [row], tools: ["find_job"], anchor: 4, total: 1, newer: 0 });
-    const detail = vi
-      .spyOn(api, "auditDetail")
-      .mockResolvedValue({ ...row, args: {}, result: {}, error: "Sample failure" });
-    const user = mount(<McpAuditPanel />);
-    await screen.findByRole("button", { name: "find_job" });
-    expect(page).toHaveBeenCalledWith(expect.objectContaining({ limit: 20, hours: 24 }));
+    const next = { ...row, id: "next", tool: "get_job_log_text" };
+    const page = vi.spyOn(api, "auditPage").mockImplementation(async ({ accountId }) => ({
+      entries: accountId === "a" ? [row, next] : [],
+      tools: accountId === "a" ? [row.tool, next.tool] : [],
+      anchor: 4,
+      total: accountId === "a" ? 2 : 0,
+      newer: 0
+    }));
+    const detail = vi.spyOn(api, "auditDetail").mockImplementation(async (id) => ({
+      ...(id === next.id ? next : row),
+      args: {},
+      result: {},
+      error: id === row.id ? "Sample failure" : null
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = mount(<McpAuditPanel />, client);
+    await screen.findByRole("button", { name: row.tool });
+    expect(page).toHaveBeenCalledWith(expect.objectContaining({ accountId: "a", limit: 20, hours: 24 }));
     expect(detail).not.toHaveBeenCalled();
     await user.keyboard("{ArrowUp}{Enter}");
     expect(await screen.findByText("Sample failure")).toBeInTheDocument();
-    expect(detail).toHaveBeenCalledWith("record");
+    expect(detail).toHaveBeenCalledWith(row.id, "a");
+    await user.keyboard("2");
+    expect(screen.getByRole("tab", { name: "Request arguments", selected: true })).toBeInTheDocument();
+    await user.keyboard("3j");
+    expect(await screen.findByRole("heading", { name: next.tool })).toBeInTheDocument();
+    expect(detail).toHaveBeenLastCalledWith(next.id, "a");
+    expect(screen.getByRole("tab", { name: "Response content", selected: true })).toBeInTheDocument();
+    await user.keyboard("k1");
+    expect(await screen.findByText("Sample failure")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeInTheDocument();
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: row.tool }));
+    act(() => {
+      client.setQueryData(["aws-accounts"], [{ ...account, id: "b", name: "Other account" }]);
+    });
+    await screen.findByText("Current account: Other account");
+    await waitFor(() => expect(page).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: "b", offset: 0 })));
+    expect(screen.queryByRole("button", { name: row.tool })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

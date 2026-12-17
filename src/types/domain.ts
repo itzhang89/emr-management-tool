@@ -775,6 +775,7 @@ export interface McpToolInfo {
 /** One MCP tool invocation from the audit database (mcp_audit table). */
 export interface McpAuditEntry {
   id: string;
+  accountId?: string | null;
   timestamp: string;
   /** "success" | "error" */
   status: string;
