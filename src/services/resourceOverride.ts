@@ -12,69 +12,41 @@ export function applyResourceOverride(
   payload: ResolvedJobPayload,
   resources: SparkResourceConfig
 ): ResolvedJobPayload {
-  const next: ResolvedJobPayload = JSON.parse(JSON.stringify(payload)) as ResolvedJobPayload;
-  const sparkDriver = next.jobDriver.sparkSubmitJobDriver;
-  sparkDriver.sparkSubmitParameters = rewriteSparkSubmitParameters(
-    sparkDriver.sparkSubmitParameters ?? "",
-    resources
+  const next = structuredClone(payload);
+  const driver = next.jobDriver.sparkSubmitJobDriver;
+  const values = resourcePropertyMap(resources);
+  const defaults = (next.configurationOverrides?.applicationConfiguration ?? []).filter(
+    (item): item is { properties: Record<string, string> } =>
+      !!item && typeof item === "object" && "classification" in item && item.classification === "spark-defaults" &&
+      "properties" in item && !!item.properties && typeof item.properties === "object"
   );
-  next.configurationOverrides = upsertSparkDefaults(
-    next.configurationOverrides,
-    resources
-  );
-  return next;
-}
-
-function rewriteSparkSubmitParameters(parameters: string, resources: SparkResourceConfig) {
-  const resourceMap = resourcePropertyMap(resources);
-  let next = parameters;
-  for (const key of RESOURCE_KEYS) {
-    const pattern = new RegExp(`--conf\\s+${escapeRegExp(key)}=\\S+`, "g");
-    next = next.replace(pattern, "");
+  const configured = new Set<string>();
+  for (const { properties } of defaults) {
+    for (const key of RESOURCE_KEYS) {
+      if (!Object.hasOwn(properties, key)) continue;
+      properties[key] = values[key];
+      configured.add(key);
+    }
   }
-  next = next.replace(/\s+/g, " ").trim();
-  const confFlags = Object.entries(resourceMap).map(([key, value]) => `--conf ${key}=${value}`);
-  return [next, ...confFlags].filter(Boolean).join(" ").trim();
-}
 
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function upsertSparkDefaults(
-  overrides: ResolvedJobPayload["configurationOverrides"],
-  resources: SparkResourceConfig
-) {
-  const resourceMap = resourcePropertyMap(resources);
-  const base = overrides ? JSON.parse(JSON.stringify(overrides)) : {};
-  const applicationConfiguration = Array.isArray(base.applicationConfiguration)
-    ? [...base.applicationConfiguration]
-    : [];
-  const index = applicationConfiguration.findIndex(
-    (item) => item && typeof item === "object" && (item as { classification?: string }).classification === "spark-defaults"
+  // Replace only whole --conf arguments, preserving quoted values and unrelated whitespace.
+  const flags = new Set<string>();
+  const parameters = (driver.sparkSubmitParameters ?? "").replace(
+    /(?:^|\s)--conf(?:\s+|=)(["']?)([\w.-]+)=([^\s"']+)\1(?=\s|$)|"(?:\\.|[^"\\])*"|'[^']*'/g,
+    (match, quote, key, previous) => {
+      if (!Object.hasOwn(values, key)) return match;
+      flags.add(key);
+      return match.slice(0, -previous.length - quote.length) + values[key as keyof typeof values] + quote;
+    }
   );
-  const sparkDefaults = {
-    classification: "spark-defaults",
-    properties: { ...resourceMap }
-  };
-
-  if (index >= 0) {
-    const existing = applicationConfiguration[index] as { properties?: Record<string, string> };
-    applicationConfiguration[index] = {
-      ...sparkDefaults,
-      properties: {
-        ...(existing.properties ?? {}),
-        ...resourceMap
-      }
-    };
+  const missing = RESOURCE_KEYS.filter((key) => !configured.has(key) && !flags.has(key));
+  if (configured.size && !flags.size) {
+    for (const key of missing) defaults[0].properties[key] = values[key];
   } else {
-    applicationConfiguration.push(sparkDefaults);
+    const additions = missing.map((key) => `--conf ${key}=${values[key]}`);
+    driver.sparkSubmitParameters = [parameters, ...additions].filter(Boolean).join(" ");
   }
-
-  return {
-    ...base,
-    applicationConfiguration
-  };
+  return next;
 }
 
 function resourcePropertyMap(resources: SparkResourceConfig) {

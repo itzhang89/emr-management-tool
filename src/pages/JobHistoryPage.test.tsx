@@ -1477,16 +1477,6 @@ function makeJobs(): JobRunSummary[] {
         virtualClusterId: "vc-1",
         executionRoleArn: "arn:aws:iam::123456789012:role/EMR",
         releaseLabel: "emr-7.2.0-latest",
-        application: { type: "jar", jarPath: "s3://bucket/app.jar", mainClass: "Main" },
-        arguments: [],
-        resources: {
-          driverCores: 1,
-          driverMemory: "2G",
-          executorCores: 2,
-          executorMemory: "4G",
-          executorInstances: 2
-        },
-        sparkConfig: {},
         jobDriver: {
           sparkSubmitJobDriver: {
             entryPoint: "s3://bucket/app.jar",

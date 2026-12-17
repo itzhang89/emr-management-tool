@@ -209,14 +209,44 @@ describe("SubmitJobPage", () => {
     const input = screen.getByRole("textbox", { name: "ENV" });
     await user.type(input, "dev");
     const readPreview = () => JSON.parse((screen.getByLabelText("payload json") as HTMLTextAreaElement).value);
-    expect(readPreview().arguments).toEqual(["dev"]);
+    expect(readPreview().jobDriver.sparkSubmitJobDriver.entryPointArguments).toEqual(["dev"]);
     await user.click(screen.getByRole("button", { name: /Restore ENV to default/ }));
     expect(screen.queryByLabelText("payload json")).not.toBeInTheDocument();
     await user.type(input, "prod");
     const request = readPreview();
-    expect(request.arguments).toEqual(["prod"]);
+    expect(request.jobDriver.sparkSubmitJobDriver.entryPointArguments).toEqual(["prod"]);
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    expect(mocks.startJobRun).toHaveBeenCalledWith(request);
+    expect(Object.keys(request).sort()).toEqual(["executionRoleArn", "jobDriver", "name", "releaseLabel", "virtualClusterId"]);
+    expect(mocks.startJobRun).toHaveBeenCalledWith({ ...request, templateName: template.name, accountId: "acct-test" });
+  });
+
+  it("previews CLI JSON for Python even with an old cached preset and keeps manual source edits", async () => {
+    const user = userEvent.setup();
+    const template = mocks.jobConfigTemplates[0];
+    const raw = JSON.parse(template.payloadTemplate);
+    const parameters = "--conf spark.executor.instances=5 --conf spark.driver.memory=3g";
+    raw.jobDriver.sparkSubmitJobDriver = { entryPoint: "s3://bucket/network_test.py", sparkSubmitParameters: parameters };
+    raw.configurationOverrides = { applicationConfiguration: [], monitoringConfiguration: { persistentAppUi: "Enabled" } };
+    template.payloadTemplate = JSON.stringify(raw);
+    writeSubmitJobFormCache("acct-test", template.id, { resourceTemplateId: "tiny" });
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Preview JSON" }));
+    const read = () => JSON.parse((screen.getByLabelText("payload json") as HTMLTextAreaElement).value);
+    const preview = read();
+    expect(preview.configurationOverrides).toEqual({ applicationConfiguration: [], monitoringConfiguration: { persistentAppUI: "ENABLED" } });
+    expect(preview.jobDriver).toEqual(raw.jobDriver);
+    await user.click(screen.getByRole("combobox", { name: "Resource Template" }));
+    await user.click(screen.getByRole("option", { name: /Tiny/ }));
+    expect(read().jobDriver.sparkSubmitJobDriver.sparkSubmitParameters).toContain("spark.executor.instances=1");
+    await user.click(screen.getByRole("combobox", { name: "Resource Template" }));
+    await user.click(screen.getByRole("option", { name: "Use template values" }));
+    expect(read()).toEqual(preview);
+    await user.click(screen.getByRole("tab", { name: "Source" }));
+    expect(read()).toEqual(preview);
+    preview.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters = "--conf spark.executor.instances=7";
+    fireEvent.change(screen.getByLabelText("payload json"), { target: { value: JSON.stringify(preview) } });
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(mocks.startJobRun).toHaveBeenCalledWith({ ...preview, accountId: "acct-test" });
   });
 
   it("protects edits made to JSON generated from a template", async () => {
@@ -292,7 +322,7 @@ describe("SubmitJobPage", () => {
 
     expect(mocks.startJobRun).toHaveBeenCalledWith(expect.objectContaining({
       accountId: "acct-test",
-      arguments: ["account-prod", "us-east-1"]
+      jobDriver: { sparkSubmitJobDriver: expect.objectContaining({ entryPointArguments: ["account-prod", "us-east-1"] }) }
     }));
   });
 
@@ -568,7 +598,7 @@ describe("SubmitJobPage", () => {
         expect(mocks.createJobConfigTemplate).toHaveBeenCalledWith(
           expect.objectContaining({
             name: "From Source",
-            defaultResourceTemplateId: "tiny",
+            defaultResourceTemplateId: undefined,
             customVariables: expect.arrayContaining([
               expect.objectContaining({ name: "latestOnly", type: "boolean", defaultValue: false }),
               expect.objectContaining({ name: "env", type: "text", defaultValue: "qa" }),

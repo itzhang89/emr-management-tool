@@ -10,3 +10,7 @@ src-tauri/gen/
 .worktrees/
 .superpowers/
 /.mcp.json
+
+# Generated updater manifest
+/latest.json
+/docs/design

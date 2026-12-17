@@ -29,8 +29,7 @@ import { useSubmitJobSubmissionHistory } from "@/hooks/useSubmitJobAutoRefresh";
 import { useCreateJobConfigTemplate, useJobConfigTemplates, useSubmitUser } from "@/hooks/useJobConfigTemplates";
 import { useTemplates } from "@/hooks/useTemplates";
 import { getShortcutPrimaryKey, SHORTCUT_IDS } from "@/data/keyboardShortcuts";
-import { applyResourceOverride } from "@/services/resourceOverride";
-import { applyRuntimeToSourcePayload, formatSourceJobPayload, parseSourceJobPayload } from "@/services/startJobPayload";
+import { formatSourceJobPayload, parseSourceJobPayload } from "@/services/startJobPayload";
 import { parameterizeSourcePayloadForTemplate } from "@/services/parameterizeEntryPointArguments";
 import {
   getDefaultCustomVariableValues,
@@ -50,11 +49,11 @@ import { useSessionStore } from "@/stores/sessionStore";
 import type {
   AwsAccountSummary,
   JobRunSummary,
-  SparkResourceConfig,
   StartJobRunRequest,
   TemplateVariableDefinition
 } from "@/types/domain";
 
+const ORIGINAL = "__original__";
 const SUBMIT_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.SUBMIT_JOB);
 const PREVIEW_JSON_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.SUBMIT_PREVIEW_JSON);
 const TOGGLE_MODE_SHORTCUT = getShortcutPrimaryKey(SHORTCUT_IDS.SUBMIT_TOGGLE_MODE);
@@ -103,7 +102,8 @@ function AccountSubmitJobPage({
   const submitUserQuery = useSubmitUser();
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
-  const [resourceTemplateId, setResourceTemplateId] = useState("tiny");
+  const [resourceTemplateId, setResourceTemplateId] = useState(ORIGINAL);
+  const [sourceOverride, setSourceOverride] = useState<{ id: string; original: string }>();
   const [restoredTemplateId, setRestoredTemplateId] = useState<string>();
   const [customVariables, setCustomVariables] = useState<Record<string, string | number | boolean | string[]>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -154,7 +154,6 @@ function AccountSubmitJobPage({
   }, []);
   const previewOpenRef = useRef(previewOpen);
   const modeRef = useRef(mode);
-  const runtimeSyncRef = useRef<{ virtualClusterId: string; resourceTemplateId: string } | null>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   previewOpenRef.current = previewOpen;
   modeRef.current = mode;
@@ -175,10 +174,9 @@ function AccountSubmitJobPage({
     }
     return { formVariables, accountVariableNames };
   }, [accountVariables, selectedTemplate]);
-  const selectedResources =
-    resources.find((template) => template.id === resourceTemplateId)?.resources ??
-    resources.find((template) => template.id === "tiny")?.resources ??
-    defaultResources();
+  const selectedResources = resources.find((template) => template.id === resourceTemplateId)?.resources;
+  const activePreset = mode === "source" ? sourceOverride?.id ?? ORIGINAL : resourceTemplateId;
+  const originalLabel = mode === "source" ? t("Use source JSON") : t("Use template values");
 
   useEffect(() => {
     if (templates.length === 0 || templates.some((template) => template.id === selectedTemplateId)) return;
@@ -207,17 +205,16 @@ function AccountSubmitJobPage({
     }
     setCustomVariables(defaults);
     setRestoredTemplateId(selectedTemplate.id);
-    setResourceTemplateId(cached?.resourceTemplateId ?? selectedTemplate.defaultResourceTemplateId ?? "tiny");
+    setResourceTemplateId(ORIGINAL);
   }, [accountId, selectedTemplate?.id, selectedTemplate?.updatedAt]);
 
   useEffect(() => {
     if (!accountId || !selectedTemplateId || selectedTemplateId !== restoredTemplateId || cloneRequest) return;
     writeSubmitJobFormCache(accountId, selectedTemplateId, {
-      resourceTemplateId,
       customVariables
     });
     writeSubmitJobLastTemplate(accountId, selectedTemplateId);
-  }, [accountId, cloneRequest, customVariables, resourceTemplateId, restoredTemplateId, selectedTemplateId]);
+  }, [accountId, cloneRequest, customVariables, restoredTemplateId, selectedTemplateId]);
 
   useEffect(() => {
     if (!clonedJobRequest) return;
@@ -238,43 +235,34 @@ function AccountSubmitJobPage({
     setSourceOrigin("external");
     setSourceJson(formatSourceJobPayload(pendingSourceSubmit.payload));
     setSelectedVirtualClusterId(pendingSourceSubmit.virtualClusterId);
-    runtimeSyncRef.current = {
-      virtualClusterId: pendingSourceSubmit.virtualClusterId,
-      resourceTemplateId
-    };
+    setSourceOverride(undefined);
     setPendingSourceSubmit(undefined);
     toast.success(t("Loaded job configuration into Source submit."));
-  }, [closePreview, pendingSourceSubmit, resourceTemplateId, setPendingSourceSubmit, setSelectedVirtualClusterId]);
+  }, [closePreview, pendingSourceSubmit, setPendingSourceSubmit, setSelectedVirtualClusterId]);
 
-  useEffect(() => {
-    if (mode !== "source" || !virtualClusterId) return;
-
-    const previous = runtimeSyncRef.current;
-    if (!previous) {
-      runtimeSyncRef.current = { virtualClusterId, resourceTemplateId };
+  function selectResources(id: string) {
+    if (mode === "template") {
+      setResourceTemplateId(id);
       return;
     }
-    if (previous.resourceTemplateId === resourceTemplateId) {
+    if (id === ORIGINAL) {
+      if (sourceOverride) setSourceJson(sourceOverride.original);
+      setSourceOverride(undefined);
       return;
     }
-    runtimeSyncRef.current = { virtualClusterId, resourceTemplateId };
-
-    setSourceJson((current) => {
-      const parsed = parseSourceJobPayload(current);
-      if (!parsed.ok) {
-        toast.error("Fix JSON before syncing Runtime selection.");
-        return current;
-      }
-      try {
-        const next = applyRuntimeToSourcePayload(parsed.payload, String(parsed.payload.virtualClusterId ?? ""), selectedResources);
-        const formatted = formatSourceJobPayload(next);
-        return formatted !== current ? formatted : current;
-      } catch {
-        toast.error("Could not apply resource template to source JSON.");
-        return current;
-      }
-    });
-  }, [mode, resourceTemplateId, selectedResources, virtualClusterId]);
+    // A preset edits the source once. Later manual edits are authoritative at submit.
+    const original = sourceOverride?.original ?? sourceJson;
+    const parsed = parseSourceJobPayload(original);
+    if (!parsed.ok) return toast.error(parsed.error);
+    try {
+      const preset = resources.find((item) => item.id === id);
+      if (!preset) return;
+      setSourceJson(formatSourceJobPayload(toStartJobRunRequest(parsed.payload, preset.resources)));
+      setSourceOverride({ id, original });
+    } catch (error) {
+      toast.error(errorMessage(error, t("Could not resolve template JSON.")));
+    }
+  }
 
   const resolution = useMemo(() => {
     if (cloneRequest || !selectedTemplate || !virtualClusterId || selectedTemplate.id !== restoredTemplateId) return {};
@@ -331,42 +319,18 @@ function AccountSubmitJobPage({
   const { payload: resolvedPayload, error: resolutionError } = resolution;
 
   const defaults = useMemo(() => (selectedTemplate ? getDefaultCustomVariableValues(selectedTemplate) : {}), [selectedTemplate]);
-  // Keep the editable EMR payload distinct from the exact request sent to Tauri.
   const { previewPayload, templateRequest, previewErrors } = useMemo(() => {
-    if (cloneRequest)
-      return {
-        previewPayload: cloneRequest,
-        templateRequest: { ...cloneRequest, accountId: cloneRequest.accountId ?? accountId },
-        previewErrors: []
-      };
-    if (!resolvedPayload || !selectedTemplate) return { previewErrors: [resolutionError ?? t("Select a template and cluster")] };
+    const payload = cloneRequest ?? resolvedPayload;
+    if (!payload) return { previewErrors: [resolutionError ?? t("Select a template and cluster")] };
     try {
-      const previewPayload = applyResourceOverride(resolvedPayload, selectedResources);
-      const validation = validateSubmitPayload(previewPayload, formVariables, customVariables);
+      const previewPayload = toStartJobRunRequest(payload, cloneRequest ? undefined : selectedResources);
+      const validation = validateSubmitPayload(previewPayload, cloneRequest ? [] : formVariables, customVariables);
       if (!validation.ok) return { previewPayload, previewErrors: validation.errors };
-      return {
-        previewPayload,
-        templateRequest: {
-          ...toStartJobRunRequest(resolvedPayload, selectedResources),
-          templateName: selectedTemplate.name,
-          accountId
-        },
-        previewErrors: []
-      };
-    } catch {
-      return { previewErrors: [t("Could not resolve template JSON.")] };
+      return { previewPayload, templateRequest: previewPayload, previewErrors: [] };
+    } catch (error) {
+      return { previewPayload: payload, previewErrors: [errorMessage(error, t("Could not resolve template JSON."))] };
     }
-  }, [
-    accountId,
-    cloneRequest,
-    selectedTemplate,
-    resolutionError,
-    resolvedPayload,
-    selectedResources,
-    formVariables,
-    customVariables,
-    t
-  ]);
+  }, [cloneRequest, resolutionError, resolvedPayload, selectedResources, formVariables, customVariables, t]);
   const source = useMemo(() => mode === "source" ? parseSourceJobPayload(sourceJson) : undefined, [mode, sourceJson]);
   const target = source ? (source.ok ? source.payload : undefined) : previewPayload;
   const targetMismatch = Boolean(cluster && target && target.virtualClusterId !== virtualClusterId);
@@ -379,26 +343,30 @@ function AccountSubmitJobPage({
     }
     if (mode === "template") enterSourceMode();
     setSourceJson(formatSourceJobPayload({ ...target, virtualClusterId }));
+    setSourceOverride((current) => current && {
+      ...current, original: formatSourceJobPayload({ ...JSON.parse(current.original), virtualClusterId })
+    });
   }
 
   const submit = useCallback(async () => {
     try {
       let request: StartJobRunRequest | undefined;
-      if (mode === "source") {
-        const parsed = parseSourceJobPayload(sourceJson);
-        if (!parsed.ok) {
-          toast.error(parsed.error);
+      if (source) {
+        if (!source.ok) {
+          toast.error(source.error);
           return;
         }
-        const overridden = applyResourceOverride(parsed.payload, selectedResources);
-        const validation = validateSubmitPayload(overridden);
+        request = toStartJobRunRequest(source.payload);
+        const validation = validateSubmitPayload(request);
         if (!validation.ok) {
           validation.errors.forEach((message) => toast.error(message));
           return;
         }
-        request = toStartJobRunRequest(parsed.payload, selectedResources);
-      } else {
-        request = templateRequest;
+      } else if (templateRequest) {
+        request = {
+          ...templateRequest,
+          templateName: cloneRequest ? cloneRequest.templateName : selectedTemplate?.name
+        };
       }
       if (!request) {
         previewErrors.forEach((message) => toast.error(message));
@@ -415,7 +383,7 @@ function AccountSubmitJobPage({
     } catch (error) {
       toast.error(errorMessage(error, "Failed to submit job."));
     }
-  }, [virtualClusterId, templateRequest, previewErrors, accountId, showSubmission, mode, selectedResources, sourceJson, startJobRun, t]);
+  }, [virtualClusterId, templateRequest, previewErrors, accountId, showSubmission, source, cloneRequest, selectedTemplate, startJobRun, t]);
 
   const enterSourceMode = useCallback(() => {
     closePreview();
@@ -426,9 +394,9 @@ function AccountSubmitJobPage({
       setSourceJson("{}");
       setSourceOrigin("external");
     }
-    runtimeSyncRef.current = virtualClusterId ? { virtualClusterId, resourceTemplateId } : null;
+    setSourceOverride(undefined);
     setMode("source");
-  }, [cloneRequest, closePreview, previewPayload, resourceTemplateId, virtualClusterId]);
+  }, [cloneRequest, closePreview, previewPayload]);
 
   const enterTemplateMode = useCallback(() => {
     if (sourceOrigin === "template") {
@@ -486,7 +454,7 @@ function AccountSubmitJobPage({
         description: description || undefined,
         payloadTemplate: parameterized.payloadTemplate,
         customVariables: parameterized.customVariables,
-        defaultResourceTemplateId: resourceTemplateId,
+        defaultResourceTemplateId: sourceOverride?.id,
         builtIn: false,
         createdAt: now,
         updatedAt: now
@@ -506,7 +474,7 @@ function AccountSubmitJobPage({
     } catch (error) {
       toast.error(errorMessage(error, "Failed to create template."));
     }
-  }, [createTemplate, createTemplateDescription, createTemplateName, resourceTemplateId, sourceJson]);
+  }, [createTemplate, createTemplateDescription, createTemplateName, sourceOverride, sourceJson]);
 
   const beginFormPaneResize = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -604,7 +572,7 @@ function AccountSubmitJobPage({
 
   const latest = submissionJobs.data?.[0];
   const showPreview = previewOpen && mode === "template";
-  const resource = selectedResources;
+  const resource = resources.find((item) => item.id === activePreset)?.resources;
   return (
     <div ref={splitContainerRef} className="flex h-[calc(100vh-3rem)] min-h-0 flex-col overflow-hidden">
       <div
@@ -715,17 +683,20 @@ function AccountSubmitJobPage({
                     </Field>
                     <Field label={t("Resource Template")}>
                       <div className="flex min-w-0 items-center gap-1">
-                        <Select value={resourceTemplateId} onValueChange={setResourceTemplateId}>
+                        <Select value={activePreset} onValueChange={selectResources}>
                           <SelectTrigger className="h-[34px] min-w-0 flex-1 [&>span]:truncate" aria-label={t("Resource Template")}>
                             <SelectValue placeholder={t("Select resources")}>
-                              {resources.find((item) => item.id === resourceTemplateId)?.name}
+                              {resources.find((item) => item.id === activePreset)?.name ?? originalLabel}
                             </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectGroup>
+                              <SelectItem value={ORIGINAL}>{originalLabel}</SelectItem>
                               {resources.map(({ id, name, resources: r }) => (
                                 <SelectItem key={id} value={id} textValue={name}>
-                                  <span className="block">{name}</span>
+                                  <span className="block">
+                                    {name}{mode === "template" && selectedTemplate?.defaultResourceTemplateId === id && t(" · Recommended")}
+                                  </span>
                                   <span className="block text-xs text-muted-foreground">
                                     Driver {r.driverCores}c / {r.driverMemory} · Executors {r.executorInstances} × {r.executorCores}c /{" "}
                                     {r.executorMemory}
@@ -751,12 +722,11 @@ function AccountSubmitJobPage({
                     </Field>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                    <span className="flex items-center gap-1.5">
-                      <Cpu className="size-3.5" />
-                      Driver {resource.driverCores}c / {resource.driverMemory}
-                    </span>
-                    <span>
-                      Executors {resource.executorInstances} × {resource.executorCores}c / {resource.executorMemory}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Cpu className="size-3.5 shrink-0" />
+                      {resource
+                        ? `Driver ${resource.driverCores}c / ${resource.driverMemory} · Executors ${resource.executorInstances} × ${resource.executorCores}c / ${resource.executorMemory}`
+                        : t("Resources unchanged")}
                     </span>
                     <span className="ml-auto truncate">
                       {account?.name} · {account?.region}
@@ -813,6 +783,7 @@ function AccountSubmitJobPage({
                     <JsonTemplateEditor
                       value={sourceJson}
                       onChange={(value) => {
+                        setSourceOverride(undefined);
                         setSourceJson(value);
                         setSourceOrigin("external");
                       }}
@@ -1024,10 +995,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </div>
   );
-}
-
-function defaultResources(): SparkResourceConfig {
-  return { driverCores: 1, driverMemory: "1G", executorCores: 1, executorMemory: "1G", executorInstances: 1 };
 }
 
 function errorMessage(error: unknown, fallback: string) {

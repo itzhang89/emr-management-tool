@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyRuntimeToSourcePayload,
   describeJobToStartJobPayload,
   formatSourceJobPayload,
   isSparkSubmitDescribe,
+  normalizeStartJobPayload,
   parseSourceJobPayload
 } from "./startJobPayload";
 import type { JobRunSummary } from "@/types/domain";
@@ -93,21 +93,21 @@ describe("startJobPayload", () => {
     ).toThrow(/sparkSubmit/i);
   });
 
-  it("applyRuntimeToSourcePayload sets virtual cluster and resource overrides", () => {
+  it("strips saved UI fields and normalizes monitoring without changing the input", () => {
     const payload = describeJobToStartJobPayload(baseJob());
-    const next = applyRuntimeToSourcePayload(payload, "vc-new", {
-      driverCores: 4,
-      driverMemory: "8G",
-      executorCores: 2,
-      executorMemory: "4G",
-      executorInstances: 5
-    });
-    expect(next.virtualClusterId).toBe("vc-new");
-    expect(next.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters).toContain("spark.driver.cores=4");
-    const sparkDefaults = next.configurationOverrides?.applicationConfiguration?.find(
-      (item) => (item as { classification?: string }).classification === "spark-defaults"
-    ) as { properties: Record<string, string> } | undefined;
-    expect(sparkDefaults?.properties["spark.executor.instances"]).toBe("5");
+    const legacy = { ...payload, tags: { owner: "team" }, application: {}, arguments: [], resources: {}, sparkConfig: {},
+      templateName: "old", accountId: "other", configurationOverrides: { monitoringConfiguration: { persistentAppUi: "Disabled" } } };
+    expect(normalizeStartJobPayload(legacy)).toEqual({ ...payload, tags: legacy.tags,
+      configurationOverrides: { monitoringConfiguration: { persistentAppUI: "DISABLED" } } });
+    expect(legacy.configurationOverrides.monitoringConfiguration.persistentAppUi).toBe("Disabled");
+  });
+
+  it("rejects unsupported fields and invalid monitoring settings with their paths", () => {
+    const payload = describeJobToStartJobPayload(baseJob());
+    const unsupported = { ...payload, retryPolicyConfiguration: { maxAttempts: 2 } };
+    expect(() => normalizeStartJobPayload(unsupported)).toThrow(/retryPolicyConfiguration/);
+    const invalid = { ...payload, configurationOverrides: { monitoringConfiguration: { persistentAppUi: "yes" } } };
+    expect(() => normalizeStartJobPayload(invalid)).toThrow(/monitoringConfiguration.persistentAppUi/);
   });
 
   it("parses and formats source JSON", () => {

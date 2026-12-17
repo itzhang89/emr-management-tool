@@ -1,7 +1,77 @@
-import { applyResourceOverride } from "@/services/resourceOverride";
-import type { AwsDescribedJobRun, JobRunSummary, ResolvedJobPayload, SparkResourceConfig } from "@/types/domain";
+import { z } from "zod";
+import type { AwsDescribedJobRun, JobRunSummary, ResolvedJobPayload } from "@/types/domain";
 
 export type StartJobPayloadJson = ResolvedJobPayload;
+
+type ApplicationConfiguration = {
+  classification: string;
+  properties?: Record<string, string>;
+  configurations?: ApplicationConfiguration[];
+};
+
+// Older DescribeJobRun snapshots serialized absent optional fields as null.
+function optionalField<T extends z.ZodType>(schema: T) {
+  return schema.nullish().transform((value) => value ?? undefined);
+}
+
+const configuration: z.ZodType<ApplicationConfiguration> = z.lazy(() =>
+  z.strictObject({
+    classification: z.string().min(1),
+    properties: optionalField(z.record(z.string(), z.string())),
+    configurations: z.array(configuration).optional()
+  })
+);
+
+const persistentAppUI = z.string().toUpperCase().pipe(z.enum(["ENABLED", "DISABLED"]));
+const monitoring = z.strictObject({
+  persistentAppUI: optionalField(persistentAppUI),
+  persistentAppUi: optionalField(persistentAppUI),
+  cloudWatchMonitoringConfiguration: optionalField(z.strictObject({
+    logGroupName: z.string().min(1),
+    logStreamNamePrefix: optionalField(z.string())
+  })),
+  s3MonitoringConfiguration: optionalField(z.strictObject({ logUri: z.string().min(1) }))
+}).transform(({ persistentAppUi, ...rest }, ctx) => {
+  if (persistentAppUi && rest.persistentAppUI && persistentAppUi !== rest.persistentAppUI) {
+    ctx.addIssue({ code: "custom", message: "Conflicting persistentAppUI and persistentAppUi values" });
+  }
+  if (persistentAppUi) rest.persistentAppUI = persistentAppUi;
+  return rest;
+});
+
+// Only expose fields that the Rust StartJobRun builder actually forwards.
+const startJobPayload = z.strictObject({
+  name: z.string(),
+  virtualClusterId: z.string(),
+  executionRoleArn: z.string(),
+  releaseLabel: z.string(),
+  jobDriver: z.strictObject({
+    sparkSubmitJobDriver: z.strictObject({
+      entryPoint: z.string(),
+      entryPointArguments: z.array(z.string()).optional(),
+      sparkSubmitParameters: z.string().optional()
+    })
+  }),
+  configurationOverrides: z.strictObject({
+    applicationConfiguration: z.array(configuration).optional(),
+    monitoringConfiguration: optionalField(monitoring)
+  }).optional(),
+  tags: z.record(z.string(), z.string()).optional()
+});
+
+export function normalizeStartJobPayload(payload: ResolvedJobPayload): ResolvedJobPayload {
+  // Older previews and saved requests included UI metadata. Never trust it as account context.
+  const input: Record<string, unknown> = { ...payload };
+  for (const key of ["application", "arguments", "resources", "sparkConfig", "templateName", "accountId"]) {
+    delete input[key];
+  }
+  if (input.configurationOverrides == null) delete input.configurationOverrides;
+  const result = startJobPayload.safeParse(input);
+  if (!result.success) {
+    throw new Error(result.error.issues.map(({ path, message }) => `${path.join(".") || "StartJobRun"}: ${message}`).join("\n"));
+  }
+  return result.data;
+}
 
 export function isSparkSubmitDescribe(job: JobRunSummary): boolean {
   return job.describeDetails?.jobDriver?.type === "sparkSubmit";
@@ -16,9 +86,6 @@ export function describeJobToStartJobPayload(job: JobRunSummary): StartJobPayloa
   if (!driver || driver.type !== "sparkSubmit") {
     throw new Error("Only sparkSubmit jobs can be converted to a StartJobRun payload.");
   }
-  if (!details.executionRoleArn?.trim() || !details.releaseLabel?.trim()) {
-    // Still build what we can; missing fields are allowed in the object and blocked at submit validation.
-  }
 
   const payload: StartJobPayloadJson = {
     name: job.name,
@@ -29,7 +96,7 @@ export function describeJobToStartJobPayload(job: JobRunSummary): StartJobPayloa
       sparkSubmitJobDriver: {
         entryPoint: driver.entryPoint ?? "",
         entryPointArguments: driver.entryPointArguments ?? [],
-        sparkSubmitParameters: driver.sparkSubmitParameters ?? ""
+        sparkSubmitParameters: driver.sparkSubmitParameters
       }
     }
   };
@@ -89,13 +156,4 @@ export function parseSourceJobPayload(
 
 export function formatSourceJobPayload(payload: StartJobPayloadJson): string {
   return JSON.stringify(payload, null, 2);
-}
-
-export function applyRuntimeToSourcePayload(
-  payload: StartJobPayloadJson,
-  virtualClusterId: string,
-  resources: SparkResourceConfig
-): StartJobPayloadJson {
-  const withCluster = { ...payload, virtualClusterId };
-  return applyResourceOverride(withCluster, resources);
 }

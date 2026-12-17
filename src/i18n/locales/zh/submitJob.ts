@@ -15,6 +15,11 @@ const submitJob: TranslationDictionary = {
     "选择作业的运行位置，以及要应用的资源配置模板。",
   "Virtual Cluster": "虚拟集群",
   "Resource Template": "资源配置模板",
+  "Use template values": "沿用模板配置",
+  "Use source JSON": "沿用源码配置",
+  "Resources unchanged": "保留原始 Spark 资源配置",
+  " · Recommended": " · 推荐",
+  "Fix JSON before syncing Runtime selection.": "请先修复 JSON，再同步运行时配置。",
   "Select resources": "选择资源配置",
 
   "Refresh recent submissions": "刷新最近提交",

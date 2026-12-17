@@ -1,3 +1,4 @@
+import { normalizeStartJobPayload } from "./startJobPayload";
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
   AccountTemplateVariables,
@@ -190,7 +191,12 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
       call<string>("describe_job_run_json", request),
     getJobLogConfiguration: (request: { accountId: string; id: string; virtualClusterId: string }) =>
       call<JobLogConfiguration>("get_job_log_configuration", request),
-    startJobRun: (request: StartJobRunRequest) => call<JobRunSummary>("start_job_run", request),
+    startJobRun: async (request: StartJobRunRequest) =>
+      call<JobRunSummary>("start_job_run", {
+        accountId: request.accountId,
+        templateName: request.templateName,
+        payload: normalizeStartJobPayload(request)
+      }),
     cancelJobRun: (request: { accountId?: string; id: string; virtualClusterId: string }) =>
       call<JobRunSummary>("cancel_job_run", request),
     listTemplates: () =>

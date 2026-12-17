@@ -1129,12 +1129,11 @@ mod tests {
         prune_job_history, upsert_job_history,
     };
     use crate::models::{
-        JarApplicationConfig, JobDriverRequest, JobHistoryFilter, JobRunSummary, SparkResourceConfig,
+        JobDriverRequest, JobHistoryFilter, JobRunSummary,
         SparkSubmitJobDriverRequest, StartJobRunRequest,
     };
     use chrono::{Duration, Utc};
     use sqlx::sqlite::SqlitePoolOptions;
-    use std::collections::HashMap;
 
     #[tokio::test]
     async fn dashboard_history_reads_only_recent_results_and_all_running_jobs_in_scope() {
@@ -1952,25 +1951,12 @@ mod tests {
                 virtual_cluster_id: virtual_cluster_id.to_string(),
                 execution_role_arn: "arn:aws:iam::123456789012:role/EMR".to_string(),
                 release_label: "emr-7.2.0-latest".to_string(),
-                application: JarApplicationConfig {
-                    r#type: "jar".to_string(),
-                    jar_path: "s3://bucket/app.jar".to_string(),
-                    main_class: "com.example.Main".to_string(),
-                },
-                arguments: vec![],
-                resources: SparkResourceConfig {
-                    driver_cores: 1,
-                    driver_memory: "1G".to_string(),
-                    executor_cores: 1,
-                    executor_memory: "1G".to_string(),
-                    executor_instances: 1,
-                },
-                spark_config: HashMap::new(),
+                tags: None,
                 job_driver: JobDriverRequest {
                     spark_submit_job_driver: SparkSubmitJobDriverRequest {
                         entry_point: "s3://bucket/app.jar".to_string(),
-                        entry_point_arguments: vec![],
-                        spark_submit_parameters: String::new(),
+                        entry_point_arguments: Some(vec![]),
+                        spark_submit_parameters: Some(String::new()),
                     },
                 },
                 configuration_overrides: None,

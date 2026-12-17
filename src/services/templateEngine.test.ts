@@ -193,7 +193,8 @@ describe("templateEngine", () => {
 
     expect(request.jobDriver.sparkSubmitJobDriver.entryPoint).toBe("s3://bucket/app.jar");
     expect(request.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters).toContain("spark.driver.cores=2");
-    expect(request.application.mainClass).toBe("com.example.Main");
+    expect(request).not.toHaveProperty("application");
+    expect(request.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters).toContain("--class com.example.Main");
   });
 
   it("formats boolean variables using format", () => {

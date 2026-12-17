@@ -2,10 +2,10 @@ import type {
   JobConfigTemplate,
   ResolvedJobPayload,
   SparkResourceConfig,
-  StartJobRunRequest,
   TemplateResolveContext,
   TemplateVariableDefinition
 } from "@/types/domain";
+import { normalizeStartJobPayload } from "./startJobPayload";
 import { applyResourceOverride } from "@/services/resourceOverride";
 import { formatBooleanValue, parseBooleanOutputStyle } from "@/services/booleanVariable";
 import { defaultFormatForVariableType, formatWithPattern } from "@/services/dateFormat";
@@ -169,51 +169,10 @@ export function validateSubmitPayload(
 
 export function toStartJobRunRequest(
   payload: ResolvedJobPayload,
-  resources: SparkResourceConfig
-): StartJobRunRequest {
-  const overridden = applyResourceOverride(payload, resources);
-  const sparkDriver = overridden.jobDriver.sparkSubmitJobDriver;
-  const sparkConfig = extractSparkConfig(sparkDriver.sparkSubmitParameters ?? "");
-
-  return {
-    name: overridden.name,
-    virtualClusterId: overridden.virtualClusterId,
-    executionRoleArn: overridden.executionRoleArn,
-    releaseLabel: overridden.releaseLabel,
-    application: {
-      type: "jar",
-      jarPath: sparkDriver.entryPoint,
-      mainClass: extractMainClass(sparkDriver.sparkSubmitParameters ?? "")
-    },
-    arguments: sparkDriver.entryPointArguments ?? [],
-    resources,
-    sparkConfig,
-    jobDriver: {
-      sparkSubmitJobDriver: {
-        entryPoint: sparkDriver.entryPoint,
-        entryPointArguments: sparkDriver.entryPointArguments ?? [],
-        sparkSubmitParameters: sparkDriver.sparkSubmitParameters ?? ""
-      }
-    },
-    configurationOverrides: overridden.configurationOverrides
-  };
-}
-
-function extractMainClass(sparkSubmitParameters: string) {
-  const match = sparkSubmitParameters.match(/--class\s+(\S+)/);
-  return match?.[1] ?? "";
-}
-
-function extractSparkConfig(sparkSubmitParameters: string) {
-  const config: Record<string, string> = {};
-  const matches = sparkSubmitParameters.matchAll(/--conf\s+([^=\s]+)=([^\s]+)/g);
-  for (const match of matches) {
-    const [, key, value] = match;
-    if (!key.startsWith("spark.driver.") && !key.startsWith("spark.executor.")) {
-      config[key] = value;
-    }
-  }
-  return config;
+  resources?: SparkResourceConfig
+): ResolvedJobPayload {
+  const normalized = normalizeStartJobPayload(payload);
+  return resources ? applyResourceOverride(normalized, resources) : normalized;
 }
 
 function stringifyVariableValue(

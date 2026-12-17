@@ -12,8 +12,7 @@ use crate::db::repository;
 use crate::db::runbooks::{self, MatchRunbooksContext, MatchedRunbook};
 use crate::error::AppResult;
 use crate::models::{
-    JarApplicationConfig, JobDriverRequest, JobRunRequest, JobRunSummary, SparkResourceConfig,
-    SparkSubmitJobDriverRequest, StartJobRunRequest,
+    JobDriverRequest, JobRunRequest, JobRunSummary, SparkSubmitJobDriverRequest, StartJobRunRequest,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -119,7 +118,7 @@ pub async fn propose_rerun_job(
         Err(message) => return Ok(ProposeRerunJobResult::refused(&message)),
     };
 
-    let started = emr::start_job_run(app.clone(), request).await?;
+    let started = emr::submit_job(app.clone(), request).await?;
     let new_job_id = started.id.clone();
     Ok(ProposeRerunJobResult {
         ok: true,
@@ -241,38 +240,18 @@ fn start_request_from_describe(job: &JobRunSummary) -> Result<StartJobRunRequest
         );
     }
 
-    let main_class = spark_submit_parameters
-        .split_whitespace()
-        .skip_while(|token| *token != "--class")
-        .nth(1)
-        .unwrap_or("")
-        .to_string();
-
     Ok(StartJobRunRequest {
         account_id: job.account_id.clone(),
         name: job.name.clone(),
         virtual_cluster_id: job.virtual_cluster_id.clone(),
         execution_role_arn,
         release_label,
-        application: JarApplicationConfig {
-            r#type: "jar".into(),
-            jar_path: entry_point.clone(),
-            main_class,
-        },
-        arguments: entry_point_arguments.clone(),
-        resources: SparkResourceConfig {
-            driver_cores: 1,
-            driver_memory: "2G".into(),
-            executor_cores: 1,
-            executor_memory: "2G".into(),
-            executor_instances: 1,
-        },
-        spark_config: Default::default(),
+        tags: None,
         job_driver: JobDriverRequest {
             spark_submit_job_driver: SparkSubmitJobDriverRequest {
                 entry_point,
-                entry_point_arguments,
-                spark_submit_parameters,
+                entry_point_arguments: Some(entry_point_arguments),
+                spark_submit_parameters: Some(spark_submit_parameters),
             },
         },
         configuration_overrides: details.configuration_overrides.clone(),
@@ -331,9 +310,9 @@ mod tests {
         assert_eq!(request.job_driver.spark_submit_job_driver.entry_point, "s3://bucket/app.jar");
         assert_eq!(
             request.job_driver.spark_submit_job_driver.entry_point_arguments,
-            vec!["--date", "2026-01-01"]
+            Some(vec!["--date".into(), "2026-01-01".into()])
         );
-        assert_eq!(request.application.main_class, "com.example.Main");
+
         assert_eq!(request.execution_role_arn, "arn:aws:iam::1:role/EMR");
     }
 

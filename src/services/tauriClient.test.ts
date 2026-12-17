@@ -14,6 +14,24 @@ describe("createTauriClient", () => {
     expect(invoke).toHaveBeenCalledWith("list_virtual_clusters", { request: { accountId: "acct-prod" } });
   });
 
+  it("separates account and template context from the AWS payload on legacy reruns", async () => {
+    const invoke = vi.fn().mockResolvedValue({});
+    const client = createTauriClient(invoke);
+    const payload = {
+      name: "network-test", virtualClusterId: "vc-1", executionRoleArn: "role", releaseLabel: "emr-7.2.0-latest",
+      jobDriver: { sparkSubmitJobDriver: { entryPoint: "s3://example/network_test.py" } }
+    };
+    const context = { accountId: "acct-test", templateName: "network-test" };
+    const stored = JSON.parse(JSON.stringify({
+      ...payload, ...context, application: { type: "jar" }, resources: {},
+      configurationOverrides: { monitoringConfiguration: { persistentAppUi: "Enabled", s3MonitoringConfiguration: null } }
+    }));
+    await client.startJobRun(stored);
+    expect(invoke).toHaveBeenCalledWith("start_job_run", { request: {
+      ...context, payload: { ...payload, configurationOverrides: { monitoringConfiguration: { persistentAppUI: "ENABLED" } } }
+    } });
+  });
+
   it("sends the update channel nested under request", async () => {
     const invoke = vi.fn().mockResolvedValue(null);
     const client = createTauriClient(invoke);

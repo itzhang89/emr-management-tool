@@ -148,8 +148,8 @@ const templates: TranslationDictionary = {
   "Create application config template": "创建应用配置模板",
   "Reset restores the editor to the state from when it was opened or first imported.":
     "重置会将编辑器恢复到打开时或首次导入时的状态。",
-  "Default Resource Template": "默认资源配置模板",
-  "Optional default resource": "可选的默认资源",
+  "Recommended Resource Template": "推荐资源配置模板",
+  "Optional recommended resource": "可选的推荐资源",
   "Reset will overwrite all current settings with the initial template state. Continue?":
     "重置将用初始模板状态覆盖当前所有设置。是否继续？",
   "Reset": "重置",

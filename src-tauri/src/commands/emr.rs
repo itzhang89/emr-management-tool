@@ -14,6 +14,7 @@ use aws_sdk_emrcontainers::types::{
     JobDriver, JobRun, MonitoringConfiguration, S3MonitoringConfiguration, SparkSubmitJobDriver,
 };
 use chrono::Utc;
+use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
@@ -351,12 +352,32 @@ async fn cache_terminal_job_log_configuration(
     }
 }
 
+// Keep the on-disk request flat so existing job history remains readable.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubmitJobRequest {
+    account_id: Option<String>,
+    template_name: Option<String>,
+    payload: StartJobRunRequest,
+}
+
 #[tauri::command]
-pub async fn start_job_run(
+pub async fn start_job_run(app: AppHandle, request: SubmitJobRequest) -> AppResult<JobRunSummary> {
+    let stored = StartJobRunRequest {
+        account_id: request.account_id,
+        template_name: request.template_name,
+        ..request.payload
+    };
+    submit_job(app, stored).await
+}
+
+pub(crate) async fn submit_job(
     app: AppHandle,
     request: StartJobRunRequest,
 ) -> AppResult<JobRunSummary> {
     validate_start_job_request(&request)?;
+    let job_driver = build_job_driver(&request)?;
+    let overrides = build_configuration_overrides(request.configuration_overrides.as_ref())?;
     let runtime = runtime_for_context(
         &app,
         AwsCommandContext {
@@ -365,7 +386,6 @@ pub async fn start_job_run(
     )
     .await?;
     let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
-    let job_driver = build_job_driver(&request)?;
     let client_token = uuid::Uuid::new_v4().to_string();
     let virtual_cluster_id = request.virtual_cluster_id.clone();
     let mut operation = client
@@ -375,10 +395,9 @@ pub async fn start_job_run(
         .client_token(client_token)
         .execution_role_arn(request.execution_role_arn.clone())
         .release_label(request.release_label.clone())
+        .set_tags(request.tags.clone())
         .job_driver(job_driver);
-    if let Some(overrides) =
-        build_configuration_overrides(request.configuration_overrides.as_ref())?
-    {
+    if let Some(overrides) = overrides {
         operation = operation.configuration_overrides(overrides);
     }
     let response = operation.send().await.map_err(|error| {
@@ -468,28 +487,11 @@ pub async fn cancel_job_run(app: AppHandle, request: JobRunRequest) -> AppResult
 }
 
 fn build_job_driver(request: &StartJobRunRequest) -> AppResult<JobDriver> {
+    let driver = &request.job_driver.spark_submit_job_driver;
     let spark_driver = SparkSubmitJobDriver::builder()
-        .entry_point(
-            request
-                .job_driver
-                .spark_submit_job_driver
-                .entry_point
-                .clone(),
-        )
-        .set_entry_point_arguments(Some(
-            request
-                .job_driver
-                .spark_submit_job_driver
-                .entry_point_arguments
-                .clone(),
-        ))
-        .spark_submit_parameters(
-            request
-                .job_driver
-                .spark_submit_job_driver
-                .spark_submit_parameters
-                .clone(),
-        )
+        .entry_point(driver.entry_point.clone())
+        .set_entry_point_arguments(driver.entry_point_arguments.clone())
+        .set_spark_submit_parameters(driver.spark_submit_parameters.clone())
         .build()
         .map_err(|error| AppError::validation(error.to_string()))?;
 
@@ -516,16 +518,8 @@ fn validate_start_job_request(request: &StartJobRunRequest) -> AppResult<()> {
         .entry_point
         .trim()
         .to_string();
-    let jar_path = if entry_point.is_empty() {
-        request.application.jar_path.clone()
-    } else {
-        entry_point
-    };
-    if request.application.r#type != "jar" {
-        return Err(AppError::validation("Only Jar applications are supported."));
-    }
-    if !jar_path.starts_with("s3://") {
-        return Err(AppError::validation("Jar Path must be an S3 URI."));
+    if !entry_point.starts_with("s3://") {
+        return Err(AppError::validation("Spark entry point must be an S3 URI."));
     }
     if request.execution_role_arn.trim().is_empty() {
         return Err(AppError::validation("Execution role ARN is required."));
@@ -538,103 +532,118 @@ fn is_valid_emr_job_name(name: &str) -> bool {
         .all(|value| value.is_ascii_alphanumeric() || matches!(value, '.' | '-' | '_' | '/' | '#'))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OverridesInput {
+    application_configuration: Option<Vec<ConfigurationInput>>,
+    monitoring_configuration: Option<MonitoringInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigurationInput {
+    classification: String,
+    properties: Option<std::collections::HashMap<String, String>>,
+    configurations: Option<Vec<ConfigurationInput>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MonitoringInput {
+    #[serde(rename = "persistentAppUI", alias = "persistentAppUi")]
+    persistent_app_ui: Option<String>,
+    cloud_watch_monitoring_configuration: Option<CloudWatchInput>,
+    s3_monitoring_configuration: Option<S3Input>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CloudWatchInput {
+    log_group_name: String,
+    log_stream_name_prefix: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct S3Input {
+    log_uri: String,
+}
+
 fn build_configuration_overrides(
     value: Option<&serde_json::Value>,
 ) -> AppResult<Option<ConfigurationOverrides>> {
     let Some(value) = value else {
         return Ok(None);
     };
-    let application_configuration = value
-        .get("applicationConfiguration")
-        .and_then(|items| items.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|value| build_configuration(value, 1))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let monitoring_configuration = value
-        .get("monitoringConfiguration")
-        .and_then(build_monitoring_configuration);
-
-    if application_configuration.is_empty() && monitoring_configuration.is_none() {
-        return Ok(None);
-    }
-
+    let input = OverridesInput::deserialize(value)
+        .map_err(|error| AppError::validation(format!("configurationOverrides: {error}")))?;
     let mut builder = ConfigurationOverrides::builder();
-    if !application_configuration.is_empty() {
-        builder = builder.set_application_configuration(Some(application_configuration));
+    if let Some(items) = input.application_configuration {
+        builder = builder.set_application_configuration(Some(build_configurations(items, 1)?));
     }
-    if let Some(monitoring) = monitoring_configuration {
-        builder = builder.monitoring_configuration(monitoring);
+    if let Some(monitoring) = input.monitoring_configuration {
+        builder = builder.monitoring_configuration(build_monitoring_configuration(monitoring)?);
     }
-
     Ok(Some(builder.build()))
 }
 
-fn build_configuration(value: &serde_json::Value, depth: usize) -> Option<Configuration> {
-    let classification = value.get("classification")?.as_str()?.to_string();
-    let mut builder = Configuration::builder().classification(classification);
-    if let Some(properties) = value.get("properties").and_then(|props| props.as_object()) {
-        for (key, property_value) in properties {
-            if let Some(property) = property_value.as_str() {
-                builder = builder.properties(key, property);
-            }
-        }
+fn build_configurations(
+    items: Vec<ConfigurationInput>,
+    depth: usize,
+) -> AppResult<Vec<Configuration>> {
+    if depth > MAX_CONFIGURATION_DEPTH && !items.is_empty() {
+        return Err(AppError::validation(
+            "Application configuration nesting exceeds 32 levels.",
+        ));
     }
-    if depth < MAX_CONFIGURATION_DEPTH {
-        if let Some(configurations) = value
-            .get("configurations")
-            .and_then(|items| items.as_array())
-        {
-            let nested = configurations
-                .iter()
-                .filter_map(|value| build_configuration(value, depth + 1))
-                .collect::<Vec<_>>();
-            if !nested.is_empty() {
-                builder = builder.set_configurations(Some(nested));
+    items
+        .into_iter()
+        .map(|item| {
+            let mut builder = Configuration::builder()
+                .classification(item.classification)
+                .set_properties(item.properties);
+            if let Some(children) = item.configurations {
+                builder =
+                    builder.set_configurations(Some(build_configurations(children, depth + 1)?));
             }
-        }
-    }
-    builder.build().ok()
+            builder
+                .build()
+                .map_err(|error| AppError::validation(error.to_string()))
+        })
+        .collect()
 }
 
-fn build_monitoring_configuration(value: &serde_json::Value) -> Option<MonitoringConfiguration> {
+fn build_monitoring_configuration(input: MonitoringInput) -> AppResult<MonitoringConfiguration> {
+    use aws_sdk_emrcontainers::types::PersistentAppUi;
     let mut builder = MonitoringConfiguration::builder();
-    let mut has_config = false;
-    if let Some(cloud_watch) = value
-        .get("cloudWatchMonitoringConfiguration")
-        .and_then(|config| {
-            let log_group = config.get("logGroupName")?.as_str()?;
-            let mut cloud_watch_builder =
-                CloudWatchMonitoringConfiguration::builder().log_group_name(log_group);
-            if let Some(prefix) = config
-                .get("logStreamNamePrefix")
-                .and_then(|prefix| prefix.as_str())
-            {
-                cloud_watch_builder = cloud_watch_builder.log_stream_name_prefix(prefix);
+    if let Some(value) = input.persistent_app_ui {
+        let setting = match value.to_ascii_uppercase().as_str() {
+            "ENABLED" => PersistentAppUi::Enabled,
+            "DISABLED" => PersistentAppUi::Disabled,
+            _ => {
+                return Err(AppError::validation(
+                    "persistentAppUI must be ENABLED or DISABLED.",
+                ))
             }
-            cloud_watch_builder.build().ok()
-        })
-    {
-        builder = builder.cloud_watch_monitoring_configuration(cloud_watch);
-        has_config = true;
+        };
+        builder = builder.persistent_app_ui(setting);
     }
-    if let Some(s3) = value.get("s3MonitoringConfiguration").and_then(|config| {
-        let log_uri = config.get("logUri")?.as_str()?;
-        S3MonitoringConfiguration::builder()
-            .log_uri(log_uri)
+    if let Some(config) = input.cloud_watch_monitoring_configuration {
+        let cloud_watch = CloudWatchMonitoringConfiguration::builder()
+            .log_group_name(config.log_group_name)
+            .set_log_stream_name_prefix(config.log_stream_name_prefix)
             .build()
-            .ok()
-    }) {
+            .map_err(|error| AppError::validation(error.to_string()))?;
+        builder = builder.cloud_watch_monitoring_configuration(cloud_watch);
+    }
+    if let Some(config) = input.s3_monitoring_configuration {
+        let s3 = S3MonitoringConfiguration::builder()
+            .log_uri(config.log_uri)
+            .build()
+            .map_err(|error| AppError::validation(error.to_string()))?;
         builder = builder.s3_monitoring_configuration(s3);
-        has_config = true;
     }
-    if !has_config {
-        return None;
-    }
-    Some(builder.build())
+    Ok(builder.build())
 }
 
 fn normalized_virtual_cluster_id(virtual_cluster_id: Option<String>) -> Option<String> {
@@ -774,7 +783,7 @@ fn map_monitoring_configuration(
     monitoring: &aws_sdk_emrcontainers::types::MonitoringConfiguration,
 ) -> serde_json::Value {
     serde_json::json!({
-        "persistentAppUi": monitoring.persistent_app_ui().map(|value| value.as_str()),
+        "persistentAppUI": monitoring.persistent_app_ui().map(|value| value.as_str()),
         "cloudWatchMonitoringConfiguration": monitoring
             .cloud_watch_monitoring_configuration()
             .map(|cloud_watch| {
@@ -930,10 +939,7 @@ mod tests {
         map_job_run, normalize_pagination_token, normalized_virtual_cluster_id,
         should_continue_pagination, validate_start_job_request,
     };
-    use crate::models::{
-        JarApplicationConfig, JobDriverRequest, SparkResourceConfig, SparkSubmitJobDriverRequest,
-        StartJobRunRequest,
-    };
+    use crate::models::{JobDriverRequest, SparkSubmitJobDriverRequest, StartJobRunRequest};
     use aws_sdk_emrcontainers::types::{
         CloudWatchMonitoringConfiguration, ConfigurationOverrides, JobRun, JobRunState,
         MonitoringConfiguration, RetryPolicyConfiguration, RetryPolicyExecution,
@@ -1137,6 +1143,55 @@ mod tests {
     }
 
     #[test]
+    fn submits_python_from_legacy_history_without_jar_metadata() {
+        let mut stored = serde_json::to_value(valid_start_job_request()).unwrap();
+        stored["application"] =
+            serde_json::json!({"type":"jar","jarPath":"s3://bucket/network_test.py"});
+        stored["arguments"] = serde_json::json!([]);
+        stored["resources"] = serde_json::json!({});
+        stored["sparkConfig"] = serde_json::json!({});
+        stored["jobDriver"]["sparkSubmitJobDriver"] =
+            serde_json::json!({"entryPoint":"s3://bucket/network_test.py"});
+        let request: StartJobRunRequest = serde_json::from_value(stored).unwrap();
+        validate_start_job_request(&request).unwrap();
+        let driver = super::build_job_driver(&request).unwrap();
+        let spark = driver.spark_submit_job_driver().unwrap();
+        assert_eq!(spark.entry_point(), "s3://bucket/network_test.py");
+        assert!(spark.spark_submit_parameters().is_none());
+        assert!(serde_json::to_value(request)
+            .unwrap()
+            .get("application")
+            .is_none());
+    }
+
+    #[test]
+    fn forwards_persistent_app_ui_even_without_log_destinations() {
+        for (key, value, expected) in [
+            ("persistentAppUi", "Enabled", "ENABLED"),
+            ("persistentAppUI", "DISABLED", "DISABLED"),
+        ] {
+            let input = serde_json::json!({"monitoringConfiguration": { (key): value }});
+            let overrides = super::build_configuration_overrides(Some(&input))
+                .unwrap()
+                .unwrap();
+            let monitoring = overrides.monitoring_configuration().unwrap();
+            assert_eq!(monitoring.persistent_app_ui().unwrap().as_str(), expected);
+            assert_eq!(
+                super::map_monitoring_configuration(monitoring)["persistentAppUI"],
+                expected
+            );
+        }
+        for invalid in [
+            serde_json::json!({"persistentAppUI":"other"}),
+            serde_json::json!({"unknownField":true}),
+            serde_json::json!({"cloudWatchMonitoringConfiguration":{}}),
+        ] {
+            let input = serde_json::json!({"monitoringConfiguration":invalid});
+            assert!(super::build_configuration_overrides(Some(&input)).is_err());
+        }
+    }
+
+    #[test]
     fn builds_configuration_overrides_for_submit() {
         let overrides = serde_json::json!({
             "applicationConfiguration": [{
@@ -1193,17 +1248,7 @@ mod tests {
             "applicationConfiguration": [input]
         });
 
-        let built =
-            super::build_configuration_overrides(Some(&overrides)).expect("overrides build");
-        let mapped = super::map_configuration_overrides(&built.expect("built overrides"))
-            .expect("overrides map back");
-        let first_config = mapped
-            .get("applicationConfiguration")
-            .and_then(|value| value.as_array())
-            .and_then(|items| items.first())
-            .expect("first configuration exists");
-
-        assert_eq!(configuration_depth(first_config), 32);
+        assert!(super::build_configuration_overrides(Some(&overrides)).is_err());
     }
 
     fn nested_configuration_json(depth: usize) -> serde_json::Value {
@@ -1219,15 +1264,6 @@ mod tests {
         value
     }
 
-    fn configuration_depth(value: &serde_json::Value) -> usize {
-        let nested = value
-            .get("configurations")
-            .and_then(|value| value.as_array())
-            .and_then(|items| items.first());
-
-        1 + nested.map(configuration_depth).unwrap_or(0)
-    }
-
     fn valid_start_job_request() -> StartJobRunRequest {
         StartJobRunRequest {
             account_id: None,
@@ -1235,25 +1271,12 @@ mod tests {
             virtual_cluster_id: "virtual-cluster-1".to_string(),
             execution_role_arn: "arn:aws:iam::123456789012:role/EMR".to_string(),
             release_label: "emr-7.2.0-latest".to_string(),
-            application: JarApplicationConfig {
-                r#type: "jar".to_string(),
-                jar_path: "s3://bucket/app.jar".to_string(),
-                main_class: "com.example.Main".to_string(),
-            },
-            arguments: Vec::new(),
-            resources: SparkResourceConfig {
-                driver_cores: 1,
-                driver_memory: "1G".to_string(),
-                executor_cores: 1,
-                executor_memory: "1G".to_string(),
-                executor_instances: 1,
-            },
-            spark_config: Default::default(),
+            tags: None,
             job_driver: JobDriverRequest {
                 spark_submit_job_driver: SparkSubmitJobDriverRequest {
                     entry_point: "s3://bucket/app.jar".to_string(),
-                    entry_point_arguments: Vec::new(),
-                    spark_submit_parameters: "--class com.example.Main".to_string(),
+                    entry_point_arguments: Some(Vec::new()),
+                    spark_submit_parameters: Some("--class com.example.Main".to_string()),
                 },
             },
             configuration_overrides: None,

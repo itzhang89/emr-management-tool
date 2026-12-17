@@ -8,7 +8,10 @@ export function buildStartJobRunRequest(values: SubmitJobFormValues): StartJobRu
   ].join(" ");
 
   return {
-    ...values,
+    name: values.name,
+    virtualClusterId: values.virtualClusterId,
+    executionRoleArn: values.executionRoleArn,
+    releaseLabel: values.releaseLabel,
     jobDriver: {
       sparkSubmitJobDriver: {
         entryPoint: values.application.jarPath,

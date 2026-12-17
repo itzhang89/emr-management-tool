@@ -200,7 +200,8 @@ export interface S3MonitoringConfiguration {
 }
 
 export interface JobRunMonitoringConfiguration {
-  persistentAppUi?: string;
+  persistentAppUI?: "ENABLED" | "DISABLED";
+  persistentAppUi?: string; // Legacy templates
   cloudWatchMonitoringConfiguration?: CloudWatchMonitoringConfiguration;
   s3MonitoringConfiguration?: S3MonitoringConfiguration;
 }
@@ -295,18 +296,9 @@ export interface SubmitJobFormValues {
   sparkConfig: Record<string, string>;
 }
 
-export interface StartJobRunRequest extends SubmitJobFormValues {
+export interface StartJobRunRequest extends ResolvedJobPayload {
   accountId?: string;
-  /** Job config template name when submitted from Template mode; kept for Rerun toast. */
   templateName?: string;
-  jobDriver: {
-    sparkSubmitJobDriver: {
-      entryPoint: string;
-      entryPointArguments: string[];
-      sparkSubmitParameters: string;
-    };
-  };
-  configurationOverrides?: JobRunConfigurationOverrides;
 }
 
 export type TemplateVariableType =
@@ -360,6 +352,7 @@ export interface JobConfigTemplate {
 }
 
 export interface ResolvedJobPayload {
+  tags?: Record<string, string>;
   name: string;
   virtualClusterId: string;
   executionRoleArn: string;

@@ -474,18 +474,12 @@ pub struct SparkResourceConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct JarApplicationConfig {
-    pub r#type: String,
-    pub jar_path: String,
-    pub main_class: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SparkSubmitJobDriverRequest {
     pub entry_point: String,
-    pub entry_point_arguments: Vec<String>,
-    pub spark_submit_parameters: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry_point_arguments: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spark_submit_parameters: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -502,10 +496,8 @@ pub struct StartJobRunRequest {
     pub virtual_cluster_id: String,
     pub execution_role_arn: String,
     pub release_label: String,
-    pub application: JarApplicationConfig,
-    pub arguments: Vec<String>,
-    pub resources: SparkResourceConfig,
-    pub spark_config: HashMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<HashMap<String, String>>,
     pub job_driver: JobDriverRequest,
     pub configuration_overrides: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -244,7 +244,7 @@ function AccountTemplatesPanel({
                 <TableHead>{t("Name")}</TableHead>
                 <TableHead className="w-44">{t("Scope")}</TableHead>
                 <TableHead className="w-32">{t("Variables")}</TableHead>
-                <TableHead className="w-44">{t("Default Resource Template")}</TableHead>
+                <TableHead className="w-44">{t("Recommended Resource Template")}</TableHead>
                 <TableHead className="w-40 text-right">{t("Actions")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -600,10 +600,10 @@ function JobConfigTemplateEditor({
         <Field label={t("Description")}>
           <Input value={description} onChange={(event) => setDescription(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
         </Field>
-        <Field label={t("Default Resource Template")}>
+        <Field label={t("Recommended Resource Template")}>
           <Select value={defaultResourceTemplateId ?? ""} onValueChange={setDefaultResourceTemplateId}>
             <SelectTrigger>
-              <SelectValue placeholder={t("Optional default resource")} />
+              <SelectValue placeholder={t("Optional recommended resource")} />
             </SelectTrigger>
             <SelectContent>
               {(resourceTemplates.data?.resourceTemplates ?? []).map((item) => (
