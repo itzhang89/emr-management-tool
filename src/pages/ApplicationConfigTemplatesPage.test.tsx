@@ -206,7 +206,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     const user = userEvent.setup();
     listTemplates.mockReturnValue([{
       ...example,
-      payloadTemplate: defaultExamplePayload().replaceAll("${region}", "${ACCOUNT_BUCKET}").replace("${executionRoleArn}", "job-role")
+      payloadTemplate: defaultExamplePayload().replaceAll("${region}", "${ACCOUNT_BUCKET}")
         .replace("job.py", "${file}.py"),
       customVariables: [{ name: "file", type: "text", defaultValue: "daily" }]
     }]);
@@ -257,7 +257,7 @@ describe("ApplicationConfigTemplatesPage", () => {
   it("applies a resource choice immediately, including from preview, and preserves the panel width", async () => {
     const user = userEvent.setup();
     listTemplates.mockReturnValue([{ ...example, defaultResourceTemplateId: undefined,
-      payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu").replace("${executionRoleArn}", "role") }]);
+      payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu") }]);
     renderPage();
     await user.click(screen.getByRole("button", { name: "Edit example" }));
     const divider = screen.getByRole("separator", { name: "Resize side panel" });
@@ -401,7 +401,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     const user = userEvent.setup();
     const s3 = vi.spyOn(tauriClient, "s3ObjectExists").mockResolvedValueOnce(false);
     const iam = vi.spyOn(tauriClient, "executionRoleExists").mockRejectedValueOnce(new Error("Denied"));
-    listTemplates.mockReturnValue([{ ...example, payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu").replace("${executionRoleArn}", "team/role") }]);
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu") }]);
     renderPage();
     await user.click(screen.getByRole("button", { name: "Edit example" }));
     await user.click(screen.getByRole("tab", { name: "Rendered preview" }));
@@ -409,7 +409,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(iam).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Check S3 and IAM" }));
     expect(s3).toHaveBeenCalledWith({accountId:"active-account",bucket:"eu-bigdata-etl-new",key:"job.py"});
-    expect(iam).toHaveBeenCalledWith({accountId:"active-account",arn:"arn:aws:iam::123456789012:role/team/role"});
+    expect(iam).toHaveBeenCalledWith({accountId:"active-account",arn:"arn:aws:iam::123456789012:role/EMRContainers-JobExecutionRole"});
     expect(await screen.findByText("Not found")).toBeInTheDocument();
     expect(screen.getByText("Unable to verify")).toBeInTheDocument();
     s3.mockRestore();

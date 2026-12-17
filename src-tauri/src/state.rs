@@ -123,7 +123,7 @@ pub fn default_job_config_templates() -> Vec<JobConfigTemplate> {
     let payload_template = r#"{
   "name": "${template_name}-${submitUser}-${date:YYYY-MM-DD}",
   "virtualClusterId": "${virtualClusterId}",
-  "executionRoleArn": "arn:aws:iam::123456789012:role/EMRContainers-JobExecutionRole",
+  "executionRoleArn": "arn:aws:iam::${AWS_ACCOUNT_ID}:role/EMRContainers-JobExecutionRole",
   "releaseLabel": "emr-7.2.0-latest",
   "jobDriver": {
     "sparkSubmitJobDriver": {

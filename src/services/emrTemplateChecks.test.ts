@@ -8,7 +8,7 @@ import { checkTemplate } from "./emrTemplateChecks";
 import { emrCompletions } from "./emrFields";
 
 const sample = defaultExamplePayload();
-const checks = (text: string) => checkTemplate(text, [], ["executionRoleArn", "region"]);
+const checks = (text: string) => checkTemplate(text, [], ["region"]);
 const errors = (text: string) => checks(text).issues.filter((issue) => issue.severity === "error");
 
 describe("EMR template diagnostics", () => {
@@ -17,7 +17,6 @@ describe("EMR template diagnostics", () => {
     expect(errors(defaultExamplePayload("Spark JAR"))).toEqual([]);
     expect(errors(defaultExamplePayload("Minimal"))).toEqual([]);
     expect(checkTemplate(sample.replace("ENABLED", "${UI}"), [], []).issues.map((i) => i.severity)).toEqual([
-      "info",
       "info",
       "info",
       "info"

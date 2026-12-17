@@ -167,14 +167,26 @@ pub async fn seed_job_config_template(
     template: &JobConfigTemplate,
 ) -> AppResult<()> {
     let payload = job_config_template_payload(account_id, template)?;
+    // Upgrade only the exact original example. Keep user changes and metadata intact.
+    let legacy_example = template
+        .payload_template
+        .replace("${AWS_ACCOUNT_ID}", "123456789012");
     sqlx::query(
         "insert into job_config_templates (scope, account_id, id, name, payload)
-         values ('private', ?1, ?2, ?3, ?4) on conflict(scope, account_id, id) do nothing",
+         values ('private', ?1, ?2, ?3, ?4)
+         on conflict(scope, account_id, id) do update
+         set payload = json_set(job_config_templates.payload, '$.payloadTemplate', ?6)
+         where excluded.id = 'daily-etl' and job_config_templates.name = 'example'
+           and json_extract(job_config_templates.payload, '$.builtIn') = 1
+           and json_extract(job_config_templates.payload, '$.payloadTemplate') = ?5
+           and ?5 <> ?6",
     )
     .bind(account_id)
     .bind(&template.id)
     .bind(&template.name)
     .bind(payload)
+    .bind(legacy_example)
+    .bind(&template.payload_template)
     .execute(pool)
     .await
     .map_err(|error| AppError::storage(error.to_string()))?;
@@ -1177,6 +1189,48 @@ mod tests {
             ("failure", "etl", "FAILED"),
             ("old-running", "etl", "RUNNING"),
         ]);
+    }
+
+    #[tokio::test]
+    async fn only_upgrades_unedited_legacy_examples() {
+        use super::{list_job_config_templates, seed_job_config_template};
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let current = crate::state::default_job_config_templates().remove(0);
+        assert!(current
+            .payload_template
+            .contains("arn:aws:iam::${AWS_ACCOUNT_ID}:role/EMRContainers-JobExecutionRole"));
+        for (account, edited) in [("original", false), ("edited", true)] {
+            let mut old = current.clone();
+            old.payload_template = current
+                .payload_template
+                .replace("${AWS_ACCOUNT_ID}", "123456789012");
+            if edited {
+                old.payload_template.push(' ');
+            }
+            seed_job_config_template(&pool, account, &old)
+                .await
+                .unwrap();
+            seed_job_config_template(&pool, account, &current)
+                .await
+                .unwrap();
+            let saved = list_job_config_templates(&pool, account)
+                .await
+                .unwrap()
+                .remove(0);
+            assert_eq!(
+                saved.payload_template,
+                if edited {
+                    old.payload_template
+                } else {
+                    current.payload_template.clone()
+                }
+            );
+        }
     }
 
     #[tokio::test]

@@ -102,7 +102,7 @@ describe("Spark template changes", () => {
     const params = JSON.parse(edited).jobDriver.sparkSubmitJobDriver.sparkSubmitParameters;
     expect(params).toContain('--class Main --executor-memory 8G --conf spark.driver.memory="4G" --conf x=${value}');
     expect(params).not.toContain("spark.executor.memory");
-    expect(edited).toContain("${executionRoleArn}");
+    expect(edited).toContain("arn:aws:iam::${AWS_ACCOUNT_ID}:role/EMRContainers-JobExecutionRole");
     expect(update(edited, resources)).toBe(edited);
   });
   it("adds missing flags even in minimal JSON", () => {
