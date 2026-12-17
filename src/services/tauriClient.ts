@@ -243,8 +243,11 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
       call<S3UploadPrepareResult | undefined>("prepare_s3_upload_from_disk", request),
     uploadS3ObjectFromPath: (request: S3UploadFromPathRequest) =>
       call<S3ObjectEntry>("upload_s3_object_from_path", request),
+    listEksReleases: () => call<string>("list_eks_releases"),
     executionRoleExists: (request: { accountId: string; arn: string }) =>
       call<boolean>("execution_role_exists", request),
+    inspectS3Jar: (request: {accountId:string;bucket:string;key:string;className:string}) =>
+      call<{mainClass:string|null;classFound:boolean|null}>("inspect_s3_jar",request),
     s3ObjectExists: (request: { accountId?: string; bucket: string; key: string }) =>
       call<boolean>("s3_object_exists", request),
     uploadS3ObjectFromDisk: (request: { bucket: string; prefix?: string }) =>

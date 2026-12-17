@@ -6,6 +6,7 @@ pub mod dbhub;
 pub mod diagnostics;
 pub mod dialogs;
 pub mod emr;
+pub mod jar;
 mod emr_job_sync;
 pub mod files;
 pub mod glue;
