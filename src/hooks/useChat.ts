@@ -283,7 +283,7 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
       await tauriClient.setChatMessageVersion(sessionId, messageId, versionId);
       void queryClient.invalidateQueries({ queryKey: chatMessagesKey(sessionId) });
     },
-    [queryClient, sessionId, assistantId]
+    [queryClient, sessionId]
   );
 
   const deleteMessage = useCallback(
@@ -292,7 +292,7 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
       await tauriClient.deleteChatMessage(sessionId, messageId);
       void queryClient.invalidateQueries({ queryKey: chatMessagesKey(sessionId) });
     },
-    [queryClient, sessionId, assistantId]
+    [queryClient, sessionId]
   );
 
   const deleteFrom = useCallback(
@@ -301,7 +301,7 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
       await tauriClient.deleteChatMessagesFrom(sessionId, messageId);
       void queryClient.invalidateQueries({ queryKey: chatMessagesKey(sessionId) });
     },
-    [queryClient, sessionId, assistantId]
+    [queryClient, sessionId]
   );
 
   const regenerate = useCallback(

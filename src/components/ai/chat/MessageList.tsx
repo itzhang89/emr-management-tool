@@ -9,7 +9,8 @@ import {
 import { toolStepFromEvent, toolStepFromStored } from "@/components/ai/chat/ToolCallStep";
 import { useT } from "@/i18n";
 import type { StreamingTurn } from "@/services/chatStream";
-import type { ChatAssistant, ChatMessage } from "@/types/domain";
+import { jobAnalysisPrompt } from "@/services/aiAnalyzeJob";
+import type { JobAnalysisContext, ChatAssistant, ChatMessage } from "@/types/domain";
 
 /**
  * How far from the bottom still counts as "following the conversation". Auto-
@@ -30,6 +31,7 @@ const FOLLOW_THRESHOLD_PX = 80;
  */
 export function MessageList({
   sessionId,
+  job,
   messages,
   assistant,
   streaming,
@@ -45,6 +47,7 @@ export function MessageList({
   onRegenerateWithModel,
   onSwitchVersion
 }: {
+  job?: JobAnalysisContext | null;
   sessionId: string | null;
   messages: ChatMessage[];
   assistant?: ChatAssistant;
@@ -66,7 +69,7 @@ export function MessageList({
 }) {
   const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const assistantName = assistant?.builtIn ? t(assistant.name) : assistant?.name ?? t("Assistant");
+  const assistantName = assistant?.builtIn ? t(assistant.name) : (assistant?.name ?? t("Assistant"));
 
   const scrollToBottom = () => {
     const container = scrollRef.current;
@@ -88,8 +91,7 @@ export function MessageList({
   useEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
     if (distanceFromBottom <= FOLLOW_THRESHOLD_PX) {
       scrollToBottom();
     }
@@ -107,10 +109,7 @@ export function MessageList({
     if (!streaming || message.role !== "assistant") return false;
     if (streaming.messageId && message.id === streaming.messageId) return true;
     const isEmptyPlaceholder =
-      message.seq === lastSeq &&
-      !(message.content ?? "").trim() &&
-      !message.error &&
-      message.toolCalls.length === 0;
+      message.seq === lastSeq && !(message.content ?? "").trim() && !message.error && message.toolCalls.length === 0;
     return isEmptyPlaceholder;
   };
 
@@ -139,6 +138,11 @@ export function MessageList({
               return (
                 <UserMessage
                   key={message.id}
+                  summary={
+                    job && [jobAnalysisPrompt(job, "zh"), jobAnalysisPrompt(job, "en")].includes(message.content ?? "")
+                      ? t("Analyze failure · {job}", { job: job.jobId })
+                      : undefined
+                  }
                   text={message.content ?? ""}
                   dimmed={editingMessageId === message.id}
                   createdAt={message.createdAt}

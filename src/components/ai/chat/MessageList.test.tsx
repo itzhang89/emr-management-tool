@@ -83,6 +83,22 @@ describe("MessageList", () => {
     for (const mock of Object.values(noopCallbacks)) mock.mockClear();
   });
 
+  it("folds successful checks but keeps failed steps and confirmations in view", async () => {
+    const calls = ["find_job", "analyze_job_failure"].map(tool => ({callId:tool, tool, args:{}}));
+    const renderSteps = (extra: Partial<ChatMessage["toolCalls"][number]>) => list({
+      messages:[message({role:"assistant",toolCalls:[calls[0], {...calls[1], ...extra}]})]
+    });
+    const { rerender } = render(renderSteps({}));
+    expect(screen.queryByText("find_job")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("2 checks completed"));
+    expect(screen.getByText("find_job")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("2 checks completed"));
+    rerender(renderSteps({error:"Access denied"}));
+    expect(screen.getByText("find_job")).toBeInTheDocument();
+    rerender(renderSteps({result:{status:"needsConfirmation", confirmationId:"confirm",sql:"SELECT 1"}}));
+    expect(screen.getByRole("button",{name:"Confirm and run"})).toBeInTheDocument();
+  });
+
   it("scrolls its own container rather than the page", () => {
     const { rerender } = render(list());
 

@@ -419,6 +419,7 @@ describe("SubmitJobPage", () => {
       region: "us-east-1",
       createdAt: expect.any(String),
       durationSeconds: 312,
+      virtualClusterName: "analytics",
       jobId: "job-run-42",
       jobName: "nightly-etl-2026-09-04",
       virtualClusterId: "vc-1"

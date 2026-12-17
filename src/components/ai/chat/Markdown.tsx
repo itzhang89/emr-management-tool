@@ -36,24 +36,16 @@ export function Markdown({ text }: { text: string }) {
           {...withoutNode(props)}
         />
       ),
-      p: (props: MarkdownProps) => (
-        <p className="my-2 break-words text-sm leading-relaxed" {...withoutNode(props)} />
-      ),
+      p: (props: MarkdownProps) => <p className="my-2 break-words text-sm leading-relaxed" {...withoutNode(props)} />,
       h1: heading("text-sm"),
       h2: heading("text-sm"),
       h3: heading("text-sm"),
       h4: heading("text-sm"),
       h5: heading("text-sm"),
       h6: heading("text-sm"),
-      ul: (props: ListProps) => (
-        <ul className="my-2 list-disc space-y-1 pl-5 text-sm" {...withoutNode(props)} />
-      ),
-      ol: (props: ListProps) => (
-        <ol className="my-2 list-decimal space-y-1 pl-5 text-sm" {...withoutNode(props)} />
-      ),
-      li: (props: MarkdownProps) => (
-        <li className="break-words text-sm leading-relaxed" {...withoutNode(props)} />
-      ),
+      ul: (props: ListProps) => <ul className="my-2 list-disc space-y-1 pl-5 text-sm" {...withoutNode(props)} />,
+      ol: (props: ListProps) => <ol className="my-2 list-decimal space-y-1 pl-5 text-sm" {...withoutNode(props)} />,
+      li: (props: MarkdownProps) => <li className="break-words text-sm leading-relaxed" {...withoutNode(props)} />,
       blockquote: (props: MarkdownProps) => (
         <blockquote
           className="my-2 border-l-2 border-muted pl-3 text-sm text-muted-foreground"
@@ -71,14 +63,16 @@ export function Markdown({ text }: { text: string }) {
       th: (props: MarkdownProps) => (
         <th className="border bg-muted/50 px-2 py-1 text-left font-medium" {...withoutNode(props)} />
       ),
-      td: (props: MarkdownProps) => (
-        <td className="border px-2 py-1 align-top" {...withoutNode(props)} />
-      )
+      td: (props: MarkdownProps) => <td className="border px-2 py-1 align-top" {...withoutNode(props)} />
     }),
     []
   );
 
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>;
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
 }
 
 /** Shared props react-markdown hands a component: HTML attributes plus its node. */
@@ -99,20 +93,12 @@ function heading(sizeClass: string) {
 }
 
 /** The labelled code panel: language tag, copy button, and a scrollable body. */
-function MarkdownCodeBlock({
-  language,
-  raw,
-  className
-}: {
-  language?: string;
-  raw: string;
-  className?: string;
-}) {
+function MarkdownCodeBlock({ language, raw, className }: { language?: string; raw: string; className?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const label = language || "code";
-  const [expanded,setExpanded]=useState(false);
-  const long=raw.split("\n").length>10;
+  const [expanded, setExpanded] = useState(false);
+  const long = raw.split("\n").length > 10;
 
   const copy = () => {
     navigator.clipboard.writeText(raw).then(
@@ -141,9 +127,18 @@ function MarkdownCodeBlock({
         </button>
       </div>
       <pre className="workspace-scroll overflow-x-auto whitespace-pre-wrap break-words p-2 font-mono text-[13px] leading-relaxed text-foreground">
-        {long&&!expanded?raw.split("\n").slice(0,8).join("\n"):raw}
+        {long && !expanded ? raw.split("\n").slice(0, 8).join("\n") : raw}
       </pre>
-      {long&&<button type="button" className="h-7 px-2 text-xs text-primary" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?t("Collapse"):t("Show all lines")}</button>}
+      {long && (
+        <button
+          type="button"
+          className="h-7 px-2 text-xs text-primary"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? t("Collapse") : t("Show all lines")}
+        </button>
+      )}
     </div>
   );
 }

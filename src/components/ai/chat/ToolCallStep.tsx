@@ -33,7 +33,7 @@ export function toolStepFromEvent(event: LiveToolCall): ToolStep {
     result: event.result,
     error: event.error,
     durationMs: event.durationMs,
-    startedAt: event.phase === "start" ? event.startedAt ?? Date.now() : null,
+    startedAt: event.phase === "start" ? (event.startedAt ?? Date.now()) : null,
     running: event.phase === "start"
   };
 }
@@ -73,21 +73,23 @@ function confirmationFromResult(result: Record<string, unknown> | null | undefin
   return { confirmationId, sql, reason };
 }
 
-const toolLabels: Record<string,string>={
- find_job:"Locate job", analyze_job_failure:"Inspect job failure", list_job_log_objects:"Find logs",get_job_log_text:"Read job logs",match_runbooks:"Match runbooks",propose_rerun_job:"Check rerun policy"
+const toolLabels: Record<string, string> = {
+  find_job: "Locate job",
+  analyze_job_failure: "Inspect job failure",
+  list_job_log_objects: "Find logs",
+  get_job_log_text: "Read job logs",
+  match_runbooks: "Match runbooks",
+  propose_rerun_job: "Check rerun policy"
 };
 
 export function ToolCallStep({ step }: { step: ToolStep }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const [confirmState, setConfirmState] = useState<"idle" | "running" | "done" | "dismissed">(
-    "idle"
-  );
+  const [confirmState, setConfirmState] = useState<"idle" | "running" | "done" | "dismissed">("idle");
   const [confirmResult, setConfirmResult] = useState<Record<string, unknown> | null>(null);
   const failed = Boolean(step.error);
   const clock = useLiveClock(step.running && step.startedAt != null);
-  const runningMs =
-    step.running && step.startedAt != null && clock != null ? clock - step.startedAt : null;
+  const runningMs = step.running && step.startedAt != null && clock != null ? clock - step.startedAt : null;
   const confirmation = confirmationFromResult(step.result);
   const awaitingConfirm = Boolean(confirmation) && confirmState === "idle";
 
@@ -121,13 +123,10 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
         type="button"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-1.5 px-1.5 py-1 text-left text-sm hover:bg-muted/60"
+        className="flex min-h-7 w-full items-center gap-1.5 px-1.5 py-1 text-left text-sm hover:bg-muted/60"
       >
         <ChevronRight
-          className={cn(
-            "size-3 shrink-0 text-muted-foreground/70 transition-transform",
-            expanded && "rotate-90"
-          )}
+          className={cn("size-3 shrink-0 text-muted-foreground/70 transition-transform", expanded && "rotate-90")}
         />
         {step.running || confirmState === "running" ? (
           <LoaderCircle className="size-3 shrink-0 animate-spin text-muted-foreground/70" />
@@ -136,11 +135,12 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
         ) : (
           <Wrench className="size-3 shrink-0 text-muted-foreground/70" />
         )}
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{toolLabels[step.tool]&&<span className="mr-2 text-foreground">{t(toolLabels[step.tool])}</span>}<span className="font-mono">{step.tool}</span></span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {toolLabels[step.tool] && <span className="mr-2 text-foreground">{t(toolLabels[step.tool])}</span>}
+          <span className="font-mono">{step.tool}</span>
+        </span>
         {runningMs != null ? (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
-            {formatElapsed(runningMs)}
-          </span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">{formatElapsed(runningMs)}</span>
         ) : step.durationMs != null ? (
           <span className="shrink-0 text-xs text-muted-foreground/70">{formatDuration(step.durationMs)}</span>
         ) : null}
@@ -153,7 +153,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
                 ? "text-destructive/80"
                 : awaitingConfirm
                   ? "text-amber-700 dark:text-amber-400"
-                  : "text-muted-foreground/50"
+                  : "text-muted-foreground"
           )}
         >
           {step.running || confirmState === "running"
@@ -182,13 +182,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
             <Button type="button" size="sm" className="h-7" onClick={() => void runConfirm()}>
               {t("Confirm and run")}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7"
-              onClick={() => void dismissConfirm()}
-            >
+            <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => void dismissConfirm()}>
               {t("Dismiss")}
             </Button>
           </div>
@@ -197,9 +191,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
 
       {confirmState === "done" && confirmResult && (
         <div className="space-y-1 border-t px-1.5 py-1.5">
-          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            {t("Result")}
-          </p>
+          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t("Result")}</p>
           <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs leading-relaxed">
             {formatJson(confirmResult)}
           </pre>
@@ -210,9 +202,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
         <div className="space-y-2 border-t px-1.5 py-1.5">
           <div className="space-y-1">
             <div className="flex h-6 items-center justify-between gap-2">
-              <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                {t("Arguments")}
-              </p>
+              <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t("Arguments")}</p>
               <CopyJsonButton value={step.args} label={t("Arguments")} />
             </div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs leading-relaxed">
@@ -222,9 +212,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
 
           {step.error ? (
             <div className="space-y-1">
-              <p className="text-[10px] font-medium uppercase tracking-wide text-destructive">
-                {t("Error")}
-              </p>
+              <p className="text-[10px] font-medium uppercase tracking-wide text-destructive">{t("Error")}</p>
               <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-destructive/10 p-2 font-mono text-xs leading-relaxed text-destructive">
                 {step.error}
               </pre>
@@ -232,9 +220,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
           ) : step.result != null ? (
             <div className="space-y-1">
               <div className="flex h-6 items-center justify-between gap-2">
-                <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  {t("Result")}
-                </p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{t("Result")}</p>
                 <CopyJsonButton value={step.result} label={t("Result")} />
               </div>
               <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs leading-relaxed">

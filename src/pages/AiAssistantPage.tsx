@@ -1,7 +1,8 @@
 import { useCallback, useState } from "react";
 import { useT } from "@/i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type {JobNavigation} from "@/components/ai/chat/JobContext";
+import type { RuleIntent } from "@/components/ai/chat/AnalysisActions";
+import type { JobNavigation } from "@/components/ai/chat/JobContext";
 import { ChatPanel } from "@/components/ai/chat/ChatPanel";
 import { LlmSettingsPanel } from "@/components/ai/settings/LlmSettingsPanel";
 import { McpServerPanel } from "@/components/ai/server/McpServerPanel";
@@ -47,8 +48,9 @@ function AssistantSettings() {
   );
 }
 
-export function AiAssistantPage(nav:JobNavigation) {
+export function AiAssistantPage(nav: JobNavigation) {
   const t = useT();
+  const [rule, setRule] = useState<RuleIntent>();
   const [tab, setTab] = useState("chat");
   const [section, setSection] = useState("providers");
   const [provider, setProvider] = useState<string | null>(null);
@@ -64,7 +66,10 @@ export function AiAssistantPage(nav:JobNavigation) {
   return (
     <Tabs
       value={tab}
-      onValueChange={setTab}
+      onValueChange={(next) => {
+        setRule(undefined);
+        setTab(next);
+      }}
       className="flex h-[calc(100vh-3rem)] min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
     >
       <div className="flex items-center gap-5">
@@ -89,6 +94,10 @@ export function AiAssistantPage(nav:JobNavigation) {
       >
         <ChatPanel
           {...nav}
+          onRule={(intent) => {
+            setRule(intent);
+            setTab("runbooks");
+          }}
           visible={tab === "chat"}
           onConfigureModels={(id) => {
             setProvider(id ?? null);
@@ -98,7 +107,7 @@ export function AiAssistantPage(nav:JobNavigation) {
         />
       </TabsContent>
       <TabsContent value="runbooks" className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden">
-        <RunbooksPanel />
+        <RunbooksPanel initial={rule} />
       </TabsContent>
       <TabsContent value="settings" className="mt-0 min-h-0 flex-1">
         <Tabs orientation="vertical" value={section} onValueChange={setSection} className="flex h-full gap-4">

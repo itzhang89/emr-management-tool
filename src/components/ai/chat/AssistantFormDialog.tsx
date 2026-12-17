@@ -256,7 +256,7 @@ export function AssistantFormDialog({
             )}
             {!restrictTools && (
               <p className="text-xs text-muted-foreground">
-                {t("All read-only MCP tools are available. None of them can change AWS state.")}
+                {t("All available tools may be used. Approved runbooks may allow automatic reruns.")}
               </p>
             )}
           </div>

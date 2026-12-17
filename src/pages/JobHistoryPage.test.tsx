@@ -456,6 +456,7 @@ describe("JobHistoryPage", () => {
       region: "us-east-1",
       createdAt: expect.any(String),
       accountName: "Test",
+      virtualClusterName: "analytics",
       jobId: "job-running",
       jobName: "running-etl",
       virtualClusterId: "vc-1"

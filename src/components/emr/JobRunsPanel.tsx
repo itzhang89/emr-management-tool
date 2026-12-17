@@ -358,7 +358,7 @@ export function JobRunsPanel({
       accountName: activeAccount.data.name,
       createdAt: job.createdAt,
       durationSeconds: job.durationSeconds,
-      virtualClusterName: job.virtualClusterName,
+      virtualClusterName: job.virtualClusterName ?? clusters.data?.clusters.find((item) => item.id === job.virtualClusterId)?.name,
       jobId: job.id,
       jobName: job.name,
       virtualClusterId: job.virtualClusterId

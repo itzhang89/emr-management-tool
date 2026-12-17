@@ -101,7 +101,7 @@ export function JobContext({
           <SelectTrigger aria-label={t("Analyzed runs")} className="h-7 w-auto gap-1 px-2 text-xs tabular-nums">
             <SelectValue>{timestamp(context.createdAt)}</SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="workspace-scroll max-h-72 overflow-y-auto">
             {runs.map((run) => (
               <SelectItem key={run.id} value={run.id} textValue={timestamp(run.job!.createdAt)}>
                 <span title={run.job!.createdAt}>{timestamp(run.job!.createdAt)}</span>

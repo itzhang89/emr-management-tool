@@ -1,3 +1,4 @@
+import { formatModShortcut } from "@/lib/keyboardShortcut";
 import { threadRows } from "@/services/aiAnalyzeJob";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -94,12 +95,19 @@ export function AssistantSidebar({
           <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
           <Input
             id="ai-filter"
+            title={t("Filter conversations") + " · " + formatModShortcut("F")}
             type="search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             aria-label={t("Filter conversations")}
             placeholder={t("Search jobs or chats…")}
             className="h-8 pl-8 text-xs"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && filter) {
+                event.preventDefault();
+                setFilter("");
+              }
+            }}
           />
         </div>
         <Button

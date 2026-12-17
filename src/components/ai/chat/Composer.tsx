@@ -17,6 +17,7 @@ import { formatModShortcut, isImeComposing } from "@/lib/keyboardShortcut";
  * the banner explains what Enter does and how to back out, and Esc cancels.
  */
 export function Composer({
+  placeholder,
   disabled,
   streaming,
   value,
@@ -27,6 +28,7 @@ export function Composer({
   onClearContext,
   onCancelEdit
 }: {
+  placeholder?: string;
   disabled: boolean;
   streaming: boolean;
   value: string;
@@ -90,7 +92,7 @@ export function Composer({
             ? t("Edit the question…")
             : disabled
               ? t("Select or create a conversation to start")
-              : t("Ask why a job failed — paste its job id")
+              : (placeholder ?? t("Ask why a job failed — paste its job id"))
         }
         disabled={disabled}
         aria-label={t("Message")}
@@ -99,13 +101,7 @@ export function Composer({
       <div className="flex items-center justify-between gap-2 text-muted-foreground">
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onClearContext}
-              disabled={disabled || streaming}
-            >
+            <Button type="button" variant="ghost" size="sm" onClick={onClearContext} disabled={disabled || streaming}>
               <Eraser className="mr-1.5 size-3.5" />
               {t("Clear context")}
             </Button>
@@ -117,7 +113,8 @@ export function Composer({
           </TooltipContent>
         </Tooltip>
 
-        <span className="ml-auto text-xs">{streaming?"Esc":"Shift + Enter · "+t("New line")}</span>{streaming ? (
+        <span className="ml-auto text-xs">{streaming ? "Esc" : "Shift + Enter · " + t("New line")}</span>
+        {streaming ? (
           <Button type="button" variant="outline" size="sm" onClick={onCancel}>
             <Square className="mr-1.5 size-3.5" />
             {t("Stop")}

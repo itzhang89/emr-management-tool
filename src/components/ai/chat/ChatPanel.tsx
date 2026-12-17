@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { AssistantFormDialog } from "@/components/ai/chat/AssistantFormDialog";
+import { AnalysisActions, type RuleIntent } from "./AnalysisActions";
 import { JobContext, type JobNavigation } from "./JobContext";
 import { AssistantSidebar } from "@/components/ai/chat/AssistantSidebar";
 import { Composer } from "@/components/ai/chat/Composer";
@@ -73,10 +74,12 @@ function resolveEffectiveModelId(
  */
 export function ChatPanel({
   visible = true,
+  onRule,
   onConfigureModels,
   ...nav
 }: JobNavigation & {
   visible?: boolean;
+  onRule?: (value: RuleIntent) => void;
   /** Jump to the Providers tab, optionally with a specific provider preselected. */
   onConfigureModels: (providerId?: string) => void;
 }) {
@@ -216,7 +219,7 @@ export function ChatPanel({
     if (!data) return;
     useSessionStore.getState().setPendingAiAnalyze(undefined);
 
-    if (data.accountId !== account?.id || data.region !== account.region) {
+    if (!account || data.accountId !== account.id || data.region !== account.region) {
       toast.error(t("The job belongs to another account or region."));
       return;
     }
@@ -698,6 +701,7 @@ export function ChatPanel({
         )}
         {/* The transcript owns its own scrolling — see MessageList. */}
         <MessageList
+          job={activeSession?.job}
           sessionId={activeSession?.id ?? null}
           messages={conversation.messages}
           assistant={activeAssistant}
@@ -729,16 +733,59 @@ export function ChatPanel({
               </div>
             ) : (
               <div className="space-y-1 text-sm text-muted-foreground">
-                <p>{t("Paste a job id and ask why it failed.")}</p>
-                <p className="text-xs">
-                  {t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
-                </p>
+                {!activeSession && assistantList.some((a) => a.id === EMR_ASSISTANT) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="mb-2"
+                    disabled={createSession.isPending}
+                    onClick={() => startSession(EMR_ASSISTANT)}
+                  >
+                    {t("Start EMR analysis")}
+                  </Button>
+                )}
+                {activeSession?.job ? (
+                  <p>{t("Use Job actions → Analyze again to start a new diagnosis.")}</p>
+                ) : activeSession && activeSession.assistantId !== EMR_ASSISTANT ? (
+                  <p>{t("Ask the assistant…")}</p>
+                ) : (
+                  <>
+                    <p>{t("Paste a job id and ask why it failed.")}</p>
+                    <p className="text-xs">
+                      {t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
+                    </p>
+                  </>
+                )}
               </div>
             )
           }
         />
 
+        {visible &&
+          activeSession?.job &&
+          onRule &&
+          !noModels &&
+          !composerText &&
+          !editingMessage &&
+          !streamingActive &&
+          !conversation.sending && (
+            <AnalysisActions
+              key={activeSession.id}
+              session={activeSession}
+              runs={runs}
+              messages={conversation.messages}
+              onRule={onRule}
+              ask={(text) => void handleComposerSend(text)}
+            />
+          )}
         <Composer
+          placeholder={
+            activeSession?.job
+              ? t("Ask a follow-up about this run…")
+              : activeSession?.assistantId !== EMR_ASSISTANT
+                ? t("Ask the assistant…")
+                : undefined
+          }
           disabled={!activeSession || noModels}
           streaming={conversation.sending || conversation.streaming !== null}
           value={composerText}

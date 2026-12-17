@@ -48,6 +48,9 @@ function Checks({ steps, live }: { steps: ToolStep[]; live: boolean }) {
     failures > 0 ||
     steps.some((s) => s.running || s.result?.status === "needsConfirmation");
   const visible = required || !collapse || show;
+  const elapsed = steps.every((step) => step.durationMs != null)
+    ? steps.reduce((total, step) => total + (step.durationMs ?? 0), 0)
+    : null;
   return (
     <div className="space-y-1 text-xs text-muted-foreground">
       {!required && collapse && (
@@ -59,6 +62,7 @@ function Checks({ steps, live }: { steps: ToolStep[]; live: boolean }) {
         >
           <ChevronRight className={cn("size-3.5", show && "rotate-90")} />
           {t("{count} checks completed", { count: steps.length })}
+          {elapsed !== null && <span className="tabular-nums">· {formatDuration(elapsed)}</span>}
         </button>
       )}
       {failures > 0 && <p className="text-destructive">{t("{count} checks failed", { count: failures })}</p>}
@@ -69,6 +73,7 @@ function Checks({ steps, live }: { steps: ToolStep[]; live: boolean }) {
 
 export function UserMessage({
   text,
+  summary,
   dimmed = false,
   createdAt,
   onCopy,
@@ -76,6 +81,7 @@ export function UserMessage({
   onDelete
 }: {
   text: string;
+  summary?: string;
   /** Grey the message out while it is being edited through the composer. */
   dimmed?: boolean;
   /** When the message was sent; shown on hover as MM/dd HH:mm. */
@@ -105,7 +111,14 @@ export function UserMessage({
           )}
         </div>
         {/* Preserve the user's own line breaks. */}
-        <p className="w-fit whitespace-pre-wrap break-words rounded-lg bg-muted/60 px-3 py-2 text-sm">{text}</p>
+        {summary || text.length > 700 ? (
+          <details className="rounded-lg bg-muted/60 px-3 py-1 text-[13px]">
+            <summary className="cursor-pointer leading-7">{summary ?? text.slice(0, 100) + "…"}</summary>
+            <p className="whitespace-pre-wrap break-words pb-2">{text}</p>
+          </details>
+        ) : (
+          <p className="w-fit whitespace-pre-wrap break-words rounded-lg bg-muted/60 px-3 py-2 text-sm">{text}</p>
+        )}
         <ActionRow visible={hovered}>
           <ActionIcon label="Copy" onClick={onCopy}>
             <Copy className="size-3.5" />
