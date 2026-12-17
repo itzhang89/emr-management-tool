@@ -271,7 +271,9 @@ export function JsonTemplateEditor({
     if (view && view.state.doc.toString() !== value) {
       syncing.current = true;
       try {
+        const scrollTop = view.scrollDOM.scrollTop;
         view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+        if (view.state.readOnly) view.scrollDOM.scrollTop = scrollTop;
       } finally {
         syncing.current = false;
       }

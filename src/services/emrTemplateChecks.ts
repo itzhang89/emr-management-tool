@@ -4,6 +4,7 @@ import { t } from "@/i18n/translate";
 import type { TemplateVariableDefinition } from "@/types/domain";
 import { correctedKey, fieldInfo, fieldInsert, propertyName, type JsonNode } from "./emrFields";
 import { scanTemplateVariables } from "./jsonTemplateVariables";
+import { parseSparkSubmitOptions } from "./jobDetailDisplay";
 import { startJobPayload } from "./startJobPayload";
 import { isBuiltinTemplateVariable, jobNameError, TEMPLATE_VARIABLE_PATTERN } from "./templateEngine";
 
@@ -225,8 +226,7 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
     }
   }
   const flags = new Set<string>();
-  for (const match of params.matchAll(/(?:^|\s)--conf(?:\s+|=)["']?([\w.-]+)=([^\s"']+)/g)) {
-    const [, key, val] = match;
+  for (const [key, val] of parseSparkSubmitOptions(params).conf) {
     if (flags.has(key) || (defaults.has(key) && defaults.get(key) !== val)) {
       report(
         at(...sparkPath, "sparkSubmitParameters")!,

@@ -1,15 +1,17 @@
+import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { useWorkspaceDraft } from "@/components/layout/WorkspaceDraft";
-import { ColumnDivider, TemplateActions, TemplateSearch } from "@/components/templates/WorkspaceControls";
+import { TemplateActions, TemplateSearch } from "@/components/templates/WorkspaceControls";
 import { Table, TableHead, TableHeader, TableBody, TableRow, TableCell } from "@/components/ui/table";
 import { formatModShortcut, isImeComposing } from "@/lib/keyboardShortcut";
 import { BUILTIN_TEMPLATE_VARIABLES } from "@/services/templateEngine";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   ArrowLeft,
   Braces,
   ChevronRight,
   CornerDownLeft,
-  PanelRight,
+  SlidersHorizontal,
   ArrowDown,
   ArrowUp,
   CircleHelp,
@@ -58,6 +60,9 @@ import { useAccountTemplateVariables } from "@/hooks/useAccountTemplateVariables
 import { useTemplates } from "@/hooks/useTemplates";
 import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
+import { TemplateWorkspace } from "@/components/templates/TemplateWorkspace";
+import { SparkParametersDialog } from "@/components/templates/SparkParametersDialog";
+import { existingSparkDefaults, sparkEdits, type SparkDefaultsPatch } from "@/services/templateSpark";
 import { TemplatePreview } from "@/components/templates/TemplatePreview";
 import { TemplateDiagnostics, FieldHelp } from "@/components/templates/TemplateDiagnostics";
 import { checkTemplate } from "@/services/emrTemplateChecks";
@@ -510,7 +515,14 @@ function JobConfigTemplateEditor({
   useWorkspaceDraft(dirty);
   const referenced = useMemo(() => new Set(scanTemplateVariables(payloadTemplate).map((item) => item.name)), [payloadTemplate]);
   const unknown = [...referenced].filter((key) => !knownVariables.includes(key));
+  const [sparkOpen, setSparkOpen] = useState(false);
+  const layout = { width, onResize: setWidth, expanded: showVariables, toggle: () => setShowVariables(value => !value) };
   const [preview, setPreview] = useState(false);
+  const previewScroll = useRef(0);
+  const changeView = (value: string) => {
+    if (value === "preview") previewScroll.current = editor.current?.scrollDOM.scrollTop ?? 0;
+    setPreview(value === "preview");
+  };
   const [starter, setStarter] = useState<Starter>("PySpark");
   const [help, setHelp] = useState(false);
   const [cursor, setCursor] = useState({ field: "", line: 1, column: 1 });
@@ -519,13 +531,29 @@ function JobConfigTemplateEditor({
   const checks = useMemo(() => checkTemplate(payloadTemplate, customVariables, accountVariableNames),
     [payloadTemplate, customVariables, accountVariableNames, t]);
   const blocked = checks.issues.some(issue => issue.severity === "error");
+  const driver = useMemo(() => checks.format ? JSON.parse(payloadTemplate)?.jobDriver?.sparkSubmitJobDriver : undefined,
+    [payloadTemplate, checks.format]);
+  const canEditSpark = driver && typeof driver === "object" && !Array.isArray(driver) &&
+    (driver.sparkSubmitParameters === undefined || typeof driver.sparkSubmitParameters === "string");
+  const resources = resourceTemplates.data?.resourceTemplates ?? [];
+  const recommendation = resources.find(item => item.id === defaultResourceTemplateId);
+  const canApply = canEditSpark && !blocked;
+  const applySpark = (change: Parameters<typeof sparkEdits>[1], defaults?: SparkDefaultsPatch) => {
+    const changes = sparkEdits(payloadTemplate, change, defaults);
+    if (changes.length) editor.current?.dispatch({ changes, userEvent: "input.complete" });
+  };
+  const chooseResource = (id: string) => {
+    const resource = resources.find(item => item.id === id);
+    if (resource && !canApply) return;
+    if (resource) applySpark(resource.resources);
+    setDefaultResourceTemplateId(resource?.id);
+  };
   const draft: JobConfigTemplate = {
     scope, id: template?.id ?? "", name, description, payloadTemplate, customVariables, defaultResourceTemplateId,
     builtIn: template?.builtIn ?? false, createdAt: template?.createdAt ?? now, updatedAt: now
   };
-  const cancel = () => {
-    if (!dirty || window.confirm(t("Discard unsaved changes?"))) onOpenChange(false);
-  };
+  const { requestLeave, dialog: discardDialog } = useDiscardChanges();
+  const cancel = () => requestLeave(dirty, () => onOpenChange(false));
   const save = () => {
     if (saving || blocked || !name.trim()) return;
     void onSave({ ...draft, id: template?.id ?? crypto.randomUUID() });
@@ -538,7 +566,13 @@ function JobConfigTemplateEditor({
   };
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event) || document.querySelector('[role="dialog"],[role="listbox"]')) return;
+      if (event.defaultPrevented || isImeComposing(event) ||
+        document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')) return;
+      if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey && (preview || !blocked)) {
+        event.preventDefault();
+        if (!event.repeat) changeView(preview ? "json" : "preview");
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
         if (!event.repeat) save();
@@ -566,7 +600,8 @@ function JobConfigTemplateEditor({
         <span className="text-muted-foreground">/</span>
         <h1 className="truncate text-sm font-semibold">{name || title}</h1>
         {dirty && <span className="shrink-0 text-xs text-muted-foreground">· {t("Unsaved")}</span>}
-        <Tabs className="ml-auto" value={preview ? "preview" : "json"} onValueChange={value => setPreview(value === "preview")}>
+        <kbd className="ml-auto rounded border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title={t("Switch template view")}>Tab</kbd>
+        <Tabs value={preview ? "preview" : "json"} onValueChange={changeView}>
           <TabsList className="h-9">
             <TabsTrigger className="h-7 text-table" value="json">{t("Template JSON")}</TabsTrigger>
             <TabsTrigger className="h-7 text-table" value="preview" disabled={blocked}>{t("Rendered preview")}</TabsTrigger>
@@ -587,18 +622,24 @@ function JobConfigTemplateEditor({
           <Input value={description} onChange={(event) => setDescription(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
         </Field>
         <Field label={t("Recommended Resource Template")}>
-          <Select value={defaultResourceTemplateId ?? ""} onValueChange={setDefaultResourceTemplateId}>
-            <SelectTrigger>
-              <SelectValue placeholder={t("Optional recommended resource")} />
-            </SelectTrigger>
-            <SelectContent>
-              {(resourceTemplates.data?.resourceTemplates ?? []).map((item) => (
-                <SelectItem key={item.id} value={item.id}>
+          <div className="flex items-center gap-1">
+            <Select value={defaultResourceTemplateId || "__none__"} onValueChange={chooseResource}>
+              <SelectTrigger className="min-w-0 flex-1" aria-label={t("Recommended Resource Template")}>
+                <SelectValue placeholder={t("Optional recommended resource")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">{t("No recommendation · keep JSON")}</SelectItem>
+                {resources.map(item => <SelectItem key={item.id} value={item.id} disabled={!canApply}>
                   {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+                </SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button variant="ghost" size="icon" className="size-8 shrink-0" disabled={!canApply || !recommendation}
+              aria-label={t("Reapply resources to JSON")} title={t("Reapply resources to JSON")}
+              onClick={() => recommendation && chooseResource(recommendation.id)}>
+              <RotateCcw className="size-3.5" />
+            </Button>
+          </div>
         </Field>
         {!template?.builtIn ? (
           <div className="pb-1" title={t("All local accounts can use and edit a shared template.")}>
@@ -614,31 +655,43 @@ function JobConfigTemplateEditor({
           </div>
         ) : null}
       </div>
-      {preview && <TemplatePreview template={draft} values={testValues} onChange={setTestValues} clusterId={clusterId} selectCluster={setClusterId} />}
-      <div hidden={preview} className={preview ? "hidden" : "flex min-h-0 flex-1"}>
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-2">
+      {preview && <TemplatePreview initialScroll={previewScroll.current} layout={layout} template={draft} values={testValues} onChange={setTestValues} clusterId={clusterId} selectCluster={setClusterId} />}
+      <TemplateWorkspace layout={layout} hidden={preview}
+        toolbar={<>
             {template ? <Label>{t("Payload JSON")}</Label> : (
               <Select value={starter} onValueChange={(kind: Starter) => {
                 if (payloadTemplate !== defaultExamplePayload(starter) && !window.confirm(t("Replace the current JSON with this starter?"))) return;
                 setStarter(kind);
-                setPayloadTemplate(defaultExamplePayload(kind));
+                const base = defaultExamplePayload(kind);
+                if (recommendation && kind !== "Blank JSON") {
+                  const state = EditorState.create({ doc: base });
+                  setPayloadTemplate(state.update({ changes: sparkEdits(base, recommendation.resources) }).state.doc.toString());
+                } else {
+                  setPayloadTemplate(base);
+                  if (kind === "Blank JSON") setDefaultResourceTemplateId(undefined);
+                }
               }}>
                 <SelectTrigger className="h-8 w-fit gap-2 text-table" aria-label={t("Starter")}><SelectValue /></SelectTrigger>
                 <SelectContent>{starters.map(kind => <SelectItem key={kind} value={kind}>{t(kind)}</SelectItem>)}</SelectContent>
               </Select>
             )}
-            <div className="flex flex-wrap items-center gap-1 [&_button:not([role=checkbox])]:h-8 [&_button:not([role=checkbox])]:px-2 [&_button]:text-table [&_svg]:size-3.5">
+            <div className="ml-auto flex shrink-0 items-center gap-1 [&_button:not([role=checkbox])]:h-8 [&_button:not([role=checkbox])]:px-2 [&_button]:text-table [&_svg]:size-3.5">
+              <Button size="sm" variant="ghost" disabled={!canEditSpark} onClick={() => setSparkOpen(true)}
+                aria-label={t("Spark parameters")} title={t("Spark parameters")}>
+                <SlidersHorizontal /><span className="hidden @[460px]:inline">Spark</span>
+              </Button>
               <Button
+                aria-label={t("Format JSON")} title={t("Format JSON")}
                 size="sm"
                 variant="ghost"
                 disabled={!checks.format}
                 onClick={() => setPayloadTemplate(JSON.stringify(JSON.parse(payloadTemplate), null, 2))}
               >
                 <Braces />
-                {t("Format JSON")}
+                <span className="hidden @[540px]:inline">{t("Format JSON")}</span>
               </Button>
               <Button
+                aria-label={t("Reset")} title={t("Reset")}
                 type="button"
                 variant="outline"
                 size="sm"
@@ -655,44 +708,12 @@ function JobConfigTemplateEditor({
                 }}
               >
                 <RotateCcw data-icon="inline-start" />
-                {t("Reset")}
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-pressed={showVariables}
-                aria-label={t("Variables")}
-                onClick={() => setShowVariables((value) => !value)}
-              >
-                <PanelRight />
+                <span className="hidden @[540px]:inline">{t("Reset")}</span>
               </Button>
             </div>
-          </div>
-          <div className="min-h-0 flex-1">
-            <JsonTemplateEditor
-              editorRef={editor}
-              value={payloadTemplate}
-              onChange={setPayloadTemplate}
-              knownVariables={knownVariables}
-              issues={checks.issues}
-              variableDetail={key => {
-                if (accountVariableNames.includes(key)) return t("Account Variables") + " · string";
-                const variable = customVariables.find(item => item.name === key);
-                return variable ? t("Custom Variables") + " · " + variable.type : t("Built-in variables") + " · string";
-              }}
-              onCursor={(field, line, column) => setCursor({ field, line, column })}
-              fillHeight
-              className="rounded-none border-0"
-            />
-          </div>
-          <TemplateDiagnostics issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />
-        </div>
-        {showVariables && <ColumnDivider width={width} min={330} max={520} onChange={setWidth} />}
-        <div
-          hidden={!showVariables}
-          className="workspace-scroll shrink-0 space-y-3 overflow-auto rounded-xl border bg-card p-3"
-          style={{ width: `min(${width}px, 48%)` }}
-        >
+        </>}
+        footer={<TemplateDiagnostics issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />}
+        side={<>
           <Tabs value={help ? "help" : "variables"} onValueChange={value => setHelp(value === "help")}>
             <TabsList className="h-9 w-full">
               <TabsTrigger value="variables" className="h-7 flex-1 text-table">{t("Variables")}</TabsTrigger>
@@ -732,8 +753,28 @@ function JobConfigTemplateEditor({
                 )
             )}
           </div>
-        </div>
-      </div>
+        </>}
+      >
+            <JsonTemplateEditor
+              editorRef={editor}
+              value={payloadTemplate}
+              onChange={setPayloadTemplate}
+              knownVariables={knownVariables}
+              issues={checks.issues}
+              variableDetail={key => {
+                if (accountVariableNames.includes(key)) return t("Account Variables") + " · string";
+                const variable = customVariables.find(item => item.name === key);
+                return variable ? t("Custom Variables") + " · " + variable.type : t("Built-in variables") + " · string";
+              }}
+              onCursor={(field, line, column) => setCursor({ field, line, column })}
+              fillHeight
+              className="rounded-none border-0"
+            />
+      </TemplateWorkspace>
+      {discardDialog}
+      {sparkOpen && <SparkParametersDialog value={driver?.sparkSubmitParameters ?? ""} close={() => setSparkOpen(false)}
+        existing={blocked ? undefined : existingSparkDefaults(payloadTemplate)}
+        apply={(value, defaults) => { applySpark(value, defaults); setSparkOpen(false); }} />}
     </section>
   );
 }

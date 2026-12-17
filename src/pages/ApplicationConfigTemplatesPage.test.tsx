@@ -5,6 +5,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { tauriClient } from "@/services/tauriClient";
 import { saveTextFile } from "@/services/fileDownload";
 import { ApplicationConfigTemplatesPage } from "@/pages/ApplicationConfigTemplatesPage";
 import { defaultExamplePayload } from "@/services/jobConfigExamples";
@@ -40,7 +41,7 @@ vi.mock("@/services/fileDownload", () => ({
 vi.mock("@/hooks/useTemplates", () => ({
   useTemplates: () => ({
     data: {
-      resourceTemplates: [{ id: "tiny", name: "Tiny", resources: {}, builtIn: true, createdAt: "", updatedAt: "" }]
+      resourceTemplates: [{ id: "tiny", name: "Tiny", resources: { driverCores: 1, driverMemory: "1g", executorCores: 1, executorMemory: "2g", executorInstances: 2 }, builtIn: true, createdAt: "", updatedAt: "" }]
     }
   })
 }));
@@ -200,6 +201,168 @@ describe("ApplicationConfigTemplatesPage", () => {
     await user.click(screen.getByRole("tab", { name: "Field help" }));
     act(() => view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("entryPoint") + 1 } }));
     expect(screen.getByText("S3 URI of a Python script or JAR.")).toBeInTheDocument();
+  });
+
+  it("applies a resource choice immediately, including from preview, and preserves the panel width", async () => {
+    const user = userEvent.setup();
+    listTemplates.mockReturnValue([{ ...example, defaultResourceTemplateId: undefined,
+      payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu").replace("${executionRoleArn}", "role") }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    const divider = screen.getByRole("separator", { name: "Resize side panel" });
+    divider.focus();
+    await user.keyboard("{ArrowLeft}");
+    await user.click(screen.getByRole("tab", { name: "Rendered preview" }));
+    expect(screen.getByRole("separator", { name: "Resize side panel" })).toHaveAttribute("aria-valuenow", "384");
+    await user.click(screen.getByRole("combobox", { name: "Recommended Resource Template" }));
+    await user.click(screen.getByRole("option", { name: "Tiny" }));
+    expect(screen.getByRole("textbox", { name: "Payload JSON" })).toHaveTextContent("spark.executor.memory=2g");
+    await user.click(screen.getByRole("tab", { name: "Template JSON" }));
+    expect(screen.getByRole("textbox", { name: "Payload JSON" })).toHaveTextContent("spark.executor.instances=2");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateTemplate.mock.calls[0][0]).toMatchObject({ defaultResourceTemplateId: "tiny",
+      payloadTemplate: expect.stringContaining("spark.executor.instances=2") });
+  });
+
+  it("cancels untouched templates immediately and confirms only unsaved edits", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "-draft");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByDisplayValue("example-draft")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Templates" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByRole("button", { name: "Edit example" })).toBeInTheDocument();
+    expect(updateTemplate).not.toHaveBeenCalled();
+  });
+
+  it("cycles editor views and isolates the Spark dialog Tab shortcut", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("textbox", { name: "Name" }));
+    await user.tab();
+    expect(screen.getByRole("tab", { name: "Rendered preview" })).toHaveAttribute("aria-selected", "true");
+    await user.tab({shift:true});
+    expect(screen.getByRole("tab", { name: "Template JSON" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Spark parameters" }));
+    await user.tab();
+    expect(screen.getByRole("tab", {name:"spark-defaults"})).toHaveAttribute("aria-selected","true");
+    await user.tab({ shift: true });
+    expect(screen.getByRole("tab", {name:"sparkSubmitParameters"})).toHaveAttribute("aria-selected","true");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("tab", { name: "Template JSON" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("suggests flags and enum values and edits both Spark lists together", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("button", { name: "Spark parameters" }));
+    await user.click(screen.getByRole("button", { name: "Add parameter" }));
+    await user.type(screen.getByLabelText("Spark key 1"), "--deploy-mode");
+    expect(screen.getByLabelText("Spark value 1")).toHaveTextContent("cluster");
+    await user.click(screen.getByRole("button", {name:"Add parameter"}));
+    await user.type(screen.getByLabelText("Spark key 2"), "spark.log.level");
+    expect(screen.getByLabelText("Spark value 2")).toHaveTextContent("WARN");
+    await user.click(screen.getByLabelText("Spark value 2"));
+    await user.click(screen.getByRole("option", { name: "INFO" }));
+    await user.click(screen.getByRole("tab", { name: "spark-defaults" }));
+    await user.keyboard("{Shift>}+{/Shift}");
+    const input = screen.getByRole("textbox", {name:"Spark key 1"});
+    expect(input).toHaveFocus();
+    await user.type(input, "spark.kubernetes.container.image");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    const source = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    const json = JSON.parse(source.state.doc.toString());
+    expect(json.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters).toBe("--deploy-mode cluster --conf spark.log.level=INFO");
+    expect(json.configurationOverrides.applicationConfiguration[0].properties["spark.kubernetes.container.image"]).toBe("${container}");
+    expect(json.configurationOverrides.monitoringConfiguration.persistentAppUI).toBe("ENABLED");
+  });
+
+  it("requires confirmation before replacing existing Glue properties", async () => {
+    const user = userEvent.setup();
+    const raw = JSON.parse(defaultExamplePayload());
+    raw.configurationOverrides.applicationConfiguration = [{ classification:"spark-defaults",
+      properties: {"spark.dynamicAllocation.enabled":"true", "custom":"preserved"} }];
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: JSON.stringify(raw) }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    await user.click(screen.getByRole("button", { name: "Spark parameters" }));
+    await user.click(screen.getByRole("tab", { name: "spark-defaults" }));
+    expect(screen.getByDisplayValue("preserved")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"Spark value 1"}));
+    await user.click(screen.getByRole("option", {name:"false"}));
+    await user.click(screen.getByRole("button", { name:"Apply" }));
+    const dialog = within(screen.getByRole("dialog", {name:"Replace existing Spark properties?"}));
+    await user.click(dialog.getByRole("button", { name:"Cancel" }));
+    const source = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(JSON.parse(source.state.doc.toString())).toEqual(raw);
+    await user.click(screen.getByRole("button", { name:"Apply" }));
+    await user.click(screen.getByRole("button", { name:"Replace" }));
+    const config = JSON.parse(source.state.doc.toString()).configurationOverrides.applicationConfiguration;
+    expect(config[0].properties).toMatchObject({"spark.dynamicAllocation.enabled":"false",custom:"preserved"});
+  });
+
+  it("switches enum values to editable text on double-click and retains custom variables across tabs", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("button", { name: "Spark parameters" }));
+    await user.keyboard("{Shift>}+{/Shift}");
+    await user.type(screen.getByLabelText("Spark key 1"), "spark.log.level");
+    await user.dblClick(screen.getByRole("button", { name: "Spark value 1" }));
+    const field = screen.getByRole("textbox", {name:"Spark value 1"});
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("WARN");
+    await user.clear(field);
+    await user.type(field,"${{level}");
+    await user.tab();
+    await user.tab();
+    expect(screen.getByDisplayValue("${level}")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"Choose a value"}));
+    expect(screen.queryByRole("option", {name:"Custom value"})).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", {name:"DEBUG"}));
+    expect(screen.getByRole("button", {name:"Spark value 1"})).toHaveTextContent("DEBUG");
+  });
+
+  it("edits Spark options only after applying valid values", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("button", { name: "Spark parameters" }));
+    await user.click(screen.getByRole("button", { name: "Add parameter" }));
+    await user.type(screen.getByLabelText("Spark key 1"), "spark.driver.memory");
+    expect(screen.getByLabelText("Spark value 1")).toHaveValue("1g");
+    await user.clear(screen.getByLabelText("Spark value 1"));
+    await user.type(screen.getByLabelText("Spark value 1"), "4");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Spark value 1"), "g");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.getByRole("textbox", { name: "Payload JSON" })).toHaveTextContent("--conf spark.driver.memory=4g");
+  });
+
+  it("checks only on demand using the active account and distinguishes unavailable IAM from missing S3", async () => {
+    const user = userEvent.setup();
+    const s3 = vi.spyOn(tauriClient, "s3ObjectExists").mockResolvedValueOnce(false);
+    const iam = vi.spyOn(tauriClient, "executionRoleExists").mockRejectedValueOnce(new Error("Denied"));
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: defaultExamplePayload().replaceAll("${region}", "eu").replace("${executionRoleArn}", "team/role") }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    await user.click(screen.getByRole("tab", { name: "Rendered preview" }));
+    expect(s3).not.toHaveBeenCalled();
+    expect(iam).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Check S3 and IAM" }));
+    expect(s3).toHaveBeenCalledWith({accountId:"active-account",bucket:"eu-bigdata-etl-new",key:"job.py"});
+    expect(iam).toHaveBeenCalledWith({accountId:"active-account",arn:"arn:aws:iam::123456789012:role/team/role"});
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.getByText("Unable to verify")).toBeInTheDocument();
+    s3.mockRestore();
+    iam.mockRestore();
   });
 
   it.each([false, true])("exports account variables only on opt-in (%s)", async include => {

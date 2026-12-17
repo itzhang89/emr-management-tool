@@ -8,6 +8,14 @@ const RESOURCE_KEYS = [
   "spark.executor.instances"
 ] as const;
 
+export const SPARK_RESOURCE_FLAGS: Record<string, typeof RESOURCE_KEYS[number]> = {
+  "--driver-cores": "spark.driver.cores",
+  "--driver-memory": "spark.driver.memory",
+  "--executor-cores": "spark.executor.cores",
+  "--executor-memory": "spark.executor.memory",
+  "--num-executors": "spark.executor.instances"
+};
+
 export function applyResourceOverride(
   payload: ResolvedJobPayload,
   resources: SparkResourceConfig
@@ -32,11 +40,13 @@ export function applyResourceOverride(
   // Replace only whole --conf arguments, preserving quoted values and unrelated whitespace.
   const flags = new Set<string>();
   const parameters = (driver.sparkSubmitParameters ?? "").replace(
-    /(?:^|\s)--conf(?:\s+|=)(["']?)([\w.-]+)=([^\s"']+)\1(?=\s|$)|"(?:\\.|[^"\\])*"|'[^']*'/g,
-    (match, quote, key, previous) => {
-      if (!Object.hasOwn(values, key)) return match;
-      flags.add(key);
-      return match.slice(0, -previous.length - quote.length) + values[key as keyof typeof values] + quote;
+    /(?:^|\s)(?:--conf(?:\s+|=)(["']?)([\w.-]+)=|(--(?:driver-cores|driver-memory|executor-cores|executor-memory|num-executors))(?:\s+|=))(["']?)([^\s"']+)\4\1(?=\s|$)|"(?:\\.|[^"\\])*"|'[^']*'/g,
+    (match, outer, key, flag, inner, previous) => {
+      const resource = flag ? SPARK_RESOURCE_FLAGS[flag] : key;
+      if (!resource || !Object.hasOwn(values, resource)) return match;
+      flags.add(resource);
+      const end = match.length - (outer?.length ?? 0) - inner.length;
+      return match.slice(0, end - previous.length) + values[resource as keyof typeof values] + match.slice(end);
     }
   );
   const missing = RESOURCE_KEYS.filter((key) => !configured.has(key) && !flags.has(key));

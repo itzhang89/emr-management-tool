@@ -340,6 +340,21 @@ describe("AppShell", () => {
     expect(within(screen.getByRole("tabpanel")).queryByText("Application and resource templates")).not.toBeInTheDocument();
   });
 
+  it("keeps a template draft until navigation is confirmed", async () => {
+    const user = userEvent.setup();
+    renderAppShell(new QueryClient());
+    await user.click(screen.getByRole("button", { name: "Templates" }));
+    await user.click(await screen.findByRole("button", { name: "New template" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "draft");
+    const history = screen.getByRole("button", { name: "Job History" });
+    await user.click(history);
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByDisplayValue("draft")).toBeInTheDocument();
+    await user.click(history);
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(await screen.findByPlaceholderText(/Search job names/i)).toBeInTheDocument();
+  });
+
   it("switches Resource Templates inside the Templates page", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient();

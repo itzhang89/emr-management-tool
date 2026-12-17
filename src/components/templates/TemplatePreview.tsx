@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import type { EditorView } from "@codemirror/view";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,15 +17,21 @@ import {
 } from "@/services/templateEngine";
 import type { JobConfigTemplate, TemplateResolveContext } from "@/types/domain";
 import { JsonTemplateEditor } from "./JsonTemplateEditor";
+import { TemplateWorkspace, type WorkspaceLayout } from "./TemplateWorkspace";
+import { TemplateOnlineChecks } from "./TemplateOnlineChecks";
 import { TemplateVariableFields } from "./TemplateVariableFields";
 
 export function TemplatePreview({
+  layout,
+  initialScroll,
   template,
   values,
   onChange,
   clusterId,
   selectCluster
 }: {
+  layout: WorkspaceLayout;
+  initialScroll: number;
   template: JobConfigTemplate;
   values?: TemplateResolveContext["customVariables"];
   onChange: (next: TemplateResolveContext["customVariables"]) => void;
@@ -32,6 +39,10 @@ export function TemplatePreview({
   selectCluster: (id: string) => void;
 }) {
   const t = useT();
+  const editor = useRef<EditorView | null>(null);
+  useEffect(() => {
+    if (editor.current) editor.current.scrollDOM.scrollTop = initialScroll;
+  }, [initialScroll]);
   const selection = useClusterSelection({ persist: false });
   const { account, query, current, running } = selection;
   const cluster = running.find((item) => item.id === clusterId) ?? current;
@@ -61,7 +72,7 @@ export function TemplatePreview({
         return missing ? t("Required value · {key}", { key: missing[1] }) : t(message);
       });
       if (cluster.id !== payload.virtualClusterId) errors.push(t("The rendered cluster differs from the selected cluster."));
-      return { text: JSON.stringify(payload, null, 2), errors };
+      return { text: JSON.stringify(payload, null, 2), errors, payload };
     } catch (error) {
       if (error instanceof MissingTemplateVariablesError) {
         return { errors: error.variables.map((key) => t("Missing variable · {key}", { key })) };
@@ -70,16 +81,19 @@ export function TemplatePreview({
     }
   }
   const result = renderPreview();
+  const target = result.payload;
+  const entry = target?.jobDriver.sparkSubmitJobDriver.entryPoint;
   return (
-    <div className="flex min-h-0 flex-1 gap-3">
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
-        <div className="flex items-center gap-2 border-b px-3 py-2 text-table">
-          <span className="truncate" title={account?.name}>
+    <TemplateWorkspace
+      layout={layout}
+      toolbar={
+        <>
+          <span className="hidden truncate @[500px]:inline" title={account?.name}>
             {account?.name}
           </span>
           <ClusterPicker {...selection} current={cluster} select={selectCluster} className="h-8 w-48 text-table" />
           <Button
-            className="ml-auto"
+            className="ml-auto h-8 shrink-0"
             size="sm"
             variant="outline"
             disabled={!result.text || !!result.errors.length}
@@ -95,23 +109,14 @@ export function TemplatePreview({
             <Copy className="size-3.5" />
             {t("Copy JSON")}
           </Button>
-        </div>
-        {result.text && (
-          <div className="min-h-0 flex-1">
-            <JsonTemplateEditor
-              value={result.text}
-              onChange={() => {}}
-              fillHeight
-              readOnly
-              enableTemplateVariables={false}
-              className="rounded-none border-0"
-            />
-          </div>
-        )}
-        <div role="status" className="workspace-scroll max-h-40 overflow-auto border-t px-3 py-2 text-xs">
+        </>
+      }
+      footer={
+        <div role="status" className="workspace-scroll h-[37px] shrink-0 overflow-auto border-t px-3 py-2 text-xs">
+          {!result.text && <span className="float-right ml-2 text-muted-foreground">{t("Not rendered")}</span>}
           {result.errors.length ? (
             result.errors.map((error, i) => (
-              <p className="break-all text-destructive" key={i}>
+              <p key={i} className="break-all text-destructive">
                 {error}
               </p>
             ))
@@ -119,17 +124,42 @@ export function TemplatePreview({
             <span className="text-job-success">{t("Local validation passed")}</span>
           )}
         </div>
-      </div>
-      <div className="workspace-scroll w-[364px] max-w-[45%] shrink-0 space-y-3 overflow-auto rounded-xl border bg-card p-3">
-        <div className="flex items-center justify-between text-table font-medium">
-          {t("Test values")}
-          <Button size="sm" variant="ghost" onClick={() => onChange(defaults)}>
-            {t("Restore defaults")}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">{t("Preview only. Test values do not change template defaults.")}</p>
-        <TemplateVariableFields variables={fields} values={input} defaults={defaults} onChange={onChange} />
-      </div>
-    </div>
+      }
+      side={
+        <>
+          <div className="flex h-9 items-center justify-between rounded-md bg-muted px-2 text-table font-medium">
+            {t("Test values")}
+            <Button className="h-7 text-xs" size="sm" variant="ghost" onClick={() => onChange(defaults)}>
+              {t("Restore defaults")}
+            </Button>
+          </div>
+          {!result.text && (
+            <p className="rounded-md bg-muted p-2 text-xs">
+              {t("Showing the unrendered template until all inputs are available.")}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">{t("Preview only. Test values do not change template defaults.")}</p>
+          <TemplateVariableFields variables={fields} values={input} defaults={defaults} onChange={onChange} />
+          {target && account && entry && !result.errors.length && (
+            <TemplateOnlineChecks
+              key={JSON.stringify([account.id, entry, target.executionRoleArn])}
+              accountId={account.id}
+              entry={entry}
+              arn={target.executionRoleArn}
+            />
+          )}
+        </>
+      }
+    >
+      <JsonTemplateEditor
+        editorRef={editor}
+        value={result.text ?? template.payloadTemplate}
+        onChange={() => {}}
+        fillHeight
+        readOnly
+        enableTemplateVariables={false}
+        className="rounded-none border-0"
+      />
+    </TemplateWorkspace>
   );
 }

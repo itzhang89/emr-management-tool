@@ -1,3 +1,4 @@
+import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { WorkspaceDraft } from "@/components/layout/WorkspaceDraft";
 import type { TemplateDestination } from "@/components/templates/JobTemplatePicker";
 import { writeSubmitJobLastTemplate } from "@/services/submitJobFormStorage";
@@ -104,49 +105,59 @@ export function AppShell() {
   const { activateAccount: requestAccountActivation, authenticationDialog, isActivating } = useAwsAccountActivation();
   const glueDrafts = useMemo<GlueDrafts>(() => ({ tabs: [] }), [activeAccount?.id]);
   const draft = useRef(0);
-  const canLeave = useCallback(() => !draft.current || window.confirm(t("Discard unsaved changes?")), [t]);
+  const { requestLeave, dialog: discardDialog } = useDiscardChanges();
+  const leaveWorkspace = useCallback((leave: () => void, stay?: () => void) => {
+    requestLeave(draft.current > 0, leave, stay);
+  }, [requestLeave]);
   const [destination, setDestination] = useState<TemplateDestination>("appConfig");
   const manageTemplates = useCallback((next: TemplateDestination) => {
-    if (!canLeave()) return;
-    setDestination(next);
-    startPageTransition(() => setActivePage("templates"));
-  }, [canLeave]);
+    leaveWorkspace(() => {
+      setDestination(next);
+      startPageTransition(() => setActivePage("templates"));
+    });
+  }, [leaveWorkspace]);
   const applyTemplate = useCallback((id: string) => {
-    if (!activeAccount || !canLeave()) return;
-    writeSubmitJobLastTemplate(activeAccount.id, id);
-    startPageTransition(() => setActivePage("submit"));
-  }, [activeAccount, canLeave]);
+    if (!activeAccount) return;
+    leaveWorkspace(() => {
+      writeSubmitJobLastTemplate(activeAccount.id, id);
+      startPageTransition(() => setActivePage("submit"));
+    });
+  }, [activeAccount, leaveWorkspace]);
   // Logs live inside Job History now: go there and ask for a tab.
   const openLogsPage = useCallback((job: JobRunSummary) => {
-    if (!canLeave()) return;
-    setFailureHistoryIntent(undefined);
-    setLogTabIntent((current) => ({
-      jobId: job.id,
-      virtualClusterId: job.virtualClusterId,
-      nonce: (current?.nonce ?? 0) + 1
-    }));
-    startPageTransition(() => setActivePage("history"));
-  }, [canLeave]);
+    leaveWorkspace(() => {
+      setFailureHistoryIntent(undefined);
+      setLogTabIntent((current) => ({
+        jobId: job.id,
+        virtualClusterId: job.virtualClusterId,
+        nonce: (current?.nonce ?? 0) + 1
+      }));
+      startPageTransition(() => setActivePage("history"));
+    });
+  }, [leaveWorkspace]);
   const openSubmitPage = useCallback(() => {
     startPageTransition(() => setActivePage("submit"));
   }, []);
   const openS3Object = useCallback((uri: string) => {
-    if (!canLeave()) return;
     const object = parseS3ObjectUri(uri);
     if (!activeAccount || !object) return;
-    startPageTransition(() => {
-      setS3ObjectIntent({ ...object, accountId: activeAccount.id });
-      setActivePage("s3");
+    leaveWorkspace(() => {
+      startPageTransition(() => {
+        setS3ObjectIntent({ ...object, accountId: activeAccount.id });
+        setActivePage("s3");
+      });
     });
-  }, [activeAccount, canLeave]);
+  }, [activeAccount, leaveWorkspace]);
   const openS3Folder = useCallback((uri: string) => {
     const folder = parseS3PathInput(uri);
-    if (!folder || !activeAccount || !canLeave()) return;
-    startPageTransition(() => {
-      setS3ObjectIntent({ ...folder, key: "", accountId: activeAccount.id });
-      setActivePage("s3");
+    if (!folder || !activeAccount) return;
+    leaveWorkspace(() => {
+      startPageTransition(() => {
+        setS3ObjectIntent({ ...folder, key: "", accountId: activeAccount.id });
+        setActivePage("s3");
+      });
     });
-  }, [activeAccount, canLeave]);
+  }, [activeAccount, leaveWorkspace]);
   const consumeS3ObjectIntent = useCallback((intent: S3ObjectIntent) => {
     setS3ObjectIntent((current) => current === intent ? undefined : current);
   }, []);
@@ -160,29 +171,31 @@ export function AppShell() {
     });
   }, [activeAccount]);
   const openAiAssistantPage = useCallback(() => {
-    if (!canLeave()) {
-      useSessionStore.getState().setPendingAiAnalyze(undefined);
-      return;
-    }
-    startPageTransition(() => setActivePage("ai"));
-  }, [canLeave]);
+    leaveWorkspace(
+      () => startPageTransition(() => setActivePage("ai")),
+      () => useSessionStore.getState().setPendingAiAnalyze(undefined)
+    );
+  }, [leaveWorkspace]);
   const navigateToPage = useCallback((page: PageId) => {
-    if (page === activePage || !canLeave()) return;
-    setDestination("appConfig");
-    startPageTransition(() => {
-      setFailureHistoryIntent(undefined);
-      setActivePage(page);
+    if (page === activePage) return;
+    leaveWorkspace(() => {
+      setDestination("appConfig");
+      startPageTransition(() => {
+        setFailureHistoryIntent(undefined);
+        setActivePage(page);
+      });
     });
-  }, [activePage, canLeave]);
+  }, [activePage, leaveWorkspace]);
   // Sidebar sub-navigation: jump straight into a DBHub tab (Glue Catalog or a
   // pinned connection's workspace).
   const openDbHubTab = useCallback((tabValue: string) => {
-    if (!canLeave()) return;
-    startPageTransition(() => {
-      setDbHubTabIntent(tabValue);
-      setActivePage("glue");
+    leaveWorkspace(() => {
+      startPageTransition(() => {
+        setDbHubTabIntent(tabValue);
+        setActivePage("glue");
+      });
     });
-  }, [canLeave]);
+  }, [leaveWorkspace]);
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((collapsed) => !collapsed);
   }, []);
@@ -208,18 +221,20 @@ export function AppShell() {
   const activateAccount = useCallback(
     (accountId: string) => {
       const account = accounts.data?.find((item) => item.id === accountId);
-      if (isActivating || !account || !canLeave()) return;
+      if (isActivating || !account) return;
       if (!canActivateAwsAccount(account)) {
         handleAccountDialogOpenChange(false);
         return;
       }
 
-      requestAccountActivation(account, {
-        onSuccess: () => handleAccountDialogOpenChange(false),
-        onAuthRequired: () => handleAccountDialogOpenChange(false)
+      leaveWorkspace(() => {
+        requestAccountActivation(account, {
+          onSuccess: () => handleAccountDialogOpenChange(false),
+          onAuthRequired: () => handleAccountDialogOpenChange(false)
+        });
       });
     },
-    [accounts.data, canLeave, handleAccountDialogOpenChange, isActivating, requestAccountActivation]
+    [accounts.data, leaveWorkspace, handleAccountDialogOpenChange, isActivating, requestAccountActivation]
   );
   const cycleAccountSelection = useCallback((direction: 1 | -1 = 1) => {
     if (accountList.length === 0) return;
@@ -303,7 +318,7 @@ export function AppShell() {
         return;
       }
 
-      if (!accountDialogOpen && !shortcutsDialogOpen) {
+      if (!accountDialogOpen && !shortcutsDialogOpen && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         if (isSettingsShortcut(event)) {
           event.preventDefault();
           navigateToPage("settings");
@@ -548,6 +563,7 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
+      {discardDialog}
       <Dialog open={accountDialogOpen} onOpenChange={handleAccountDialogOpenChange}>
         <DialogContent
           className="max-h-[calc(100dvh-3rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 bg-card p-4"
