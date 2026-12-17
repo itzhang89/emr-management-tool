@@ -52,7 +52,7 @@ export function AssistantFormDialog({
   const [systemPrompt, setSystemPrompt] = useState("");
   const [defaultModelId, setDefaultModelId] = useState<string | null>(null);
   const [accent, setAccent] = useState("blue");
-  // Defaults on so replies follow the question's language unless the user turns it off.
+  // Keep the stored opt-out for assistants with custom language instructions.
   const [matchQuestionLanguage, setMatchQuestionLanguage] = useState(true);
   const [restrictTools, setRestrictTools] = useState(false);
   const [enabledTools, setEnabledTools] = useState<string[]>([]);
@@ -195,10 +195,10 @@ export function AssistantFormDialog({
           <div className="flex items-start justify-between gap-3 rounded-md border p-3">
             <div className="min-w-0 space-y-1">
               <Label htmlFor="assistant-match-language" className="cursor-pointer">
-                {t("Reply in the question's language")}
+                {t("Use reply language preferences")}
               </Label>
               <p className="text-xs text-muted-foreground">
-                {t("When on, answers match the language of the question — for example, Chinese questions get Chinese replies.")}
+                {t("Turn off to leave the language to the assistant instructions.")}
               </p>
             </div>
             <Switch

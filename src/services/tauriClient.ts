@@ -1,3 +1,4 @@
+import { replyPreferences } from "@/services/aiPreferences";
 import { normalizeStartJobPayload } from "./startJobPayload";
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
@@ -339,7 +340,7 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
      * Resolves when the whole exchange finishes, returning the assistant message
      * id. Progress arrives meanwhile on the CHAT_EVENTS channels.
      */
-    chatSend: (sessionId: string, text: string) => call<string>("chat_send", { sessionId, text }),
+    chatSend: (sessionId: string, text: string, assistantId?: string) => call<string>("chat_send", { sessionId, text, preferences: replyPreferences(assistantId) }),
     chatCancel: (sessionId: string) => call<boolean>("chat_cancel", { sessionId }),
     deleteChatMessage: (sessionId: string, messageId: string) =>
       call<void>("delete_chat_message", { sessionId, messageId }),
@@ -349,8 +350,8 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
      * Re-answers the asked question, optionally on a different model. Resolves
      * when the exchange finishes, streaming on the CHAT_EVENTS channels.
      */
-    regenerateChatMessage: (sessionId: string, messageId: string, modelId?: string) =>
-      call<string>("regenerate_chat_message", { sessionId, messageId, modelId }),
+    regenerateChatMessage: (sessionId: string, messageId: string, modelId?: string, assistantId?: string) =>
+      call<string>("regenerate_chat_message", { sessionId, messageId, modelId, preferences: replyPreferences(assistantId) }),
     /** Makes one recorded answer the message's displayed version. */
     setChatMessageVersion: (sessionId: string, messageId: string, versionId: string) =>
       call<void>("set_chat_message_version", { sessionId, messageId, versionId }),
@@ -358,8 +359,8 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
      * Replaces a past question and re-answers it. Resolves when the exchange
      * finishes, streaming on the CHAT_EVENTS channels.
      */
-    updateChatMessage: (sessionId: string, messageId: string, content: string) =>
-      call<string>("update_chat_message", { sessionId, messageId, content }),
+    updateChatMessage: (sessionId: string, messageId: string, content: string, assistantId?: string) =>
+      call<string>("update_chat_message", { sessionId, messageId, content, preferences: replyPreferences(assistantId) }),
     // Configurable log desensitization rules for MCP tool output.
     redactGetConfig: () => call<RedactConfig>("redact_get_config"),
     redactSaveConfig: (rules: RedactRule[]) => call<RedactConfig>("redact_save_config", { rules }),

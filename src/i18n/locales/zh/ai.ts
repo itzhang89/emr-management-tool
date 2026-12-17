@@ -6,6 +6,21 @@ import type { TranslationDictionary } from "@/i18n/types";
  * Settings page. Keys are the exact English source text.
  */
 const ai: TranslationDictionary = {
+  "Follow app ({locale})": "跟随应用（{locale}）",
+  "Reply preferences": "回答偏好",
+  "Reply language": "回答语言",
+  "Answer length": "回答详细程度",
+  "Concise": "简洁",
+  "Detailed": "详细",
+  "Collapse completed checks": "自动折叠已完成的检查",
+  "Keep technical terms verbatim": "保留技术术语原文",
+  "Language by assistant": "单独设置助手回答语言",
+  "Use default": "使用默认设置",
+  "EMR failure analysis": "EMR 故障分析",
+  "ETL daily patrol": "ETL 巡检",
+  "Source ↔ Yellowbrick reconcile": "数据一致性检查",
+  "Use reply language preferences": "使用回答语言偏好",
+  "Turn off to leave the language to the assistant instructions.": "关闭后，由助手指令决定回答语言。",
   "(empty)": "（空）",
   ", its models, and its stored API keys from this app. This cannot be undone.":
     "、其模型以及它保存在此应用中的 API 密钥。此操作无法撤销。",

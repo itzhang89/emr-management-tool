@@ -133,6 +133,15 @@ pub async fn resolve_model(
     session_id: &str,
     model_override: Option<&str>,
 ) -> AppResult<ResolvedModel> {
+    resolve_for_reply(pool, session_id, model_override, None).await
+}
+
+async fn resolve_for_reply(
+    pool: &SqlitePool,
+    session_id: &str,
+    model_override: Option<&str>,
+    preferences: Option<&crate::models::ReplyPreferences>,
+) -> AppResult<ResolvedModel> {
     let sessions = crate::db::chat::list_sessions(pool).await?;
     let session = sessions
         .into_iter()
@@ -196,12 +205,43 @@ pub async fn resolve_model(
         base_url: candidate.base_url,
         provider_id: candidate.provider_id,
         model_id: candidate.model_id,
-        system_prompt: compose_system_prompt(
+        system_prompt: reply_prompt(
             assistant.system_prompt.as_deref(),
+            preferences,
             assistant.match_question_language,
         ),
         enabled_tools: assistant.enabled_tools,
     })
+}
+
+fn reply_prompt(
+    base: Option<&str>,
+    preferences: Option<&crate::models::ReplyPreferences>,
+    enabled: bool,
+) -> Option<String> {
+    let Some(p) = preferences else {
+        return compose_system_prompt(base, enabled);
+    };
+    let mut parts = Vec::new();
+    if let Some(prompt) = base.filter(|s| !s.trim().is_empty()) {
+        parts.push(prompt);
+    }
+    if enabled {
+        parts.push(match p.language.as_str() {
+            "zh" => "Reply in Simplified Chinese unless the user explicitly requests another language. English logs are not a language request.",
+            "en" => "Reply in English unless the user explicitly requests another language.",
+            _ => MATCH_QUESTION_LANGUAGE_PROMPT,
+        });
+    }
+    if p.preserve_terms {
+        parts.push("Keep technical identifiers, exception names, commands, configuration keys and log quotes verbatim.");
+    }
+    parts.push(if p.detailed {
+        "Explain the evidence, relevant settings and verification steps in detail."
+    } else {
+        "Be concise. Lead with the conclusion and actionable advice."
+    });
+    Some(parts.join("\n\n"))
 }
 
 /// Instruction appended when the assistant should mirror the question's language.
@@ -408,9 +448,6 @@ fn emit<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
 /// Runs one send to completion: persist the user turn, then alternate between
 /// streaming a response and running the tools it asks for.
 ///
-/// `model_override` switches the model for this single send — a regenerate on a
-/// different model — without touching the session's stored choice.
-///
 /// Returns the assistant message id. Errors are both returned and recorded on the
 /// assistant row, so a failed send leaves a visible trace in the transcript
 /// rather than a silently missing reply.
@@ -420,7 +457,7 @@ pub async fn send_with_model(
     in_process: &crate::mcp::in_process::InProcessClient,
     session_id: &str,
     text: &str,
-    model_override: Option<&str>,
+    preferences: Option<&crate::models::ReplyPreferences>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> AppResult<String> {
     // Read before the user turn is stored: "no messages yet" is what marks this
@@ -438,10 +475,18 @@ pub async fn send_with_model(
     // Naming runs alongside the answer rather than before it: the user is waiting
     // on the reply, not the title, and the two requests touch nothing in common.
     let (assistant_id, ()) = tokio::join!(
-        answer_current_turn(app, pool, in_process, session_id, model_override, &cancel),
+        answer_current_turn(
+            app,
+            pool,
+            in_process,
+            session_id,
+            None,
+            preferences,
+            &cancel
+        ),
         async {
             if needs_title {
-                name_session(app, pool, session_id, text, model_override, &cancel).await;
+                name_session(app, pool, session_id, text, None, &cancel).await;
             }
         }
     );
@@ -461,6 +506,7 @@ pub async fn answer_current_turn(
     in_process: &crate::mcp::in_process::InProcessClient,
     session_id: &str,
     model_override: Option<&str>,
+    preferences: Option<&crate::models::ReplyPreferences>,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> AppResult<String> {
     let started = Instant::now();
@@ -469,7 +515,7 @@ pub async fn answer_current_turn(
     // an error row is what lets the transcript link a provider-setup failure
     // ("no API key configured", "every key was refused") back to that provider's
     // settings instead of leaving a bare sentence.
-    let model = match resolve_model(pool, session_id, model_override).await {
+    let model = match resolve_for_reply(pool, session_id, model_override, preferences).await {
         Ok(model) => model,
         // A failure before any request is still a failed turn the user should see
         // in the transcript, not just a toast: reserve a row and persist the error
@@ -1297,11 +1343,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            vec![
-                "execute_sql_bigdata_etl",
-                "execute_sql_sales",
-                "find_job"
-            ]
+            vec!["execute_sql_bigdata_etl", "execute_sql_sales", "find_job"]
         );
     }
 
@@ -1372,6 +1414,21 @@ mod tests {
     fn a_round_with_no_text_reports_none_rather_than_empty() {
         let events = vec![StreamEvent::Done { stop_reason: None }];
         assert_eq!(collected_text(&events), None);
+    }
+
+    #[test]
+    fn language_preference_replaces_question_matching() {
+        let prefs = crate::models::ReplyPreferences {
+            language: "zh".into(),
+            detailed: false,
+            preserve_terms: true,
+        };
+        let prompt = reply_prompt(Some("Base"), Some(&prefs), true).unwrap();
+        assert!(prompt.contains("Simplified Chinese") && prompt.contains("verbatim"));
+        assert!(!prompt.contains(MATCH_QUESTION_LANGUAGE_PROMPT));
+        assert!(!reply_prompt(None, Some(&prefs), false)
+            .unwrap()
+            .contains("Chinese"));
     }
 
     #[test]

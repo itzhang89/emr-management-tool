@@ -1665,7 +1665,16 @@ pub struct ChatIdRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplyPreferences {
+    pub language: String,
+    pub detailed: bool,
+    pub preserve_terms: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatSendRequest {
+    pub preferences: Option<ReplyPreferences>,
     pub session_id: String,
     pub text: String,
 }
@@ -1680,6 +1689,7 @@ pub struct ChatMessageIdRequest {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatRegenerateRequest {
+    pub preferences: Option<ReplyPreferences>,
     pub session_id: String,
     pub message_id: String,
     /// The model to regenerate with. `None` reuses the message's own model, so
@@ -1699,6 +1709,7 @@ pub struct ChatSetMessageVersionRequest {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatUpdateMessageRequest {
+    pub preferences: Option<ReplyPreferences>,
     pub session_id: String,
     pub message_id: String,
     pub content: String,

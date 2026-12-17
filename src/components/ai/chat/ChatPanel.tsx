@@ -26,6 +26,7 @@ import {
 } from "@/components/ai/chat/ModelSelect";
 import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { isClearContextKey, isImeComposing } from "@/lib/keyboardShortcut";
+import { replyPreferences } from "@/services/aiPreferences";
 import { dbAnalysisPrompt, dbSessionTitle } from "@/services/aiAnalyzeDb";
 import { jobAnalysisPrompt, jobGroupName, sameJobTitle } from "@/services/aiAnalyzeJob";
 import { useSessionStore } from "@/stores/sessionStore";
@@ -164,7 +165,7 @@ export function ChatPanel({
   // transcript), or null when the composer is just composing.
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
 
-  const conversation = useChatConversation(activeSession?.id ?? null);
+  const conversation = useChatConversation(activeSession?.id ?? null, activeSession?.assistantId);
 
   // Job History → AI: an "Analyze" click on a FAILED job stores the job here and
   // opens the Chat tab. On mount this consumes that intent — reuses the
@@ -214,7 +215,7 @@ export function ChatPanel({
     }
 
     const title = jobGroupName(data.jobName, data.jobId);
-    const text = jobAnalysisPrompt(data);
+    const text = jobAnalysisPrompt(data, replyPreferences("emr-failure-analysis").language);
 
     const existing = sessionList.find((session) => sameJobTitle(session.title, title));
     if (existing) {

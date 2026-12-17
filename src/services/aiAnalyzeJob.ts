@@ -63,7 +63,11 @@ export function sameJobTitle(a: string | undefined, b: string | undefined): bool
 }
 
 /** The question the assistant is sent for a failed job. */
-export function jobAnalysisPrompt(intent: JobAnalyzeIntent): string {
+export function jobAnalysisPrompt(intent: JobAnalyzeIntent, language = "en"): string {
+  if (language === "zh") {
+    const cluster = intent.virtualClusterId ? `，虚拟集群 ${intent.virtualClusterId}` : "";
+    return `请分析作业 ${intent.jobId}${cluster} 的失败原因。按需检查控制器和 Driver 日志，给出关键证据、修复建议和是否适合重跑。`;
+  }
   const location = intent.virtualClusterId
     ? ` It ran in virtual cluster ${intent.virtualClusterId}.`
     : "";

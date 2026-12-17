@@ -150,7 +150,14 @@ pub async fn chat_send(
     app_state: TauriState<'_, AppState>,
     request: ChatSendRequest,
 ) -> AppResult<String> {
-    run_send(&app, &app_state, &request.session_id, request.text, None).await
+    run_send(
+        &app,
+        &app_state,
+        &request.session_id,
+        request.text,
+        request.preferences,
+    )
+    .await
 }
 
 /// Regenerates one assistant reply: discards that reply and everything after it,
@@ -217,8 +224,14 @@ pub async fn regenerate_chat_message(
     crate::db::chat::delete_messages_from(&pool, &request.session_id, question.seq + 1).await?;
     assert_last_user(&pool, &request.session_id).await?;
 
-    let outcome =
-        run_send_on_existing_turn(&app, &app_state, &request.session_id, model_override).await;
+    let outcome = run_send_on_existing_turn(
+        &app,
+        &app_state,
+        &request.session_id,
+        model_override,
+        request.preferences,
+    )
+    .await;
 
     // Whether the re-answer succeeded or left an error row, the answer loop
     // appended exactly one assistant message right after the question. Move the
@@ -317,7 +330,14 @@ pub async fn update_chat_message(
     assert_last_user(&pool, &request.session_id).await?;
     let _ = crate::db::chat::purge_orphan_message_versions(&pool, &request.session_id).await;
 
-    run_send_on_existing_turn(&app, &app_state, &request.session_id, None).await
+    run_send_on_existing_turn(
+        &app,
+        &app_state,
+        &request.session_id,
+        None,
+        request.preferences,
+    )
+    .await
 }
 
 /// Guards the truncations above: after removing everything past the answered
@@ -340,6 +360,7 @@ async fn run_send_on_existing_turn(
     app_state: &TauriState<'_, AppState>,
     session_id: &str,
     model_override: Option<String>,
+    preferences: Option<crate::models::ReplyPreferences>,
 ) -> AppResult<String> {
     let cancel = tokio_util::sync::CancellationToken::new();
     {
@@ -359,6 +380,7 @@ async fn run_send_on_existing_turn(
         &app_state.in_process_mcp,
         session_id,
         model_override.as_deref(),
+        preferences.as_ref(),
         &cancel,
     )
     .await;
@@ -377,7 +399,7 @@ async fn run_send(
     app_state: &TauriState<'_, AppState>,
     session_id: &str,
     text: String,
-    model_override: Option<String>,
+    preferences: Option<crate::models::ReplyPreferences>,
 ) -> AppResult<String> {
     let text = text.trim();
     if text.is_empty() {
@@ -404,7 +426,7 @@ async fn run_send(
         &app_state.in_process_mcp,
         session_id,
         text,
-        model_override.as_deref(),
+        preferences.as_ref(),
         cancel,
     )
     .await;

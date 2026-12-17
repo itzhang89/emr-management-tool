@@ -127,7 +127,7 @@ export function useDeleteAllChatSessions() {
  * active session again. On `chat:done` the stored rows become the truth and the
  * turn clears.
  */
-export function useChatConversation(sessionId: string | null) {
+export function useChatConversation(sessionId: string | null, assistantId?: string) {
   const queryClient = useQueryClient();
   const messages = useChatMessages(sessionId);
   // One in-flight turn per session, so switching away from a conversation that is
@@ -233,7 +233,7 @@ export function useChatConversation(sessionId: string | null) {
       // before the first token arrives.
       startTurn(sessionId);
       try {
-        await tauriClient.chatSend(sessionId, text);
+        await tauriClient.chatSend(sessionId, text, assistantId);
       } catch (error) {
         // A rejection can reach us without a chat:error/chat:done (a failure that
         // happens before the streaming loop), so clear the turn here — otherwise
@@ -246,7 +246,7 @@ export function useChatConversation(sessionId: string | null) {
         void queryClient.invalidateQueries({ queryKey: CHAT_SESSIONS_KEY });
       }
     },
-    [queryClient, sessionId]
+    [queryClient, sessionId, assistantId]
   );
 
   /**
@@ -283,7 +283,7 @@ export function useChatConversation(sessionId: string | null) {
       await tauriClient.setChatMessageVersion(sessionId, messageId, versionId);
       void queryClient.invalidateQueries({ queryKey: chatMessagesKey(sessionId) });
     },
-    [queryClient, sessionId]
+    [queryClient, sessionId, assistantId]
   );
 
   const deleteMessage = useCallback(
@@ -292,7 +292,7 @@ export function useChatConversation(sessionId: string | null) {
       await tauriClient.deleteChatMessage(sessionId, messageId);
       void queryClient.invalidateQueries({ queryKey: chatMessagesKey(sessionId) });
     },
-    [queryClient, sessionId]
+    [queryClient, sessionId, assistantId]
   );
 
   const deleteFrom = useCallback(
@@ -301,7 +301,7 @@ export function useChatConversation(sessionId: string | null) {
       await tauriClient.deleteChatMessagesFrom(sessionId, messageId);
       void queryClient.invalidateQueries({ queryKey: chatMessagesKey(sessionId) });
     },
-    [queryClient, sessionId]
+    [queryClient, sessionId, assistantId]
   );
 
   const regenerate = useCallback(
@@ -324,7 +324,7 @@ export function useChatConversation(sessionId: string | null) {
         );
       }
       try {
-        await tauriClient.regenerateChatMessage(sessionId, messageId, modelId);
+        await tauriClient.regenerateChatMessage(sessionId, messageId, modelId, assistantId);
       } catch (error) {
         if (previous) queryClient.setQueryData(key, previous); // roll back
         clearTurn(sessionId);
@@ -335,7 +335,7 @@ export function useChatConversation(sessionId: string | null) {
         void queryClient.invalidateQueries({ queryKey: CHAT_SESSIONS_KEY });
       }
     },
-    [queryClient, sessionId]
+    [queryClient, sessionId, assistantId]
   );
 
   const edit = useCallback(
@@ -360,7 +360,7 @@ export function useChatConversation(sessionId: string | null) {
         );
       }
       try {
-        await tauriClient.updateChatMessage(sessionId, messageId, newText);
+        await tauriClient.updateChatMessage(sessionId, messageId, newText, assistantId);
       } catch (error) {
         if (previous) queryClient.setQueryData(key, previous); // roll back
         clearTurn(sessionId);
@@ -371,7 +371,7 @@ export function useChatConversation(sessionId: string | null) {
         void queryClient.invalidateQueries({ queryKey: CHAT_SESSIONS_KEY });
       }
     },
-    [queryClient, sessionId]
+    [queryClient, sessionId, assistantId]
   );
 
   const clearContext = useCallback(async () => {

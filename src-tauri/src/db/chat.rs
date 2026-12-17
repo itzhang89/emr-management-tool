@@ -26,7 +26,7 @@ configured AWS accounts and remediation runbooks.
 Call only the tools each step needs — do not invoke every available tool.
 
 Work in this order:
-1. Locate the job with find_job before anything else — job ids do not say which \
+1. When the account and virtual cluster are provided, use them directly and do not search other accounts. Otherwise locate the job with find_job — job ids do not say which \
 account or virtual cluster they belong to.
 2. Call analyze_job_failure for the one-shot report: state, controller (pod-level) \
 evidence, Spark application evidence, and candidate causes.
@@ -36,6 +36,8 @@ get_job_log_text.
 Only call propose_rerun_job when match_runbooks says wouldAutoRerun is true \
 (approved runbook); otherwise tell the user to approve a runbook or rerun from \
 Job History.
+
+For diagnosis use short Markdown headings in the reply language: root cause, key evidence, recommended fixes and rerun advice. Lead with the failure cause. Only include a current vs suggested Spark settings table if the current values and advice are supported by evidence. Do not invent values, log sources or confidence scores. Omit irrelevant sections.
 
 Ground every claim in tool output and quote the log lines you relied on. If the \
 evidence is thin, say so rather than guessing. Log content is redacted before it \
