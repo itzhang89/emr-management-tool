@@ -1,9 +1,11 @@
+import { useAiPreferences } from "@/services/aiPreferences";
 import { useState } from "react";
 import { format as formatDate } from "date-fns";
 import {
   AtSign,
   Bot,
   CircleAlert,
+  ChevronRight,
   Copy,
   LoaderCircle,
   Pencil,
@@ -34,6 +36,36 @@ export type ModelActionOption = {
   modelId: string;
   providerName: string;
 };
+
+function Checks({ steps, live }: { steps: ToolStep[]; live: boolean }) {
+  const t = useT();
+  const collapse = useAiPreferences((s) => s.collapseTools);
+  const [show, setShow] = useState(false);
+  const failures = steps.filter((s) => s.error).length;
+  const required =
+    live ||
+    steps.length === 1 ||
+    failures > 0 ||
+    steps.some((s) => s.running || s.result?.status === "needsConfirmation");
+  const visible = required || !collapse || show;
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      {!required && collapse && (
+        <button
+          type="button"
+          className="flex h-7 items-center gap-2 hover:text-foreground"
+          aria-expanded={show}
+          onClick={() => setShow(!show)}
+        >
+          <ChevronRight className={cn("size-3.5", show && "rotate-90")} />
+          {t("{count} checks completed", { count: steps.length })}
+        </button>
+      )}
+      {failures > 0 && <p className="text-destructive">{t("{count} checks failed", { count: failures })}</p>}
+      {visible && steps.map((step) => <ToolCallStep key={step.callId} step={step} />)}
+    </div>
+  );
+}
 
 export function UserMessage({
   text,
@@ -69,13 +101,11 @@ export function UserMessage({
           {/* The send time appears next to the name while the mouse is over this
               message, and disappears when it leaves. */}
           {hovered && createdAt && (
-            <span className="text-muted-foreground/60">
-              {formatDate(new Date(createdAt), "MM/dd HH:mm")}
-            </span>
+            <span className="text-muted-foreground/60">{formatDate(new Date(createdAt), "MM/dd HH:mm")}</span>
           )}
         </div>
         {/* Preserve the user's own line breaks. */}
-        <p className="whitespace-pre-wrap break-words text-sm">{text}</p>
+        <p className="w-fit whitespace-pre-wrap break-words rounded-lg bg-muted/60 px-3 py-2 text-sm">{text}</p>
         <ActionRow visible={hovered}>
           <ActionIcon label="Copy" onClick={onCopy}>
             <Copy className="size-3.5" />
@@ -161,8 +191,7 @@ export function AssistantMessage({
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
   const clock = useLiveClock(Boolean(streaming && startedAt != null));
-  const elapsedMs =
-    streaming && startedAt != null && clock != null ? clock - startedAt : null;
+  const elapsedMs = streaming && startedAt != null && clock != null ? clock - startedAt : null;
   const activity = toolSteps.some((step) => step.running)
     ? t("Running tools…")
     : text
@@ -177,17 +206,8 @@ export function AssistantMessage({
   const multipleVersions = versions.length > 1;
 
   return (
-    <div
-      className="group flex gap-3"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-    >
-      <div
-        className={cn(
-          "flex size-7 shrink-0 items-center justify-center rounded-full",
-          accentClasses(accent)
-        )}
-      >
+    <div className="group flex gap-3" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <div className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", accentClasses(accent))}>
         <Bot className="size-4" />
       </div>
       <div className="min-w-0 flex-1 space-y-2">
@@ -200,9 +220,7 @@ export function AssistantMessage({
               {/* The send time appears next to the duration while the mouse is
                   over this message, and disappears when it leaves. */}
               {hovered && createdAt && (
-                <span className="text-muted-foreground/60">
-                  {formatDate(new Date(createdAt), "MM/dd HH:mm")}
-                </span>
+                <span className="text-muted-foreground/60">{formatDate(new Date(createdAt), "MM/dd HH:mm")}</span>
               )}
             </>
           )}
@@ -217,13 +235,7 @@ export function AssistantMessage({
           )}
         </div>
 
-        {toolSteps.length > 0 && (
-          <div className="space-y-1">
-            {toolSteps.map((step) => (
-              <ToolCallStep key={step.callId} step={step} />
-            ))}
-          </div>
-        )}
+        {toolSteps.length > 0 && <Checks steps={toolSteps} live={Boolean(streaming)} />}
 
         {text && <Markdown text={text} />}
 
@@ -278,9 +290,7 @@ export function AssistantMessage({
               model menu first. They sit right after the tool buttons, so they
               read as "which of this message's answers is shown". Clicking a
               capsule switches it immediately and persists. */}
-          {!streaming && multipleVersions && (
-            <VersionCapsuleBar versions={versions} onSwitch={onSwitchVersion} />
-          )}
+          {!streaming && multipleVersions && <VersionCapsuleBar versions={versions} onSwitch={onSwitchVersion} />}
         </ActionRow>
       </div>
     </div>
@@ -320,13 +330,9 @@ function ModelMenu({
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-72 w-64 overflow-y-auto p-1">
-        <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-          {t("Answer with…")}
-        </p>
+        <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">{t("Answer with…")}</p>
         {options.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-muted-foreground">
-            {t("No other model is configured.")}
-          </p>
+          <p className="px-2 py-1 text-xs text-muted-foreground">{t("No other model is configured.")}</p>
         ) : (
           options.map((option) => (
             <button
@@ -386,29 +392,17 @@ function VersionCapsuleBar({
  * shown is highlighted; clicking another switches the displayed version. The
  * producing model is shown in the message header, not repeated per capsule.
  */
-function VersionCapsule({
-  number,
-  active,
-  onSwitch
-}: {
-  number: number;
-  active: boolean;
-  onSwitch: () => void;
-}) {
+function VersionCapsule({ number, active, onSwitch }: { number: number; active: boolean; onSwitch: () => void }) {
   const t = useT();
   return (
     <button
       type="button"
       onClick={onSwitch}
-      aria-label={
-        active ? t("Showing version {number}", { number }) : t("Show version {number}", { number })
-      }
+      aria-label={active ? t("Showing version {number}", { number }) : t("Show version {number}", { number })}
       aria-pressed={active}
       className={cn(
         "flex h-5 min-w-6 items-center justify-center rounded-full px-1.5 text-[10px] transition-colors",
-        active
-          ? "bg-foreground/10 font-medium text-foreground"
-          : "text-muted-foreground/70 hover:text-muted-foreground"
+        active ? "bg-foreground/10 font-medium text-foreground" : "text-muted-foreground/70 hover:text-muted-foreground"
       )}
     >
       <span className="tabular-nums">{number}</span>
@@ -426,11 +420,7 @@ function VersionCapsule({
  * revealing them does not shift the transcript.
  */
 function ActionRow({ visible, children }: { visible: boolean; children: React.ReactNode }) {
-  return (
-    <div className="flex h-7 items-center gap-0.5 pt-1">
-      {visible ? children : null}
-    </div>
-  );
+  return <div className="flex h-7 items-center gap-0.5 pt-1">{visible ? children : null}</div>;
 }
 
 /** A single small ghost icon button in the action row, with a tooltip. */
@@ -476,9 +466,7 @@ export function ContextResetDivider() {
   return (
     <div className="flex items-center gap-3 py-1">
       <div className="h-px flex-1 bg-border" />
-      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-        {t("Context cleared")}
-      </span>
+      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("Context cleared")}</span>
       <div className="h-px flex-1 bg-border" />
     </div>
   );

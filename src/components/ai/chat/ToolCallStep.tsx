@@ -73,6 +73,10 @@ function confirmationFromResult(result: Record<string, unknown> | null | undefin
   return { confirmationId, sql, reason };
 }
 
+const toolLabels: Record<string,string>={
+ find_job:"Locate job", analyze_job_failure:"Inspect job failure", list_job_log_objects:"Find logs",get_job_log_text:"Read job logs",match_runbooks:"Match runbooks",propose_rerun_job:"Check rerun policy"
+};
+
 export function ToolCallStep({ step }: { step: ToolStep }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
@@ -132,7 +136,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
         ) : (
           <Wrench className="size-3 shrink-0 text-muted-foreground/70" />
         )}
-        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{step.tool}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{toolLabels[step.tool]&&<span className="mr-2 text-foreground">{t(toolLabels[step.tool])}</span>}<span className="font-mono">{step.tool}</span></span>
         {runningMs != null ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
             {formatElapsed(runningMs)}

@@ -66,7 +66,7 @@ export function MessageList({
 }) {
   const t = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const assistantName = assistant?.name ?? t("Assistant");
+  const assistantName = assistant?.builtIn ? t(assistant.name) : assistant?.name ?? t("Assistant");
 
   const scrollToBottom = () => {
     const container = scrollRef.current;
@@ -120,7 +120,7 @@ export function MessageList({
     <div
       ref={scrollRef}
       data-testid="chat-transcript"
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+      className="workspace-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
     >
       {isLoading ? (
         <p className="flex items-center gap-2 p-4 text-sm text-muted-foreground">

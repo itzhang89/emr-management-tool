@@ -56,7 +56,7 @@ export function Composer({
   };
 
   return (
-    <div className="shrink-0 space-y-2 border-t p-3">
+    <div className="mx-3 mb-3 shrink-0 rounded-xl border bg-background p-1 focus-within:border-primary/60">
       {editing && (
         <div className="flex items-center justify-between gap-2 rounded-md bg-accent/60 px-2 py-1 text-xs text-muted-foreground">
           <span>{t("Editing a message — Enter re-answers · Esc cancels")}</span>
@@ -94,9 +94,9 @@ export function Composer({
         }
         disabled={disabled}
         aria-label={t("Message")}
-        className="max-h-40 min-h-[4.5rem] resize-none text-sm"
+        className="workspace-scroll min-h-10 max-h-[180px] resize-none border-0 bg-transparent py-2 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 [field-sizing:content]"
       />
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 text-muted-foreground">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -117,7 +117,7 @@ export function Composer({
           </TooltipContent>
         </Tooltip>
 
-        {streaming ? (
+        <span className="ml-auto text-xs">{streaming?"Esc":"Shift + Enter · "+t("New line")}</span>{streaming ? (
           <Button type="button" variant="outline" size="sm" onClick={onCancel}>
             <Square className="mr-1.5 size-3.5" />
             {t("Stop")}

@@ -44,7 +44,7 @@ import type { ChatAssistant, ChatMessage, ChatSession } from "@/types/domain";
 
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 480;
-const SIDEBAR_DEFAULT_WIDTH = 260;
+const SIDEBAR_DEFAULT_WIDTH = 248;
 
 function clampSidebarWidth(width: number) {
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width));
@@ -76,8 +76,9 @@ function resolveEffectiveModelId(
  * would show for an outside client.
  */
 export function ChatPanel({
-  onConfigureModels
+  visible=true, onConfigureModels
 }: {
+  visible?:boolean;
   /** Jump to the Providers tab, optionally with a specific provider preselected. */
   onConfigureModels: (providerId?: string) => void;
 }) {
@@ -409,7 +410,20 @@ export function ChatPanel({
   const activeSessionRef = useRef(activeSession);
   activeSessionRef.current = activeSession;
   useEffect(() => {
+    if(!visible)return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if(event.defaultPrevented||isImeComposing(event)||document.querySelector('[role="dialog"],[role="menu"],[role="listbox"]'))return;
+      if((event.metaKey||event.ctrlKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==="f"){
+        event.preventDefault();
+        setSidebarVisible(true);
+        requestAnimationFrame(()=>document.querySelector<HTMLInputElement>("#ai-filter")?.select());
+        return;
+      }
+      if(event.key==="Escape"&&isStreamingRef.current){
+        event.preventDefault();
+        void conversationRef.current.cancel();
+        return;
+      }
       if (!isClearContextKey(event)) return;
       if (isStreamingRef.current || noModelsRef.current || !activeSessionRef.current) return;
       event.preventDefault();
@@ -417,7 +431,7 @@ export function ChatPanel({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [visible]);
 
   const handleRename = () => {
     if (!renaming) return;
@@ -572,7 +586,7 @@ export function ChatPanel({
       {sidebarVisible ? (
         <>
           <div
-            className="flex min-h-0 shrink-0 flex-col overflow-hidden"
+            className="flex min-h-0 shrink-0 flex-col overflow-hidden bg-muted/20 p-2"
             style={{ width: sidebarWidth }}
           >
             <AssistantSidebar
@@ -617,7 +631,7 @@ export function ChatPanel({
         </>
       ) : null}
 
-      <div className="ml-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex shrink-0 items-center gap-2 border-b p-2">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -663,7 +677,7 @@ export function ChatPanel({
                     }
                   )
                 }
-                className="h-8 w-56 shrink-0 text-xs"
+                className="h-8 w-48 shrink-0 text-xs"
               />
             </>
           ) : (
@@ -706,7 +720,7 @@ export function ChatPanel({
               <div className="space-y-1 text-sm text-muted-foreground">
                 <p>{t("Paste a job id and ask why it failed.")}</p>
                 <p className="text-xs">
-                  {t("The assistant locates the job across your accounts, then reads its controller and Spark logs. Every tool call is shown, and all of them are read-only.")}
+                  {t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
                 </p>
               </div>
             )

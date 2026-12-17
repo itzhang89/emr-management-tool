@@ -350,8 +350,8 @@ describe("ChatPanel", () => {
     ]);
     renderPanel();
 
-    await user.click(await screen.findByRole("button", { name: /filter conversations/i }));
-    await user.type(screen.getByPlaceholderText("Filter..."), "shuffle");
+    await screen.findByText("EMR failure analysis");
+    await user.type(screen.getByRole("searchbox"), "shuffle");
 
     // Matching a session keeps its assistant visible, so searching a job id finds
     // the conversation without knowing which assistant owns it.

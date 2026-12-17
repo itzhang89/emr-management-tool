@@ -39,8 +39,8 @@ export function Markdown({ text }: { text: string }) {
       p: (props: MarkdownProps) => (
         <p className="my-2 break-words text-sm leading-relaxed" {...withoutNode(props)} />
       ),
-      h1: heading("text-lg"),
-      h2: heading("text-base"),
+      h1: heading("text-sm"),
+      h2: heading("text-sm"),
       h3: heading("text-sm"),
       h4: heading("text-sm"),
       h5: heading("text-sm"),
@@ -111,6 +111,8 @@ function MarkdownCodeBlock({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const label = language || "code";
+  const [expanded,setExpanded]=useState(false);
+  const long=raw.split("\n").length>10;
 
   const copy = () => {
     navigator.clipboard.writeText(raw).then(
@@ -138,9 +140,10 @@ function MarkdownCodeBlock({
           {copied ? t("Copied") : t("Copy")}
         </button>
       </div>
-      <pre className="overflow-x-auto whitespace-pre-wrap break-words p-2 font-mono text-xs leading-relaxed text-foreground">
-        {raw}
+      <pre className="workspace-scroll overflow-x-auto whitespace-pre-wrap break-words p-2 font-mono text-[13px] leading-relaxed text-foreground">
+        {long&&!expanded?raw.split("\n").slice(0,8).join("\n"):raw}
       </pre>
+      {long&&<button type="button" className="h-7 px-2 text-xs text-primary" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?t("Collapse"):t("Show all lines")}</button>}
     </div>
   );
 }

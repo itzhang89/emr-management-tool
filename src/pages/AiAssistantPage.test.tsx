@@ -52,21 +52,17 @@ function renderPage() {
 }
 
 describe("AiAssistantPage", () => {
-  it("shows the five AI tabs with Chat selected first", () => {
+  it("keeps operational settings out of the chat toolbar", () => {
     renderPage();
-
-    // The page header (and its heading) was removed in e647b97; the tab bar
-    // is the page's identity now.
-    for (const name of ["Chat", "Providers", "Redaction", "MCP Server", "Audit"]) {
-      expect(screen.getByRole("tab", { name })).toBeInTheDocument();
-    }
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.queryByRole("tab",{name:"Providers"})).toBeNull();
     expect(screen.getByRole("tab", { name: "Chat", selected: true })).toBeInTheDocument();
   });
 
   it("opens the redaction panel from its tab", async () => {
     const user = userEvent.setup();
     renderPage();
-
+    await user.click(screen.getByRole("tab",{name:"AI settings"}));
     await user.click(screen.getByRole("tab", { name: "Redaction" }));
     expect(screen.getByTestId("redaction-panel")).toBeInTheDocument();
   });
@@ -74,7 +70,7 @@ describe("AiAssistantPage", () => {
   it("keeps the ported MCP server and audit panels reachable", async () => {
     const user = userEvent.setup();
     renderPage();
-
+    await user.click(screen.getByRole("tab",{name:"AI settings"}));
     await user.click(screen.getByRole("tab", { name: "MCP Server" }));
     expect(screen.getByTestId("mcp-server-panel")).toBeInTheDocument();
 
@@ -85,7 +81,7 @@ describe("AiAssistantPage", () => {
   it("opens the providers panel from its tab", async () => {
     const user = userEvent.setup();
     renderPage();
-
+    await user.click(screen.getByRole("tab",{name:"AI settings"}));
     await user.click(screen.getByRole("tab", { name: "Providers" }));
     expect(screen.getByTestId("llm-settings-panel")).toBeInTheDocument();
   });
