@@ -36,6 +36,9 @@ function TriState({ label, value, onChange }: { label: string; value?: string; o
             key={key}
             size="sm"
             variant={(value ?? "") === key ? "outline" : "ghost"}
+            data-emr-field={
+              (value ?? "") === key || (!i && !["true", "false"].includes(value ?? "")) ? "persistentAppUI" : undefined
+            }
             aria-pressed={(value ?? "") === key}
             className="h-7 px-2 text-xs"
             onClick={() => onChange(key)}
@@ -68,6 +71,7 @@ function MonitoringFields({ data, change }: { data: Monitoring; change: (data: M
       <div className="space-y-2 pb-3">
         <div className="flex items-center gap-2">
           <Checkbox
+            data-emr-field="monitoringConfiguration"
             aria-label="CloudWatch Logs"
             checked={!!cw}
             onCheckedChange={(enabled) =>
@@ -299,7 +303,9 @@ export function TemplateOverrides({
           />
           {groups.map((group, index) => {
             if (group.classification === "spark-defaults") return null;
-            const occurrence = groups.slice(0, index).filter((item) => item.classification === group.classification).length;
+            const occurrence = groups
+              .slice(0, index)
+              .filter((item) => item.classification === group.classification).length;
             const groupKey = `group:${group.classification}:${occurrence}`;
             const children = Array.isArray(group.configurations) ? group.configurations : [];
             const exportIndex = children.findIndex((item) => item?.classification === "export");

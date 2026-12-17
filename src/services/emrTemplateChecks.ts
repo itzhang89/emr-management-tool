@@ -2,13 +2,14 @@ import { jsonLanguage } from "@codemirror/lang-json";
 import type { Diagnostic } from "@codemirror/lint";
 import { t } from "@/i18n/translate";
 import type { TemplateVariableDefinition } from "@/types/domain";
-import { correctedKey, fieldInfo, fieldInsert, propertyName, type JsonNode } from "./emrFields";
+import { correctedKey, enclosingField, fieldInfo, fieldInsert, propertyName, type JsonNode } from "./emrFields";
 import { scanTemplateVariables } from "./jsonTemplateVariables";
 import { parseSparkSubmitOptions } from "./jobDetailDisplay";
 import { startJobPayload } from "./startJobPayload";
 import { isBuiltinTemplateVariable, jobNameError, TEMPLATE_VARIABLE_PATTERN } from "./templateEngine";
 
 export type TemplateIssue = Pick<Diagnostic, "from" | "to" | "severity" | "message"> & {
+  target?: { field: string; key?: string; index?: number };
   fix?: { from: number; to?: number; insert?: string };
 };
 const pathKey = (path: PropertyKey[]) => JSON.stringify(path);
@@ -26,9 +27,20 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
     node: Pick<JsonNode, "from" | "to">,
     message: string,
     severity: Diagnostic["severity"] = "error",
-    fix?: TemplateIssue["fix"]
+    fix?: TemplateIssue["fix"],
+    target?: TemplateIssue["target"]
   ) => {
-    issues.push({ from: node.from, to: node.to, severity, message, fix });
+    if (!target && node.to > node.from) {
+      const current = tree.resolveInner(node.from, 1);
+      const field = enclosingField(current, text);
+      if (field === "entryPointArguments" && current.parent?.name === "Array") {
+        const index = current.parent.getChildren("String").findIndex((item) => item.from === current.from);
+        if (index >= 0) target = { field, index };
+      } else if (field !== "StartJobRun" && current.name !== "PropertyName") {
+        target = { field };
+      }
+    }
+    issues.push({ from: node.from, to: node.to, severity, message, fix, target });
   };
   let value;
   try {
@@ -85,7 +97,8 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
         "warning",
         both
           ? removeProperty(prop)
-          : { from: prop.from, to: prop.to, insert: '"persistentAppUI": ' + JSON.stringify(normalized) }
+          : { from: prop.from, to: prop.to, insert: '"persistentAppUI": ' + JSON.stringify(normalized) },
+        { field: "persistentAppUI" }
       );
     }
     // Validate the placeholder's type now and its enum value after rendering.
@@ -129,7 +142,8 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
         { from: parent.from, to: parent.from + 1 },
         t("Missing field · {key}", { key }),
         "error",
-        fieldInfo(key) ? { from: last?.to ?? parent.from + 1, insert } : undefined
+        fieldInfo(key) ? { from: last?.to ?? parent.from + 1, insert } : undefined,
+        { field: key }
       );
     } else {
       const reason =
@@ -147,18 +161,20 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
   const refs = scanTemplateVariables(text);
   const starts = new Set(refs.map((ref) => ref.from));
   for (const token of text.matchAll(/\$\{/g)) {
-    if (!starts.has(token.index)) report({ from: token.index, to: token.index + 2 }, t("Invalid variable placeholder."));
+    if (!starts.has(token.index))
+      report({ from: token.index, to: token.index + 2 }, t("Invalid variable placeholder."));
   }
   const seen = new Set<string>();
-  for (const variable of variables) {
+  for (const [index, variable] of variables.entries()) {
+    const definition = { field: "variable", index };
     const key = variable.name;
     const target = refs.find((ref) => ref.name === key) ?? { from: 0, to: 0 };
     if (!/^\w+$/.test(key) || seen.has(key) || isBuiltinTemplateVariable(key)) {
-      report(target, t("Invalid, duplicate or reserved variable · {key}", { key }));
+      report(target, t("Invalid, duplicate or reserved variable · {key}", { key }), "error", undefined, definition);
     } else if (accounts.includes(key)) {
-      report(target, t("Account value takes precedence · {key}", { key }), "warning");
+      report(target, t("Account value takes precedence · {key}", { key }), "warning", undefined, definition);
     } else if (!refs.some((ref) => ref.name === key)) {
-      report(target, t("Unused variable · {key}", { key }), "warning");
+      report(target, t("Unused variable · {key}", { key }), "warning", undefined, definition);
     } else if (
       variable.required &&
       (variable.defaultValue == null ||
@@ -166,7 +182,7 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
         (Array.isArray(variable.defaultValue) && !variable.defaultValue.length)) &&
       !["number", "boolean"].includes(variable.type)
     ) {
-      report(target, t("Provide a test value · {key}", { key }), "info");
+      report(target, t("Provide a test value · {key}", { key }), "info", undefined, definition);
     }
     seen.add(key);
   }
@@ -196,7 +212,9 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
     report(
       at("configurationOverrides")?.firstChild ?? root.firstChild ?? root,
       t("No S3 or CloudWatch log destination."),
-      "warning"
+      "warning",
+      undefined,
+      { field: "monitoringConfiguration" }
     );
   }
   const params = typeof driver?.sparkSubmitParameters === "string" ? driver.sparkSubmitParameters : "";
@@ -207,7 +225,9 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
       report(at(...sparkPath, "entryPoint")!, t("Spark entry point must be an S3 URI."));
     }
     if (/\.jar$/i.test(entry) && !/--class[=\s]/.test(params))
-      report(at(...sparkPath, "entryPoint")!, t("Check the JAR main class."), "warning");
+      report(at(...sparkPath, "entryPoint")!, t("Check the JAR main class."), "warning", undefined, {
+        field: "mainClass"
+      });
   }
   const defaults = new Map<string, string>();
   const configs = value?.configurationOverrides?.applicationConfiguration;
@@ -219,7 +239,11 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
         if (typeof val !== "string") continue;
         if (defaults.has(key)) {
           const target = at("configurationOverrides", "applicationConfiguration", index, "properties", key);
-          if (target) report(target, t("Duplicate or conflicting Spark setting · {key}", { key }), "warning");
+          if (target)
+            report(target, t("Duplicate or conflicting Spark setting · {key}", { key }), "warning", undefined, {
+              field: "spark-defaults",
+              key
+            });
         }
         defaults.set(key, val);
       }
@@ -231,7 +255,9 @@ export function checkTemplate(text: string, variables: TemplateVariableDefinitio
       report(
         at(...sparkPath, "sparkSubmitParameters")!,
         t("Duplicate or conflicting Spark setting · {key}", { key }),
-        "warning"
+        "warning",
+        undefined,
+        { field: "sparkSubmitParameters", key }
       );
     }
     flags.add(key);

@@ -66,7 +66,7 @@ import { updateOverrides, setTemplateField } from "@/services/templateForm";
 import { sparkEdits, type SparkDefaultsPatch } from "@/services/templateSpark";
 import { TemplatePreview } from "@/components/templates/TemplatePreview";
 import { TemplateDiagnostics, FieldHelp } from "@/components/templates/TemplateDiagnostics";
-import { checkTemplate } from "@/services/emrTemplateChecks";
+import { checkTemplate, type TemplateIssue } from "@/services/emrTemplateChecks";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { defaultExamplePayload, starters, type Starter } from "@/services/jobConfigExamples";
 import { buildKnownTemplateVariables, scanTemplateVariables } from "@/services/jsonTemplateVariables";
@@ -485,6 +485,7 @@ function JobConfigTemplateEditor({
   const pending = Object.values(incomplete).some(Boolean);
   const markInvalid = (key:string,value:boolean)=>setIncomplete(state=>({...state,[key]:value}));
   const form = useRef<HTMLDivElement>(null);
+  const variablePanel = useRef<HTMLDivElement>(null);
   const target = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const [search,setSearch]=useState("");
   const [formField,setFormField]=useState("");
@@ -641,18 +642,59 @@ function JobConfigTemplateEditor({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   });
-  function locateIssue(offset:number) {
-    const prefix=payloadTemplate.slice(0,offset+1);
-    const field=Array.from(prefix.matchAll(/"([a-zA-Z]+)"\s*:/g)).at(-1)?.[1];
-    const control=form.current?.querySelector<HTMLElement>('[data-emr-field="'+field+'"]');
-    if(!control || control.hasAttribute("readonly")){
-      changeView("json");
-      return false;
+  function locateIssue({ target }: TemplateIssue) {
+    if (!target || !form.current) return false;
+    const { field, key, index } = target;
+    let control: HTMLElement | null | undefined;
+    let expand: HTMLButtonElement | null = null;
+    if (field === "variable" && index !== undefined) {
+      const row = variablePanel.current?.querySelectorAll<HTMLElement>("[data-variable-row]")[index];
+      if (!row) return false;
+      setShowVariables(true);
+      setHelp(false);
+      if (row.hidden) setSearch("");
+      expand = row.querySelector('[data-variable-toggle][aria-expanded="false"]');
+      control = row.querySelector("[data-variable-name]");
+    } else if (field === "entryPointArguments" && index !== undefined) {
+      control = form.current.querySelectorAll<HTMLElement>('input[data-emr-field="entryPointArguments"]')[index]
+        ?? form.current.querySelector('textarea[data-emr-field="entryPointArguments"]');
+    } else if (field === "mainClass") {
+      control = form.current.querySelector("[data-emr-main-class]");
+    } else if (field === "sparkSubmitParameters" || field === "spark-defaults") {
+      const group = form.current.querySelector<HTMLElement>(`[data-spark-group="${field}"]`);
+      if (!group) return false;
+      expand = group.querySelector('h3 button[aria-expanded="false"]');
+      const row = Array.from(group.querySelectorAll<HTMLElement>("[data-spark-key]"))
+        .filter(item => item.dataset.sparkKey === key).at(-1);
+      control = row?.querySelector("input") ?? group.querySelector("textarea") ?? group.querySelector("input, button");
+    } else {
+      control = Array.from(form.current.querySelectorAll<HTMLElement>("[data-emr-field]"))
+        .find(item => item.dataset.emrField === field);
     }
-    const section=control.closest("details");
-    if(section)section.open=true;
-    control.focus();
-    control.scrollIntoView?.({block:"nearest"});
+    if (!control) return false;
+    for (let parent = control.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    expand?.click();
+    // Allow collapsed groups and the variable sidebar to render before moving focus.
+    requestAnimationFrame(() => {
+      if (!control.isConnected || control.closest("[hidden]")) return;
+      control.focus({ preventScroll: true });
+      control.scrollIntoView?.({ block: "nearest" });
+      if (document.activeElement === control) {
+        control.dataset.issueFocus = "";
+        control.addEventListener("blur", () => { delete control.dataset.issueFocus; }, { once: true });
+      }
+      if (field === "entryPointArguments" && index !== undefined && control instanceof HTMLTextAreaElement) {
+        const lines = control.value.split("\n");
+        const start = lines.slice(0, index).reduce((sum, line) => sum + line.length + 1, 0);
+        control.setSelectionRange(start, start + (lines[index]?.length ?? 0));
+      }
+      if (key && control instanceof HTMLTextAreaElement) {
+        const start = control.value.lastIndexOf(key);
+        if (start >= 0) control.setSelectionRange(start, start + key.length);
+      }
+    });
     return true;
   }
   const referenceGroups = [
@@ -664,7 +706,7 @@ function JobConfigTemplateEditor({
     <section
       data-template-editor
       aria-label={title}
-      className="relative flex min-h-0 flex-1 flex-col gap-3 [&_input.h-10]:h-[34px] [&_button.h-10]:h-[34px] [&_label]:text-table"
+      className="relative flex min-h-0 flex-1 flex-col gap-3 [&_[data-issue-focus]]:ring-2 [&_[data-issue-focus]]:ring-ring [&_input.h-10]:h-[34px] [&_button.h-10]:h-[34px] [&_label]:text-table"
     >
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="sm" onClick={cancel}>
@@ -788,7 +830,7 @@ function JobConfigTemplateEditor({
             </div>
         </>}
         footer={pending ? <div className="border-t px-3 py-2 text-xs text-destructive">{t("Complete or remove unfinished parameters before switching views or saving.")}</div> :
-          <TemplateDiagnostics visual={view==="form"} onLocate={locateIssue} issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />}
+          <TemplateDiagnostics visual={view==="form"} onLocate={locateIssue} onOpenJson={()=>changeView("json")} issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />}
         side={<>
           <Tabs value={help ? "help" : "variables"} onValueChange={value => setHelp(value === "help")}>
             <TabsList className="h-9 w-full">
@@ -797,7 +839,7 @@ function JobConfigTemplateEditor({
             </TabsList>
           </Tabs>
           {help && <FieldHelp field={view==="form" ? formField : cursor.field} />}
-          <div hidden={help} className="space-y-3">
+          <div ref={variablePanel} hidden={help} className="space-y-3">
             <Input type="search" aria-label={t("Search variables")} placeholder={t("Search variables")} className="h-8" value={search} onChange={event=>setSearch(event.target.value)}/>
             <VariableEditor
               search={search}
@@ -939,6 +981,7 @@ function VariableEditor({
       )}
       {rows.map((variable, index) => (
         <div
+          data-variable-row
           hidden={!variable.name.toLowerCase().includes(search.toLowerCase())}
           ref={expanded === variable.editorId ? added : null}
           key={variable.editorId}
@@ -972,6 +1015,7 @@ function VariableEditor({
             </span>
             <button
               className="flex min-w-0 flex-1 items-center gap-1 py-1.5"
+              data-variable-toggle
               aria-expanded={expanded === variable.editorId}
               onClick={() => setExpanded(expanded === variable.editorId ? undefined : variable.editorId)}
             >
@@ -1051,6 +1095,7 @@ function VariableRow({
       <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2">
         <Input
           className="min-w-0"
+          data-variable-name
           placeholder={t("Variable name")}
           value={variable.name}
           onChange={(event) => onChange({ name: event.target.value })}

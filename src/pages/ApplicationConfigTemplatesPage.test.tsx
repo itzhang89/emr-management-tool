@@ -1,7 +1,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -426,6 +426,68 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(view.state.doc.toString()).toBe(expected);
     await user.keyboard("{Meta>}s{/Meta}");
     expect(updateTemplate).toHaveBeenCalledWith(expect.objectContaining({ payloadTemplate: expected }));
+  });
+
+  it("locates visual warnings in the form and variable panel and keeps JSON navigation explicit", async () => {
+    const user = userEvent.setup();
+    const payload = JSON.parse(defaultExamplePayload("Spark JAR"));
+    payload.virtualClusterId = "fixed-cluster";
+    payload.jobDriver.sparkSubmitJobDriver.entryPointArguments = ["first", "${MISSING_ARG}"];
+    payload.executionRoleArn = "arn:aws:iam::123456789012:role/test";
+    payload.jobDriver.sparkSubmitJobDriver.sparkSubmitParameters = "--conf spark.log.level=INFO";
+    payload.configurationOverrides = {
+      applicationConfiguration: [{ classification: "spark-defaults", properties: { "spark.log.level": "WARN" } }]
+    };
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: JSON.stringify(payload) }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    await user.click(screen.getByRole("button", { name: /Warnings/ }));
+    const locate = async (message: RegExp, field: () => HTMLElement) => {
+      await user.click(screen.getByRole("button", { name: message }));
+      await waitFor(() => expect(field()).toHaveFocus());
+      expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute("aria-selected", "true");
+    };
+    await locate(/Missing variable · MISSING_ARG/, () => screen.getByLabelText("Argument 2"));
+    await locate(/Fixed cluster ID/, () => screen.getByRole("textbox", { name: "Virtual Cluster" }));
+    await locate(/Fixed account ID/, () => screen.getByLabelText("Execution role"));
+    await locate(/No S3 or CloudWatch/, () => screen.getByRole("checkbox", { name: "CloudWatch Logs" }));
+    await locate(/Check the JAR main class/, () => screen.getByLabelText("Main class"));
+    await locate(/Duplicate or conflicting Spark setting/, () => screen.getByLabelText("Spark key 1"));
+    await user.click(screen.getByRole("button", { name: "Variables" }));
+    await locate(/Unused variable/, () => screen.getByDisplayValue("ENV"));
+    await user.click(screen.getByRole("tab", { name: "Template JSON" }));
+    await user.click(screen.getByRole("button", { name: /Fixed cluster ID/ }));
+    const source = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(source.state.sliceDoc(source.state.selection.main.from, source.state.selection.main.to)).toBe('"fixed-cluster"');
+  });
+
+  it("opens collapsed Spark and monitoring settings and only switches for an explicit JSON action", async () => {
+    const user = userEvent.setup();
+    const payload = JSON.parse(defaultExamplePayload());
+    payload.unrecognized = true;
+    payload.configurationOverrides.monitoringConfiguration = { persistentAppUi: "Enabled" };
+    payload.configurationOverrides.applicationConfiguration = ["WARN", "INFO"].map(level => ({
+      classification: "spark-defaults", properties: { "spark.log.level": level }
+    }));
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: JSON.stringify(payload) }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    await user.click(screen.getByText("Application configuration"));
+    const group = screen.getByRole("button", { name: "spark-defaults 1" });
+    await user.click(group);
+    await user.click(screen.getByText("Application configuration"));
+    await user.click(screen.getByRole("button", { name: /Warnings/ }));
+    await user.click(screen.getByRole("button", { name: /Duplicate or conflicting Spark setting/ }));
+    await waitFor(() => expect(screen.getByLabelText("spark-defaults · Spark key 1")).toHaveFocus());
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: /Use persistentAppUI/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enabled" })).toHaveFocus());
+    await user.click(screen.getByRole("button", { name: /Unsupported field · unrecognized/ }));
+    expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Edit in template JSON" }));
+    expect(screen.getByRole("tab", { name: "Template JSON" })).toHaveAttribute("aria-selected", "true");
+    const source = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(source.state.sliceDoc(source.state.selection.main.from, source.state.selection.main.to)).toBe('"unrecognized"');
   });
 
   it("blocks both save paths for invalid fields and lets users fix and undo without losing edits", async () => {

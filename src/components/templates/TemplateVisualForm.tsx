@@ -146,6 +146,7 @@ function ArgumentsEditor({ values, onChange }: { values: string[]; onChange: (va
       <ParameterEditorBody textMode={batch} count={values.length}>
         {batch ? (
           <Textarea
+            data-emr-field="entryPointArguments"
             aria-label={t("One argument per line")}
             placeholder={t("One argument per line")}
             className={parameterTextClass}
@@ -704,6 +705,7 @@ export function TemplateVisualForm({
               <span className="shrink-0">{t("Main class")}</span>
               <Input
                 data-emr-field="sparkSubmitParameters"
+                data-emr-main-class
                 className="font-mono"
                 value={main.value}
                 placeholder="com.example.Main"

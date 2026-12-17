@@ -181,7 +181,7 @@ function ParameterList({
       if (key !== row.key) edit(key, optionFor(options, key)?.value ?? "");
     };
     return (
-      <div key={row.id}>
+      <div key={row.id} data-spark-key={row.key}>
         <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto] gap-2">
           <div className="flex items-center rounded-md border">
             <Input
@@ -335,6 +335,7 @@ export function SparkParametersFields({ value, existing, label, onChange, onInva
   }
   return (
     <section
+      data-spark-group={defaults ? title : "sparkSubmitParameters"}
       className="space-y-1.5"
       onKeyDown={(event) => {
         if (

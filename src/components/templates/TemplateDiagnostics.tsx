@@ -46,13 +46,15 @@ const levels = [
 export function TemplateDiagnostics({
   visual,
   onLocate,
+  onOpenJson,
   issues,
   editor,
   line,
   column
 }: {
   visual?: boolean;
-  onLocate?: (offset: number) => boolean;
+  onLocate: (issue: TemplateIssue) => boolean;
+  onOpenJson: () => void;
   issues: TemplateIssue[];
   editor: React.RefObject<EditorView | null>;
   line: number;
@@ -60,6 +62,13 @@ export function TemplateDiagnostics({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [unavailable, setUnavailable] = useState<TemplateIssue>();
+  function locateJson({ from, to }: TemplateIssue) {
+    if (visual) onOpenJson();
+    const view = editor.current;
+    view?.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+    requestAnimationFrame(() => view?.focus());
+  }
   return (
     <div className="shrink-0 border-t text-xs text-muted-foreground">
       {open && issues.length > 0 && (
@@ -67,36 +76,47 @@ export function TemplateDiagnostics({
           {levels.map(([level, label, color]) =>
             issues
               .filter((item) => item.severity === level)
-              .map(({ from, to, message, fix }, i) => (
-                <div key={level + i} className="flex items-center px-2 hover:bg-muted">
-                  <button
-                    type="button"
-                    className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-1 text-left"
-                    onClick={() => {
-                      if (visual && onLocate?.(from)) return;
-                      const view = editor.current;
-                      view?.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
-                      requestAnimationFrame(() => view?.focus());
-                    }}
-                  >
-                    <span className={color}>{t(label)}</span>
-                    <span className="break-all">{message}</span>
-                  </button>
-                  {fix && !visual && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs text-primary"
+              .map((issue, i) => {
+                const { message, fix } = issue;
+                return (
+                  <div key={level + i} className="flex items-center px-2 hover:bg-muted">
+                    <button
+                      type="button"
+                      className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-1 text-left"
                       onClick={() => {
-                        editor.current?.dispatch({ changes: fix, userEvent: "input.complete" });
-                        editor.current?.focus();
+                        if (!visual) return locateJson(issue);
+                        setUnavailable(onLocate(issue) ? undefined : issue);
                       }}
                     >
-                      {t(fix.insert === undefined ? "Remove field" : "Apply fix")}
-                    </Button>
-                  )}
-                </div>
-              ))
+                      <span className={color}>{t(label)}</span>
+                      <span className="break-all">{message}</span>
+                    </button>
+                    {visual && (unavailable === issue || issue.target?.field === "virtualClusterId") && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 shrink-0 text-xs text-primary"
+                        onClick={() => locateJson(issue)}
+                      >
+                        {t("Edit in template JSON")}
+                      </Button>
+                    )}
+                    {fix && !visual && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-primary"
+                        onClick={() => {
+                          editor.current?.dispatch({ changes: fix, userEvent: "input.complete" });
+                          editor.current?.focus();
+                        }}
+                      >
+                        {t(fix.insert === undefined ? "Remove field" : "Apply fix")}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })
           )}
         </div>
       )}
