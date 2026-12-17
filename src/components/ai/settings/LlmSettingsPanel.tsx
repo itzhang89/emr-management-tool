@@ -164,17 +164,20 @@ export function LlmSettingsPanel({
 
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
-      <div className="flex min-h-0 flex-1 flex-col gap-3 @[750px]:grid @[750px]:grid-cols-[200px_minmax(0,1fr)]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 @[750px]:grid @[750px]:grid-cols-[220px_minmax(0,1fr)]">
         <div className="hidden min-h-0 flex-col rounded-xl border bg-card p-2 @[750px]:flex [&>div]:flex-1">
           {providerPicker}
         </div>
         <Popover open={picker} onOpenChange={pick}>
           <PopoverTrigger asChild>
-            <Button variant="outline" className="justify-between @[750px]:hidden">
-              {selected?.name ?? t("Providers")} ▾
+            <Button variant="outline" className="justify-between @[750px]:hidden"
+              title={selected?.name}
+              aria-label={selected ? t("Select provider ({name})", { name: selected.name }) : t("Providers")}>
+              <span className="min-w-0 truncate">{selected?.name ?? t("Providers")}</span>
+              <span aria-hidden>▾</span>
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="flex h-96 flex-col p-2 [&>div]:flex-1">{providerPicker}</PopoverContent>
+          <PopoverContent align="start" className="flex h-96 w-60 flex-col p-2 [&>div]:flex-1">{providerPicker}</PopoverContent>
         </Popover>
         <div className="workspace-scroll min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto">
           {!selected ? (

@@ -415,6 +415,8 @@ const ai: TranslationDictionary = {
   "Resize assistant sidebar": "调整助手侧边栏宽度",
   Response: "响应",
   "Response content": "响应内容",
+  "Select provider ({name})": "选择提供商（{name}）",
+  Regenerate: "重新生成",
   "Restart with new port": "使用新端口重启",
   "Restored the built-in defaults": "已恢复内置默认值",
   "Restrict which tools this assistant may use": "限制此助手可使用的工具",

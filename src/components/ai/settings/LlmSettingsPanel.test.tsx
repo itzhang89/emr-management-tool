@@ -429,9 +429,8 @@ expect(urlField).toHaveValue("gateway.example")
     duplicateLlmProvider.mockResolvedValue("prov-2");
     renderPanel();
 
-    // The row's duplicate action only appears on hover.
-    await user.hover(await screen.findByRole("button", { name: "Google" }));
-    await user.click(screen.getByRole("button", { name: "Duplicate Google" }));
+    await user.click(await screen.findByRole("button", { name: "Actions for Google" }));
+    await user.click(screen.getByRole("button", { name: "Duplicate" }));
 
     // The dialog explains what does and does not come along, and suggests a name.
     const dialog = within(screen.getByRole("dialog"));
@@ -575,9 +574,8 @@ expect(urlField).toHaveValue("gateway.example")
     const user = userEvent.setup();
     renderPanel();
 
-    // The row's delete action only appears on hover.
-    await user.hover(await screen.findByRole("button", { name: "Google" }));
-    await user.click(screen.getByRole("button", { name: "Delete Google" }));
+    await user.click(await screen.findByRole("button", { name: "Actions for Google" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(screen.getByRole("heading", { name: /delete provider\?/i })).toBeInTheDocument();
     expect(screen.getByText(/stored API keys/i)).toBeInTheDocument();
@@ -591,8 +589,8 @@ expect(urlField).toHaveValue("gateway.example")
     listLlmProviders.mockResolvedValue([preset()]);
     renderPanel();
 
-    await user.hover(await screen.findByRole("button", { name: "OpenAI" }));
-    await user.click(screen.getByRole("button", { name: "Delete OpenAI" }));
+    await user.click(await screen.findByRole("button", { name: "Actions for OpenAI" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
 
     // Seeding is once-ever, so the confirmation must not imply it is recoverable.
     expect(screen.getByText(/not restored on the next start/i)).toBeInTheDocument();

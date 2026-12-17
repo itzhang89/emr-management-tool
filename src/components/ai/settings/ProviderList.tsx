@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
-import { Check, Copy, Filter, Plus, Search, Trash2 } from "lucide-react";
+import { Check, Copy, EllipsisVertical, Filter, Plus, Search, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { LlmProvider } from "@/types/domain";
@@ -26,9 +25,7 @@ const FILTER_OPTIONS: Array<{ value: EnabledFilter; label: string }> = [
  * key, cannot answer. It stays listed either way, because a preset waiting for a
  * key is the normal starting state.
  *
- * Each row's right edge is its model count, always visible. Hovering reveals the
- * duplicate and delete actions in the reserved gap to its left — no layout shift
- * when they appear. Acting on a row never changes the selection.
+ * The model count and row actions share the same space.
  */
 export function ProviderList({
   providers,
@@ -49,6 +46,7 @@ export function ProviderList({
   const [query, setQuery] = useState("");
   const [enabledFilter, setEnabledFilter] = useState<EnabledFilter>("all");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [actionsId, setActionsId] = useState<string | null>(null);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -86,9 +84,7 @@ export function ProviderList({
               aria-pressed={enabledFilter !== "all"}
               className="size-8 shrink-0"
             >
-              <Filter
-                className={cn("size-3.5", enabledFilter !== "all" && "text-foreground")}
-              />
+              <Filter className={cn("size-3.5", enabledFilter !== "all" && "text-foreground")} />
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-44 p-1">
@@ -104,9 +100,7 @@ export function ProviderList({
                   }}
                   className={cn(
                     "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors",
-                    active
-                      ? "bg-primary/10 text-primary font-medium"
-                      : "text-muted-foreground hover:bg-muted"
+                    active ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted"
                   )}
                 >
                   <Check className={cn("size-3.5", active ? "opacity-100" : "opacity-0")} />
@@ -131,7 +125,7 @@ export function ProviderList({
               <div
                 key={provider.id}
                 className={cn(
-                  "group flex w-full items-center gap-1 rounded-md transition-colors",
+                  "group/provider flex w-full items-center gap-1 rounded-md transition-colors",
                   isSelected ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted/60"
                 )}
               >
@@ -139,62 +133,74 @@ export function ProviderList({
                   type="button"
                   onClick={() => onSelect(provider.id)}
                   aria-current={isSelected}
+                  title={provider.name}
                   className={cn(
-                    "flex min-w-0 flex-1 items-center gap-2 rounded-md py-2 pl-2 pr-1 text-left text-[13px] transition-colors",
-                    !usable && "opacity-60"
+                    "flex min-w-0 flex-1 items-center gap-2 rounded-md py-2 pl-2 text-left text-[13px]",
+                    !usable && !isSelected && "text-muted-foreground"
                   )}
                 >
                   <span
                     aria-hidden
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      usable ? "bg-green-500" : "bg-muted-foreground/40"
-                    )}
+                    className={cn("size-1.5 shrink-0 rounded-full", usable ? "bg-green-500" : "bg-muted-foreground/40")}
                   />
                   <span className="truncate">{provider.name}</span>
                 </button>
 
-                {/* The two actions fade into a reserved gap left of the count, so
-                    the count never moves and the name is cut at the same place. */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                      aria-label={t("Duplicate {name}", { name: provider.name })}
-                      onClick={() => onDuplicate(provider)}
+                <div className="group/actions relative grid h-7 min-w-8 shrink-0 place-items-center">
+                  <Badge
+                    variant="secondary"
+                    className={cn(
+                      "px-1.5 text-[10px] tabular-nums transition-opacity group-hover/provider:opacity-0 group-focus-within/actions:opacity-0",
+                      actionsId === provider.id && "opacity-0"
+                    )}
+                    aria-label={t("{name} models", { name: provider.name })}
+                  >
+                    {provider.models.length}
+                  </Badge>
+                  <Popover
+                    open={actionsId === provider.id}
+                    onOpenChange={(open) => setActionsId(open ? provider.id : null)}
+                  >
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute inset-y-0 left-1/2 -translate-x-1/2 size-7 text-muted-foreground opacity-0 transition-opacity group-hover/provider:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+                        aria-label={t("Actions for {name}", { name: provider.name })}
+                        title={t("More actions")}
+                      >
+                        <EllipsisVertical className="size-4" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      className="flex w-40 flex-col p-1 [&_button]:h-8 [&_button]:justify-start"
                     >
-                      <Copy className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Duplicate for another account or gateway")}</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
-                      aria-label={t("Delete {name}", { name: provider.name })}
-                      onClick={() => onDelete(provider)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{t("Delete this provider")}</TooltipContent>
-                </Tooltip>
-
-                <Badge
-                  variant="secondary"
-                  className="shrink-0 text-[10px]"
-                  aria-label={t("{name} models", { name: provider.name })}
-                >
-                  {provider.models.length}
-                </Badge>
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setActionsId(null);
+                          onDuplicate(provider);
+                        }}
+                      >
+                        <Copy className="size-3.5" />
+                        {t("Duplicate")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => {
+                          setActionsId(null);
+                          onDelete(provider);
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                        {t("Delete")}
+                      </Button>
+                    </PopoverContent>
+                  </Popover>
+                </div>
               </div>
             );
           })
