@@ -159,6 +159,7 @@ pub fn run() {
             commands::llm::add_llm_models,
             commands::llm::update_llm_model,
             commands::llm::delete_llm_model,
+            commands::chat::default_chat_instructions,
             commands::chat::list_chat_assistants,
             commands::chat::create_chat_assistant,
             commands::chat::ensure_dbhub_chat_assistant,

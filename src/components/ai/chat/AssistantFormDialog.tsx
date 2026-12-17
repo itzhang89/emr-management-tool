@@ -1,275 +1,261 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { toast } from "sonner";
+import { Copy, Maximize2, Minimize2 } from "lucide-react";
+import { useT, useLocale } from "@/i18n";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { ACCENT_NAMES, accentClasses } from "@/components/ai/chat/accents";
-import { useT } from "@/i18n";
-import { ModelSelect, useModelOptions } from "@/components/ai/chat/ModelSelect";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { useDiscardChanges } from "@/components/layout/DiscardChanges";
+import { Choice, Confirm } from "../Controls";
+import { useAiPreferences, type ReplyLanguage } from "@/services/aiPreferences";
 import { useCreateChatAssistant, useUpdateChatAssistant } from "@/hooks/useChat";
-import { cn } from "@/lib/utils";
 import { tauriClient } from "@/services/tauriClient";
+import { isImeComposing, formatModShortcut } from "@/lib/keyboardShortcut";
+import { cn } from "@/lib/utils";
 import type { ChatAssistant } from "@/types/domain";
+import { ToolPermissions } from "./ToolPermissions";
+import { ACCENT_NAMES, accentClasses } from "./accents";
+import { ModelSelect, useModelOptions } from "./ModelSelect";
 
-export function AssistantFormDialog({
-  assistant,
-  open,
-  onOpenChange
-}: {
-  /** null creates a new assistant. */
+type Props = {
   assistant: ChatAssistant | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}) {
-  const t = useT();
-  const createAssistant = useCreateChatAssistant();
-  const updateAssistant = useUpdateChatAssistant();
-  const modelOptions = useModelOptions();
-  const toolsQuery = useQuery({
-    queryKey: ["mcp-tools"],
-    queryFn: () => tauriClient.listMcpTools(),
-    enabled: open,
-    staleTime: 10_000
-  });
-  const availableTools = useMemo(
-    () => (toolsQuery.data ?? []).map((tool) => tool.name).sort(),
-    [toolsQuery.data]
-  );
-
-  const [name, setName] = useState("");
-  const [systemPrompt, setSystemPrompt] = useState("");
-  const [defaultModelId, setDefaultModelId] = useState<string | null>(null);
-  const [accent, setAccent] = useState("blue");
-  // Keep the stored opt-out for assistants with custom language instructions.
-  const [matchQuestionLanguage, setMatchQuestionLanguage] = useState(true);
-  const [restrictTools, setRestrictTools] = useState(false);
-  const [enabledTools, setEnabledTools] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!open) return;
-    setName(assistant?.name ?? "");
-    setSystemPrompt(assistant?.systemPrompt ?? "");
-    setDefaultModelId(assistant?.defaultModelId ?? null);
-    setAccent(assistant?.accent ?? "blue");
-    setMatchQuestionLanguage(assistant?.matchQuestionLanguage ?? true);
-    // null means "every tool", which is the default for a new assistant.
-    setRestrictTools(Boolean(assistant?.enabledTools));
-    setEnabledTools(assistant?.enabledTools ?? availableTools);
-  }, [open, assistant, availableTools]);
-
-  const toggleTool = (tool: string) => {
-    setEnabledTools((current) =>
-      current.includes(tool) ? current.filter((name) => name !== tool) : [...current, tool]
-    );
+  duplicate?: boolean;
+};
+export function AssistantFormDialog(props: Props) {
+  return props.open ? <Editor key={props.assistant?.id} {...props} /> : null;
+}
+function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
+  const t = useT(),
+    locale = useLocale();
+  const create = useCreateChatAssistant(),
+    update = useUpdateChatAssistant();
+  const pending = create.isPending || update.isPending;
+  const models = useModelOptions();
+  const prefs = useAiPreferences();
+  const { requestLeave, dialog } = useDiscardChanges();
+  const [expanded, expand] = useState(false),
+    [reset, setReset] = useState(false);
+  const [initial] = useState(() => ({
+    name: (a?.builtIn ? t(a.name) : (a?.name ?? "")) + (duplicate ? " " + t("Copy") : ""),
+    prompt: a?.systemPrompt ?? "",
+    accent: a?.accent ?? "blue",
+    model: a?.defaultModelId ?? "",
+    language: a?.matchQuestionLanguage === false ? "instructions" : (a && prefs.overrides[a.id]) || "default",
+    tools: a?.enabledTools ?? null
+  }));
+  const [v, set] = useState(initial);
+  const dirty = JSON.stringify(v) !== JSON.stringify(initial);
+  const cancel = () => !pending && requestLeave(dirty, () => onOpenChange(false));
+  const languages = {
+    zh: "简体中文",
+    en: "English",
+    app: t("Follow app ({locale})", { locale: locale === "zh" ? "简体中文" : "English" }),
+    question: t("Reply in the question's language")
   };
-
-  const submit = () => {
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      toast.error("Enter a name for this assistant.");
-      return;
-    }
-    if (restrictTools && enabledTools.length === 0) {
-      toast.error("Select at least one tool, or allow all of them.");
-      return;
-    }
-
-    const tools = restrictTools ? enabledTools : null;
-
-    if (assistant) {
-      updateAssistant.mutate(
-        {
-          id: assistant.id,
-          name: trimmedName,
-          systemPrompt,
-          defaultModelId: defaultModelId ?? undefined,
-          // Explicit null clears the restriction back to all tools.
-          enabledTools: tools,
-          accent,
-          matchQuestionLanguage
-        },
-        {
-          onSuccess: () => {
-            toast.success(t("{name} saved", { name: trimmedName }));
-            onOpenChange(false);
-          },
-          onError: (error: Error) => toast.error(error.message || "Failed to save the assistant")
+  async function save() {
+    if (pending) return;
+    if (!v.name.trim()) return toast.error(t("Enter an assistant name"));
+    if (v.tools?.length === 0) return toast.error(t("Select at least one tool"));
+    try {
+      const input = {
+        name: a?.builtIn && !duplicate && v.name === initial.name ? a.name : v.name.trim(),
+        systemPrompt: v.prompt,
+        accent: v.accent,
+        matchQuestionLanguage: v.language !== "instructions"
+      };
+      let id: string;
+      if (a && !duplicate) {
+        await update.mutateAsync({ ...input, id: a.id, defaultModelId: v.model, enabledTools: v.tools });
+        id = a.id;
+      } else
+        id = await create.mutateAsync({
+          ...input,
+          defaultModelId: v.model || undefined,
+          enabledTools: v.tools ?? undefined
+        });
+      useAiPreferences.setState((p) => ({
+        overrides: {
+          ...p.overrides,
+          [id]: v.language === "default" || v.language === "instructions" ? undefined : (v.language as ReplyLanguage)
         }
-      );
-      return;
+      }));
+      toast.success(t("{name} saved", { name: v.name }));
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(String(e));
     }
-
-    createAssistant.mutate(
-      {
-        name: trimmedName,
-        systemPrompt: systemPrompt.trim() || undefined,
-        defaultModelId: defaultModelId ?? undefined,
-        enabledTools: tools ?? undefined,
-        accent,
-        matchQuestionLanguage
-      },
-      {
-        onSuccess: () => {
-          toast.success(t("{name} added", { name: trimmedName }));
-          onOpenChange(false);
-        },
-        onError: (error: Error) => toast.error(error.message || "Failed to add the assistant")
-      }
-    );
-  };
-
-  const pending = createAssistant.isPending || updateAssistant.isPending;
-
+  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] max-w-lg flex-col">
-        <DialogHeader>
-          <DialogTitle>
-            {assistant ? t("Configure {name}", { name: assistant.name }) : t("Add assistant")}
-          </DialogTitle>
-          <DialogDescription>
-            {t("An assistant is a preset: its instructions, default model, and which tools it may use.")}
-          </DialogDescription>
-        </DialogHeader>
-
-        <form
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <div className="space-y-2">
-            <Label htmlFor="assistant-name">{t("Name")}</Label>
-            <Input
-              id="assistant-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={t("Spark tuning")}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label>{t("Avatar colour")}</Label>
-            <div className="flex gap-2">
-              {ACCENT_NAMES.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-label={t("Use the {colour} avatar colour", { colour: option })}
-                  aria-pressed={accent === option}
-                  onClick={() => setAccent(option)}
-                  className={cn(
-                    "size-7 rounded-full ring-offset-2 transition-shadow",
-                    accentClasses(option),
-                    accent === option && "ring-2 ring-ring"
-                  )}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="assistant-prompt">{t("Instructions")}</Label>
-            <Textarea
-              id="assistant-prompt"
-              value={systemPrompt}
-              onChange={(event) => setSystemPrompt(event.target.value)}
-              placeholder={t("How this assistant should work, and in what order to use its tools.")}
-              className="min-h-32 text-sm"
-            />
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-md border p-3">
-            <div className="min-w-0 space-y-1">
-              <Label htmlFor="assistant-match-language" className="cursor-pointer">
-                {t("Use reply language preferences")}
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                {t("Turn off to leave the language to the assistant instructions.")}
-              </p>
-            </div>
-            <Switch
-              id="assistant-match-language"
-              checked={matchQuestionLanguage}
-              onCheckedChange={setMatchQuestionLanguage}
-              className="mt-0.5 shrink-0"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label>{t("Default model")}</Label>
-            <ModelSelect
-              options={modelOptions}
-              value={defaultModelId}
-              onChange={setDefaultModelId}
-              placeholder={t("Use the globally-default model")}
-            />
-            <p className="text-xs text-muted-foreground">
-              {t("A conversation can still override this from its header.")}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <Checkbox
-                checked={restrictTools}
-                onCheckedChange={(checked) => setRestrictTools(checked === true)}
-              />
-              {t("Restrict which tools this assistant may use")}
-            </label>
-            {restrictTools && (
-              <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">
-                {toolsQuery.isLoading && availableTools.length === 0 ? (
-                  <p className="px-1 text-xs text-muted-foreground">{t("Loading tools…")}</p>
-                ) : null}
-                {availableTools.map((tool) => (
-                  <label
-                    key={tool}
-                    className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-xs hover:bg-muted/50"
-                  >
-                    <Checkbox
-                      checked={enabledTools.includes(tool)}
-                      onCheckedChange={() => toggleTool(tool)}
-                    />
-                    <span className="font-mono">{tool}</span>
-                  </label>
-                ))}
-                {!toolsQuery.isLoading && availableTools.length === 0 ? (
-                  <p className="px-1 text-xs text-muted-foreground">
-                    {t("No tools advertised yet.")}
-                  </p>
-                ) : null}
+    <Dialog open onOpenChange={(open) => !open && cancel()}>
+      <DialogContent
+        aria-describedby={undefined}
+        className={cn(
+          "flex h-[610px] max-h-[88vh] max-w-[760px] flex-col gap-3 rounded-xl p-5",
+          expanded && "h-[88vh] max-w-[90vw]"
+        )}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !isImeComposing(e)) {
+            e.preventDefault();
+            void save();
+          }
+        }}
+      >
+        <DialogTitle className="truncate pr-8 text-base">
+          {a && !duplicate ? t("Configure {name}", { name: initial.name }) : t("Add assistant")}
+        </DialogTitle>
+        <Tabs defaultValue="basic" className="flex min-h-0 flex-1 flex-col gap-3">
+          <TabsList className={cn("h-8 self-start", expanded && "hidden")}>
+            <TabsTrigger value="basic">{t("Basics")}</TabsTrigger>
+            <TabsTrigger value="tools">{t("Tool permissions")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="basic" className="mt-0 flex min-h-0 flex-1 flex-col gap-3 text-[13px]">
+            {!expanded && (
+              <div className="grid grid-cols-2 gap-x-5 gap-y-3">
+                <label className="grid gap-1">
+                  {t("Name")}
+                  <Input value={v.name} className="h-8" onChange={(e) => set({ ...v, name: e.target.value })} />
+                </label>
+                <div className="grid gap-1">
+                  {t("Avatar colour")}
+                  <div className="flex items-center gap-2">
+                    {ACCENT_NAMES.map((c) => (
+                      <button
+                        key={c}
+                        aria-label={t("Use the {colour} avatar colour", { colour: c })}
+                        aria-pressed={c === v.accent}
+                        onClick={() => set({ ...v, accent: c })}
+                        className={cn(
+                          "size-7 rounded-full",
+                          accentClasses(c),
+                          c === v.accent && "ring-2 ring-primary ring-offset-1"
+                        )}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="grid min-w-0 gap-1">
+                  {t("Default model")}
+                  <ModelSelect
+                    className="h-8 w-full"
+                    value={v.model || "inherit"}
+                    onChange={(id) => set({ ...v, model: id === "inherit" ? "" : id })}
+                    options={[
+                      {
+                        id: "inherit",
+                        providerName: t("Default"),
+                        series: "",
+                        modelId: t("Use the globally-default model"),
+                        isDefault: false
+                      },
+                      ...models,
+                      ...(v.model && !models.some((m) => m.id === v.model)
+                        ? [
+                            {
+                              id: v.model,
+                              providerName: t("Unavailable"),
+                              series: "",
+                              modelId: v.model,
+                              isDefault: false
+                            }
+                          ]
+                        : [])
+                    ]}
+                  />
+                </div>
+                <div className="grid gap-1">
+                  {t("Reply language")}
+                  <Choice
+                    label={t("Reply language")}
+                    value={v.language}
+                    options={{
+                      default: t("Use default") + " · " + languages[prefs.language],
+                      ...languages,
+                      instructions: t("Use instructions")
+                    }}
+                    onChange={(language) => set({ ...v, language })}
+                  />
+                </div>
               </div>
             )}
-            {!restrictTools && (
-              <p className="text-xs text-muted-foreground">
-                {t("All available tools may be used. Approved runbooks may allow automatic reruns.")}
-              </p>
-            )}
-          </div>
-        </form>
-
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <div className="flex min-h-0 flex-1 flex-col gap-1">
+              <div className="flex items-center gap-1">
+                <label htmlFor="prompt" className="mr-auto">
+                  {t("Instructions")}
+                </label>
+                {a?.builtIn && (
+                  <Button size="sm" variant="ghost" onClick={() => setReset(true)}>
+                    {t("Reset to defaults")}
+                  </Button>
+                )}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  aria-label={t("Copy")}
+                  onClick={() =>
+                    navigator.clipboard.writeText(v.prompt).then(
+                      () => toast.success(t("Copied to clipboard")),
+                      () => toast.error(t("Copy failed"))
+                    )
+                  }
+                >
+                  <Copy />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  aria-label={expanded ? t("Collapse") : t("Expand")}
+                  onClick={() => expand(!expanded)}
+                >
+                  {expanded ? <Minimize2 /> : <Maximize2 />}
+                </Button>
+              </div>
+              <Textarea
+                id="prompt"
+                value={v.prompt}
+                onChange={(e) => set({ ...v, prompt: e.target.value })}
+                className="workspace-scroll min-h-0 flex-1 resize-none text-[13px] leading-5"
+              />
+            </div>
+          </TabsContent>
+          <TabsContent className="mt-0 min-h-0 flex-1" value="tools">
+            <ToolPermissions value={v.tools} onChange={(tools) => set({ ...v, tools })} />
+          </TabsContent>
+        </Tabs>
+        <DialogFooter className="items-center border-t pt-3">
+          <span className="mr-auto text-xs text-muted-foreground">
+            {dirty && t("Unsaved changes") + " · "}
+            {formatModShortcut("S")} {t("Save")} · Esc {t("Cancel")}
+          </span>
+          <Button size="sm" variant="outline" disabled={pending} onClick={cancel}>
             {t("Cancel")}
           </Button>
-          <Button type="button" onClick={submit} disabled={pending}>
-            {pending ? t("Saving...") : assistant ? t("Save") : t("Add assistant")}
+          <Button size="sm" disabled={pending} onClick={save}>
+            {a && !duplicate ? t("Save") : t("Add assistant")}
           </Button>
         </DialogFooter>
+        {dialog}
+        {reset && a && (
+          <Confirm
+            title={t("Reset to defaults")}
+            description={t("Replace only the current instructions?")}
+            action={t("Reset to defaults")}
+            onClose={() => setReset(false)}
+            onConfirm={async () => {
+              try {
+                const prompt = await tauriClient.defaultChatInstructions(a.id);
+                if (prompt) set((prev) => ({ ...prev, prompt }));
+              } catch (e) {
+                toast.error(String(e));
+              }
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

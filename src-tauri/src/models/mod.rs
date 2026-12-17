@@ -1682,6 +1682,8 @@ pub struct ChatIdRequest {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplyPreferences {
+    #[serde(default)]
+    pub structured: bool,
     pub language: String,
     pub detailed: bool,
     pub preserve_terms: bool,

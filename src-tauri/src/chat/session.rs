@@ -233,6 +233,9 @@ fn reply_prompt(
             _ => MATCH_QUESTION_LANGUAGE_PROMPT,
         });
     }
+    if p.structured {
+        parts.push("For EMR failure diagnoses use four short sections in the reply language: Root cause, Log evidence, Fix, Rerun recommendation. State uncertainty and missing evidence explicitly. Never invent log excerpts.");
+    }
     if p.preserve_terms {
         parts.push("Keep technical identifiers, exception names, commands, configuration keys and log quotes verbatim.");
     }
@@ -1419,6 +1422,7 @@ mod tests {
     #[test]
     fn language_preference_replaces_question_matching() {
         let prefs = crate::models::ReplyPreferences {
+            structured: true,
             language: "zh".into(),
             detailed: false,
             preserve_terms: true,

@@ -6,6 +6,7 @@ export type ReplyLanguage = "app" | "zh" | "en" | "question";
 interface Preferences {
   language: ReplyLanguage;
   overrides: Record<string, ReplyLanguage | undefined>;
+  structured: boolean;
   detailed: boolean;
   preserveTerms: boolean;
   collapseTools: boolean;
@@ -15,6 +16,7 @@ export const useAiPreferences = create<Preferences>()(
     () => ({
       language: "app" as ReplyLanguage,
       overrides: {},
+      structured: true,
       detailed: false,
       preserveTerms: true,
       collapseTools: true
@@ -26,5 +28,10 @@ export const useAiPreferences = create<Preferences>()(
 export function replyPreferences(assistantId?: string) {
   const { language, overrides, detailed, preserveTerms } = useAiPreferences.getState();
   const selected = (assistantId && overrides[assistantId]) || language;
-  return { language: selected === "app" ? getEffectiveLocale() : selected, detailed, preserveTerms };
+  return {
+    structured: assistantId === "emr-failure-analysis" && useAiPreferences.getState().structured,
+    language: selected === "app" ? getEffectiveLocale() : selected,
+    detailed,
+    preserveTerms
+  };
 }

@@ -321,6 +321,7 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     addLlmModels: (request: AddLlmModelsRequest) => call<number>("add_llm_models", request),
     updateLlmModel: (request: UpdateLlmModelRequest) => call<void>("update_llm_model", request),
     deleteLlmModel: (id: string) => call<void>("delete_llm_model", { id }),
+    defaultChatInstructions: (id: string) => call<string | null>("default_chat_instructions", { id }),
     listChatAssistants: () => call<ChatAssistant[]>("list_chat_assistants"),
     createChatAssistant: (request: CreateChatAssistantRequest) =>
       call<string>("create_chat_assistant", request),

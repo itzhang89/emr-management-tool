@@ -17,6 +17,11 @@ use sqlx::SqlitePool;
 use tauri::{AppHandle, State as TauriState};
 
 #[tauri::command]
+pub fn default_chat_instructions(request: ChatIdRequest) -> Option<&'static str> {
+    crate::db::chat::default_instructions(&request.id)
+}
+
+#[tauri::command]
 pub async fn list_chat_assistants() -> AppResult<Vec<ChatAssistant>> {
     let pool = crate::db::repository::pool().await?;
     crate::db::chat::list_assistants(&pool).await

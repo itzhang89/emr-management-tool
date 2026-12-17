@@ -17,7 +17,7 @@ export function ReplySettings() {
   };
   function choice(label: string, value: string, options: Record<string, string>, onChange: (v: string) => void) {
     return (
-      <div key={label} className="flex min-h-12 items-center justify-between gap-4 border-b px-4 text-sm">
+      <div key={label} className="flex min-h-10 items-center justify-between gap-4 border-b px-4 text-sm">
         <span className="truncate">{label}</span>
         <Select value={value} onValueChange={onChange}>
           <SelectTrigger aria-label={label} className="h-8 w-56 shrink-0 text-xs">
@@ -46,10 +46,15 @@ export function ReplySettings() {
         { short: t("Concise"), long: t("Detailed") },
         (v) => useAiPreferences.setState({ detailed: v === "long" })
       )}
-      {(["preserveTerms", "collapseTools"] as const).map((key, i) => {
-        const label = i ? t("Collapse completed checks") : t("Keep technical terms verbatim");
+      {(["structured", "preserveTerms", "collapseTools"] as const).map((key, i) => {
+        const label =
+          i === 0
+            ? t("Structured EMR diagnosis")
+            : i === 2
+              ? t("Collapse completed checks")
+              : t("Keep technical terms verbatim");
         return (
-          <div key={key} className="flex h-12 items-center justify-between border-b px-4 text-sm">
+          <div key={key} className="flex h-10 items-center justify-between border-b px-4 text-sm">
             {label}
             <Switch
               aria-label={label}

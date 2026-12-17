@@ -1,3 +1,11 @@
+import { Copy, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { Confirm } from "@/components/ai/Controls";
+import { useModelOptions } from "@/components/ai/chat/ModelSelect";
+import { useDeleteChatAssistant } from "@/hooks/useChat";
+import { isImeComposing } from "@/lib/keyboardShortcut";
+import { getEffectiveLocale } from "@/i18n/store";
+import { useAiPreferences } from "@/services/aiPreferences";
 import { useCallback, useState } from "react";
 import { useT } from "@/i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -18,36 +26,138 @@ import type { ChatAssistant } from "@/types/domain";
 import { Button } from "@/components/ui/button";
 
 function AssistantSettings() {
-  const { data } = useChatAssistants();
+  const { data = [], isLoading, isError, refetch } = useChatAssistants();
   const t = useT();
-  const [selected, setSelected] = useState<ChatAssistant | null | undefined>();
+  const models = useModelOptions();
+  const prefs = useAiPreferences();
+  const remove = useDeleteChatAssistant();
+  const [selected, select] = useState<string>();
+  const [editing, edit] = useState<ChatAssistant | null>();
+  const [duplicate, copy] = useState(false);
+  const [deleting, del] = useState<ChatAssistant>();
+  function configure(a: ChatAssistant | null, d = false) {
+    copy(d);
+    edit(a);
+  }
+  const display = (a: ChatAssistant) => (a.builtIn ? t(a.name) : a.name);
   return (
-    <div className="max-w-3xl rounded-xl border bg-card p-4">
-      <div className="flex items-center justify-between pb-3">
+    <div className="rounded-xl border bg-card text-[13px]">
+      <div className="flex items-center justify-between p-3">
         <h2 className="text-sm font-semibold">{t("Manage assistants")}</h2>
-        <Button size="sm" onClick={() => setSelected(null)}>
-          {t("Add")}
+        <Button size="sm" onClick={() => configure(null)}>
+          {t("Add assistant")}
         </Button>
       </div>
-      {data?.map((a) => (
-        <div key={a.id} className="flex h-11 items-center justify-between border-t text-sm">
-          {a.builtIn ? t(a.name) : a.name}
-          <Button variant="ghost" size="sm" onClick={() => setSelected(a)}>
-            {t("Configure")}
-          </Button>
-        </div>
-      ))}
+      {isError ? (
+        <Button variant="ghost" onClick={() => refetch()}>
+          {t("Retry")}
+        </Button>
+      ) : (
+        isLoading && <p className="p-3">{t("Loading…")}</p>
+      )}
+      <div className="grid grid-cols-[minmax(150px,1.6fr)_1.3fr_1fr_0.8fr_120px] items-center gap-x-2 overflow-x-auto">
+        {[t("Name"), t("Default model"), t("Reply language"), t("Tool permissions"), ""].map((label) => (
+          <span className="bg-muted/60 px-3 py-2 text-xs text-muted-foreground" key={label}>
+            {label}
+          </span>
+        ))}
+        {data.map((a, i) => {
+          const lang = prefs.overrides[a.id] ?? prefs.language;
+          return (
+            <div
+              key={a.id}
+              className="col-span-full grid grid-cols-subgrid items-center border-t hover:bg-muted/40 data-[selected=true]:bg-primary/10"
+              data-selected={a.id === selected}
+              onClick={() => select(a.id)}
+              onDoubleClick={() => configure(a)}
+            >
+              <button
+                className="truncate px-3 py-3 text-left font-medium"
+                data-assistant
+                onFocus={() => select(a.id)}
+                onKeyDown={(e) => {
+                  if (e.metaKey || e.altKey || e.ctrlKey || isImeComposing(e)) return;
+                  if (["ArrowUp", "ArrowDown"].includes(e.key)) {
+                    e.preventDefault();
+                    const buttons =
+                      e.currentTarget.parentElement?.parentElement?.querySelectorAll<HTMLButtonElement>(
+                        "[data-assistant]"
+                      );
+                    buttons?.[i + (e.key === "ArrowUp" ? -1 : 1)]?.focus();
+                  }
+                  if (["Enter", "e"].includes(e.key)) {
+                    e.preventDefault();
+                    configure(a);
+                  }
+                }}
+              >
+                {display(a)}
+                {a.builtIn && <span className="ml-2 text-xs font-normal text-muted-foreground">{t("Built-in")}</span>}
+              </button>
+              <span className="truncate px-3 font-mono text-xs">
+                {a.defaultModelId
+                  ? (models.find((m) => m.id === a.defaultModelId)?.modelId ?? t("Unavailable"))
+                  : t("Use default")}
+              </span>
+              <span className="truncate px-3">
+                {!a.matchQuestionLanguage
+                  ? t("Use instructions")
+                  : lang === "question"
+                    ? t("Reply in the question's language")
+                    : (lang === "app" ? getEffectiveLocale() : lang) === "zh"
+                      ? "简体中文"
+                      : "English"}
+              </span>
+              <span className="px-3">{a.enabledTools?.length ?? t("All")}</span>
+              <div className="flex justify-end pr-2" onDoubleClick={(e) => e.stopPropagation()}>
+                <Button variant="ghost" size="sm" onClick={() => configure(a)}>
+                  {t("Configure")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  title={t("Duplicate")}
+                  aria-label={t("Duplicate")}
+                  onClick={() => configure(a, true)}
+                >
+                  <Copy />
+                </Button>
+                {!a.builtIn && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label={t("Delete")}
+                    onClick={() => del(a)}
+                  >
+                    <Trash2 />
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="border-t p-3 text-xs text-muted-foreground">{t("↑↓ Select · E / Enter Edit")}</div>
       <AssistantFormDialog
-        assistant={selected ?? null}
-        open={selected !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setSelected(undefined);
-        }}
+        duplicate={duplicate}
+        assistant={editing ?? null}
+        open={editing !== undefined}
+        onOpenChange={(open) => !open && edit(undefined)}
       />
+      {deleting && (
+        <Confirm
+          title={t("Delete assistant")}
+          description={display(deleting) + " · " + t("All conversations with this assistant will be deleted.")}
+          action={t("Delete")}
+          onClose={() => del(undefined)}
+          onConfirm={() => remove.mutate(deleting.id, { onError: (e) => toast.error(String(e)) })}
+        />
+      )}
     </div>
   );
 }
-
 export function AiAssistantPage(nav: JobNavigation) {
   const t = useT();
   const [rule, setRule] = useState<RuleIntent>();
