@@ -19,7 +19,7 @@ export function useDiscardChanges() {
   };
   const dialog = intent && (
     <Dialog open onOpenChange={(open) => !open && resolve(false)}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-sm" closeButtonTabIndex={-1}>
         <DialogHeader>
           <DialogTitle>{t("Discard unsaved changes?")}</DialogTitle>
           <DialogDescription>{t("Leaving will discard your unsaved changes.")}</DialogDescription>

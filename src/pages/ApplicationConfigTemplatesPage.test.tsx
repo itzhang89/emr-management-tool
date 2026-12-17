@@ -529,7 +529,16 @@ describe("ApplicationConfigTemplatesPage", () => {
     await user.click(screen.getByRole("button", { name: "Edit example" }));
     await user.type(screen.getByRole("textbox", { name: "Name" }), "-draft");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    const keep = screen.getByRole("button", { name: "Keep editing" });
+    const discard = screen.getByRole("button", { name: "Discard" });
+    expect(keep).toHaveFocus();
+    for (const shift of [false, true]) {
+      await user.tab({ shift });
+      expect(discard).toHaveFocus();
+      await user.tab({ shift });
+      expect(keep).toHaveFocus();
+    }
+    await user.keyboard("{Enter}");
     expect(screen.getByDisplayValue("example-draft")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Templates" }));
     await user.click(screen.getByRole("button", { name: "Discard" }));
