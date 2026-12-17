@@ -20,7 +20,7 @@ function runningClusters(clusters: VirtualCluster[]) {
     .sort((a, b) => time(b) - time(a) || a.id.localeCompare(b.id));
 }
 
-export function useClusterSelection() {
+export function useClusterSelection({ persist = true } = {}) {
   const t = useT();
   const account = useActiveAwsAccount().data;
   const query = useVirtualClusters();
@@ -37,7 +37,7 @@ export function useClusterSelection() {
   const current = !scope || query.error ? undefined : find(preferred) ?? find(saved) ?? running[0];
 
   useEffect(() => {
-    if (!scope || !current) return;
+    if (!persist || !scope || !current) return;
     if (current.id !== preferred || sessionScope !== scope) {
       setSelection(current.id, scope);
     }
@@ -49,7 +49,7 @@ export function useClusterSelection() {
     } catch {
       // Session selection still works when persistent storage is unavailable.
     }
-  }, [scope, current, preferred, saved, sessionScope, setSelection, t]);
+  }, [persist, scope, current, preferred, saved, sessionScope, setSelection, t]);
 
   function select(id: string) {
     if (!query.error && find(id)) setSelection(id, scope);

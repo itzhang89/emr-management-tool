@@ -1,35 +1,31 @@
-export function defaultExamplePayload() {
-  return `{
-  "name": "\${template_name}-\${submitUser}-\${date:YYYY-MM-DD}",
-  "virtualClusterId": "\${virtualClusterId}",
-  "executionRoleArn": "arn:aws:iam::123456789012:role/EMRContainers-JobExecutionRole",
-  "releaseLabel": "emr-7.2.0-latest",
-  "jobDriver": {
-    "sparkSubmitJobDriver": {
-      "entryPoint": "s3://bucket/jobs/app.jar",
-      "entryPointArguments": ["--env=\${ENV}"],
-      "sparkSubmitParameters": "--class com.example.Main"
-    }
-  },
-  "configurationOverrides": {
-    "applicationConfiguration": [
-      {
-        "classification": "spark-defaults",
-        "properties": {
-          "spark.driver.cores": "1",
-          "spark.driver.memory": "1G",
-          "spark.executor.cores": "1",
-          "spark.executor.memory": "1G",
-          "spark.executor.instances": "1"
-        }
+export const starters = ["PySpark", "Spark JAR", "Minimal", "Blank JSON"] as const;
+export type Starter = typeof starters[number];
+
+export function defaultExamplePayload(kind: Starter = "PySpark") {
+  if (kind === "Blank JSON") return "{}";
+  const jar = kind === "Spark JAR";
+  const minimal = kind === "Minimal";
+  return JSON.stringify({
+    name: "${template_name}-${submitUser}-${date:YYYYMMDD_HHmmss}",
+    virtualClusterId: "${virtualClusterId}",
+    executionRoleArn: "arn:aws:iam::${AWS_ACCOUNT_ID}:role/${executionRoleArn}",
+    releaseLabel: "emr-7.2.0-latest",
+    jobDriver: {
+      sparkSubmitJobDriver: {
+        entryPoint: jar ? "s3://${region}-bigdata-etl-new/job.jar" : "s3://${region}-bigdata-etl-new/job.py",
+        entryPointArguments: minimal ? undefined : [],
+        sparkSubmitParameters: minimal ? undefined : jar ? "--class com.example.Main" : ""
       }
-    ],
-    "monitoringConfiguration": {
-      "cloudWatchMonitoringConfiguration": {
-        "logGroupName": "/aws/emr-containers/jobs",
-        "logStreamNamePrefix": "\${submitUser}"
+    },
+    configurationOverrides: minimal ? undefined : {
+      monitoringConfiguration: {
+        cloudWatchMonitoringConfiguration: {
+          logGroupName: "/emr-containers/jobs",
+          logStreamNamePrefix: "${date:YYYYMMDD}"
+        },
+        persistentAppUI: "ENABLED",
+        s3MonitoringConfiguration: { logUri: "s3://${region}-bigdata-etl-new/logs/" }
       }
     }
-  }
-}`;
+  }, null, 2);
 }

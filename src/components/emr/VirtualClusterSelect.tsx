@@ -7,8 +7,13 @@ import { cn } from "@/lib/utils";
 import { formatVirtualClustersError } from "@/services/appErrorMessage";
 
 export function VirtualClusterSelect({ className }: { className?: string }) {
+  const selection = useClusterSelection();
+  return <ClusterPicker {...selection} className={className} />;
+}
+
+export function ClusterPicker({ query, account, current, running, select, className }:
+  ReturnType<typeof useClusterSelection> & { className?: string }) {
   const t = useT();
-  const { query, account, current, running, select } = useClusterSelection();
   const style = cn("flex h-10 w-[160px] min-w-0 items-center gap-2 rounded-md border bg-background px-3 text-sm", className);
   if (!current) {
     const label = query.isLoading ? t("Loading virtual clusters...") :

@@ -58,7 +58,11 @@ import { useAccountTemplateVariables } from "@/hooks/useAccountTemplateVariables
 import { useTemplates } from "@/hooks/useTemplates";
 import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
-import { defaultExamplePayload } from "@/services/jobConfigExamples";
+import { TemplatePreview } from "@/components/templates/TemplatePreview";
+import { TemplateDiagnostics, FieldHelp } from "@/components/templates/TemplateDiagnostics";
+import { checkTemplate } from "@/services/emrTemplateChecks";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { defaultExamplePayload, starters, type Starter } from "@/services/jobConfigExamples";
 import { buildKnownTemplateVariables, scanTemplateVariables } from "@/services/jsonTemplateVariables";
 import { buildImportedJobConfigTemplate } from "@/services/jobConfigImportExport";
 import { TemplateExportDialog, TemplateImportButton } from "@/components/templates/TemplateTransfer";
@@ -73,7 +77,7 @@ import {
 } from "@/services/booleanVariable";
 import { ENUM_DISPLAY_OPTIONS, inferEnumDisplayFormat, parseEnumDisplayFormat } from "@/services/enumVariable";
 import type {
-  AccountVariableImport,
+  TemplateResolveContext,
   JobTemplateWrite,
   JobConfigTemplate,
   TemplateVariableDefinition,
@@ -417,7 +421,6 @@ function AccountTemplatesPanel({
       {exporting && <TemplateExportDialog template={exporting} onClose={() => setExporting(undefined)} />}
       {editing && (
         <JobConfigTemplateEditor
-          variablesDirty={variablesDirty}
           editing={editing}
           accountVariableNames={Object.keys(accountVariables ?? {})}
           saving={createTemplate.isPending || updateTemplate.isPending}
@@ -457,14 +460,12 @@ function AccountTemplatesPanel({
 }
 
 function JobConfigTemplateEditor({
-  variablesDirty,
   editing,
-  accountVariableNames: savedVariableNames,
+  accountVariableNames,
   saving,
   onOpenChange,
   onSave
 }: {
-  variablesDirty?: boolean;
   editing: Editing;
   accountVariableNames: string[];
   saving: boolean;
@@ -482,9 +483,6 @@ function JobConfigTemplateEditor({
   const [payloadTemplate, setPayloadTemplate] = useState(initial.payloadTemplate);
   const [customVariables, setCustomVariables] = useState<TemplateVariableDefinition[]>(initial.customVariables);
   const [defaultResourceTemplateId, setDefaultResourceTemplateId] = useState(initial.defaultResourceTemplateId);
-  const [resetSnapshot, setResetSnapshot] = useState(initial);
-  const [variableImport, setVariableImport] = useState<AccountVariableImport>();
-  const accountVariableNames = [...new Set([...savedVariableNames, ...Object.keys(variableImport?.variables ?? {})])];
   const [variableEditorKey, setVariableEditorKey] = useState(0);
   const knownVariableNamesKey = [...customVariables.map((variable) => variable.name.trim()), ...accountVariableNames]
     .filter(Boolean)
@@ -507,48 +505,30 @@ function JobConfigTemplateEditor({
   const [width, setWidth] = useState(364);
   const [showVariables, setShowVariables] = useState(true);
   const dirty =
-    Boolean(variableImport) ||
     JSON.stringify(createEditorSnapshot({ name, description, scope, payloadTemplate, customVariables, defaultResourceTemplateId })) !==
       JSON.stringify(initial);
   useWorkspaceDraft(dirty);
   const referenced = useMemo(() => new Set(scanTemplateVariables(payloadTemplate).map((item) => item.name)), [payloadTemplate]);
   const unknown = [...referenced].filter((key) => !knownVariables.includes(key));
-  const valid = useMemo(() => {
-    try {
-      JSON.parse(payloadTemplate);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [payloadTemplate]);
+  const [preview, setPreview] = useState(false);
+  const [starter, setStarter] = useState<Starter>("PySpark");
+  const [help, setHelp] = useState(false);
+  const [cursor, setCursor] = useState({ field: "", line: 1, column: 1 });
+  const [testValues, setTestValues] = useState<TemplateResolveContext["customVariables"]>();
+  const [clusterId, setClusterId] = useState<string>();
+  const checks = useMemo(() => checkTemplate(payloadTemplate, customVariables, accountVariableNames),
+    [payloadTemplate, customVariables, accountVariableNames, t]);
+  const blocked = checks.issues.some(issue => issue.severity === "error");
+  const draft: JobConfigTemplate = {
+    scope, id: template?.id ?? "", name, description, payloadTemplate, customVariables, defaultResourceTemplateId,
+    builtIn: template?.builtIn ?? false, createdAt: template?.createdAt ?? now, updatedAt: now
+  };
   const cancel = () => {
     if (!dirty || window.confirm(t("Discard unsaved changes?"))) onOpenChange(false);
   };
   const save = () => {
-    if (saving) return;
-    try {
-      JSON.parse(payloadTemplate);
-    } catch {
-      toast.error("Payload JSON is invalid.");
-      return;
-    }
-    if (customVariables.some((variable) => !variable.name.trim())) {
-      toast.error("Each variable needs a name.");
-      return;
-    }
-    void onSave({
-      variableImport,
-      scope,
-      id: template?.id ?? crypto.randomUUID(),
-      name,
-      description,
-      payloadTemplate,
-      customVariables,
-      defaultResourceTemplateId,
-      builtIn: template?.builtIn ?? false,
-      createdAt: template?.createdAt ?? now,
-      updatedAt: now
-    });
+    if (saving || blocked || !name.trim()) return;
+    void onSave({ ...draft, id: template?.id ?? crypto.randomUUID() });
   };
   const insert = (key: string) => {
     const view = editor.current;
@@ -586,16 +566,22 @@ function JobConfigTemplateEditor({
         <span className="text-muted-foreground">/</span>
         <h1 className="truncate text-sm font-semibold">{name || title}</h1>
         {dirty && <span className="shrink-0 text-xs text-muted-foreground">· {t("Unsaved")}</span>}
-        <Button variant="outline" size="sm" className="ml-auto" onClick={cancel}>
+        <Tabs className="ml-auto" value={preview ? "preview" : "json"} onValueChange={value => setPreview(value === "preview")}>
+          <TabsList className="h-9">
+            <TabsTrigger className="h-7 text-table" value="json">{t("Template JSON")}</TabsTrigger>
+            <TabsTrigger className="h-7 text-table" value="preview" disabled={blocked}>{t("Rendered preview")}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Button variant="outline" size="sm" onClick={cancel}>
           {t("Cancel")}
         </Button>
-        <Button size="sm" disabled={saving} title={formatModShortcut("S")} onClick={save}>
+        <Button size="sm" disabled={saving || blocked || !name.trim()} title={formatModShortcut("S")} onClick={save}>
           {t("Save")}
         </Button>
       </div>
       <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] [&_button[role=combobox]>span]:truncate items-end gap-4 rounded-xl border bg-card p-4">
         <Field label={t("Name")}>
-          <Input value={name} onChange={(event) => setName(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
+          <Input required aria-label={t("Name")} placeholder={t("Template name")} value={name} onChange={(event) => setName(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
         </Field>
         <Field label={t("Description")}>
           <Input value={description} onChange={(event) => setDescription(event.target.value)} {...TEMPLATE_EDITOR_TEXT_INPUT_PROPS} />
@@ -628,15 +614,25 @@ function JobConfigTemplateEditor({
           </div>
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1">
+      {preview && <TemplatePreview template={draft} values={testValues} onChange={setTestValues} clusterId={clusterId} selectCluster={setClusterId} />}
+      <div hidden={preview} className={preview ? "hidden" : "flex min-h-0 flex-1"}>
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-3 py-2">
-            <Label title={t('Type "${" to see available variables.')}>{t("Payload JSON")}</Label>
+            {template ? <Label>{t("Payload JSON")}</Label> : (
+              <Select value={starter} onValueChange={(kind: Starter) => {
+                if (payloadTemplate !== defaultExamplePayload(starter) && !window.confirm(t("Replace the current JSON with this starter?"))) return;
+                setStarter(kind);
+                setPayloadTemplate(defaultExamplePayload(kind));
+              }}>
+                <SelectTrigger className="h-8 w-fit gap-2 text-table" aria-label={t("Starter")}><SelectValue /></SelectTrigger>
+                <SelectContent>{starters.map(kind => <SelectItem key={kind} value={kind}>{t(kind)}</SelectItem>)}</SelectContent>
+              </Select>
+            )}
             <div className="flex flex-wrap items-center gap-1 [&_button:not([role=checkbox])]:h-8 [&_button:not([role=checkbox])]:px-2 [&_button]:text-table [&_svg]:size-3.5">
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={!valid}
+                disabled={!checks.format}
                 onClick={() => setPayloadTemplate(JSON.stringify(JSON.parse(payloadTemplate), null, 2))}
               >
                 <Braces />
@@ -651,26 +647,16 @@ function JobConfigTemplateEditor({
                     t("Reset will overwrite all current settings with the initial template state. Continue?")
                   );
                   if (!confirmed) return;
-                  applyEditorSnapshot(resetSnapshot);
+                  applyEditorSnapshot(initial);
+                  setStarter("PySpark");
+                  setTestValues(undefined);
+                  setClusterId(undefined);
                   setVariableEditorKey((key) => key + 1);
                 }}
               >
                 <RotateCcw data-icon="inline-start" />
                 {t("Reset")}
               </Button>
-              <TemplateImportButton
-                editor
-                disabled={saving}
-                variablesDirty={variablesDirty}
-                onImport={(imported, plan) => {
-                  const snapshot = createEditorSnapshot({ ...imported, scope });
-                  applyEditorSnapshot(snapshot);
-                  setResetSnapshot(snapshot);
-                  setVariableImport(plan);
-                  setVariableEditorKey((key) => key + 1);
-                  toast.success(t("Template JSON imported into editor."));
-                }}
-              />
               <Button
                 size="icon"
                 variant="ghost"
@@ -682,69 +668,70 @@ function JobConfigTemplateEditor({
               </Button>
             </div>
           </div>
-          {variableImport && (
-            <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1 text-xs">
-              <span>
-                {t("Saving will import {count} account variables.", { count: Object.keys(variableImport.variables).length })}
-              </span>
-              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setVariableImport(undefined)}>
-                {t("Skip variables")}
-              </Button>
-            </div>
-          )}
           <div className="min-h-0 flex-1">
             <JsonTemplateEditor
               editorRef={editor}
               value={payloadTemplate}
               onChange={setPayloadTemplate}
               knownVariables={knownVariables}
+              issues={checks.issues}
+              variableDetail={key => {
+                if (accountVariableNames.includes(key)) return t("Account Variables") + " · string";
+                const variable = customVariables.find(item => item.name === key);
+                return variable ? t("Custom Variables") + " · " + variable.type : t("Built-in variables") + " · string";
+              }}
+              onCursor={(field, line, column) => setCursor({ field, line, column })}
               fillHeight
               className="rounded-none border-0"
             />
           </div>
-          <div className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-            <span className={valid ? "text-job-success" : "text-destructive"}>{valid ? t("Valid JSON") : t("Invalid JSON.")}</span>
-            <span>
-              {formatModShortcut("S")} {t("Save")}
-            </span>
-          </div>
+          <TemplateDiagnostics issues={checks.issues} editor={editor} line={cursor.line} column={cursor.column} />
         </div>
         {showVariables && <ColumnDivider width={width} min={330} max={520} onChange={setWidth} />}
         <div
           hidden={!showVariables}
-          className="shrink-0 space-y-3 overflow-auto rounded-xl border bg-card p-3"
+          className="workspace-scroll shrink-0 space-y-3 overflow-auto rounded-xl border bg-card p-3"
           style={{ width: `min(${width}px, 48%)` }}
         >
-          <VariableEditor
-            key={variableEditorKey}
-            variables={customVariables}
-            onChange={setCustomVariables}
-            unknown={unknown}
-            referenced={referenced}
-            onInsert={insert}
-          />
-          {referenceGroups.map(
-            ({ title: label, names }) =>
-              names.length > 0 && (
-                <details key={label} className="border-t pt-2 text-table">
-                  <summary className="cursor-pointer py-1 font-medium">
-                    {label} · {names.length}
-                  </summary>
-                  {names.map((key) => (
-                    <Button
-                      key={key}
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 w-full justify-between font-mono text-xs"
-                      onClick={() => insert(key)}
-                    >
-                      {key}
-                      <CornerDownLeft className="size-3.5" />
-                    </Button>
-                  ))}
-                </details>
-              )
-          )}
+          <Tabs value={help ? "help" : "variables"} onValueChange={value => setHelp(value === "help")}>
+            <TabsList className="h-9 w-full">
+              <TabsTrigger value="variables" className="h-7 flex-1 text-table">{t("Variables")}</TabsTrigger>
+              <TabsTrigger value="help" className="h-7 flex-1 text-table">{t("Field help")}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          {help && <FieldHelp field={cursor.field} />}
+          <div hidden={help} className="space-y-3">
+            <VariableEditor
+              key={variableEditorKey}
+              variables={customVariables}
+              onChange={next => { setCustomVariables(next); setTestValues(undefined); }}
+              unknown={unknown}
+              referenced={referenced}
+              onInsert={insert}
+            />
+            {referenceGroups.map(
+              ({ title: label, names }) =>
+                names.length > 0 && (
+                  <details key={label} className="border-t pt-2 text-table">
+                    <summary className="cursor-pointer py-1 font-medium">
+                      {label} · {names.length}
+                    </summary>
+                    {names.map((key) => (
+                      <Button
+                        key={key}
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 w-full justify-between font-mono text-xs"
+                        onClick={() => insert(key)}
+                      >
+                        {key}
+                        <CornerDownLeft className="size-3.5" />
+                      </Button>
+                    ))}
+                  </details>
+                )
+            )}
+          </div>
         </div>
       </div>
     </section>

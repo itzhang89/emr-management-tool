@@ -1,10 +1,12 @@
-import { foldGutter, foldKeymap, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
+import { emrCompletions, enclosingField } from "@/services/emrFields";
+import type { TemplateIssue } from "@/services/emrTemplateChecks";
+import { syntaxTree, foldGutter, foldKeymap, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
 import { autocompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { json, jsonParseLinter } from "@codemirror/lang-json";
-import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
+import { setDiagnostics, linter, lintGutter, type Diagnostic } from "@codemirror/lint";
 import { Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, tooltips, ViewPlugin } from "@codemirror/view";
 import { useEffect, useMemo, useRef, type JSX } from "react";
@@ -107,7 +109,7 @@ const fillHeightTheme = EditorView.theme({
 
 const noVariables: string[] = [];
 
-function createVariableExtensions(getKnown: () => string[]): Extension {
+function createVariableExtensions(getKnown: () => string[], emr: boolean, detail: (key: string) => string | undefined): Extension {
   const templateVariableDecoration = Decoration.mark({ class: "cm-template-variable" });
   const templateVariableHighlights = ViewPlugin.fromClass(
     class {
@@ -137,7 +139,7 @@ function createVariableExtensions(getKnown: () => string[]): Extension {
   );
 
   return [
-    linter((view) =>
+    emr ? [] : linter((view) =>
       diagnoseUnknownTemplateVariables(view.state.doc.toString(), getKnown()).map(
         (issue): Diagnostic => ({
           from: issue.from,
@@ -150,7 +152,7 @@ function createVariableExtensions(getKnown: () => string[]): Extension {
     templateVariableHighlights,
     autocompletion({
       activateOnTyping: true,
-      override: [createTemplateVariableCompletion(getKnown)]
+      override: [createTemplateVariableCompletion(getKnown, detail), ...(emr ? [emrCompletions] : [])]
     })
   ];
 }
@@ -160,6 +162,7 @@ export function JsonTemplateEditor({
   editorRef,
   onChange,
   knownVariables = noVariables,
+  issues, variableDetail, onCursor,
   className,
   readOnly = false,
   enableTemplateVariables = true,
@@ -169,6 +172,9 @@ export function JsonTemplateEditor({
   editorRef?: React.RefObject<EditorView | null>;
   onChange: (value: string) => void;
   knownVariables?: string[];
+  issues?: TemplateIssue[];
+  variableDetail?: (key: string) => string | undefined;
+  onCursor?: (field: string, line: number, column: number) => void;
   className?: string;
   readOnly?: boolean;
   enableTemplateVariables?: boolean;
@@ -182,6 +188,11 @@ export function JsonTemplateEditor({
   const onChangeRef = useRef(onChange);
   const knownRef = useRef(knownVariables);
 
+  const emr = issues !== undefined;
+  const detailRef = useRef(variableDetail);
+  const cursorRef = useRef(onCursor);
+  detailRef.current = variableDetail;
+  cursorRef.current = onCursor;
   onChangeRef.current = onChange;
   knownRef.current = knownVariables;
 
@@ -204,6 +215,11 @@ export function JsonTemplateEditor({
     }
 
     const updateListener = EditorView.updateListener.of((update) => {
+      if (cursorRef.current && (update.selectionSet || update.docChanged)) {
+        const pos = update.state.selection.main.head;
+        const line = update.state.doc.lineAt(pos);
+        cursorRef.current(enclosingField(syntaxTree(update.state).resolveInner(pos, -1), update.state.doc.toString()), line.number, pos - line.from + 1);
+      }
       if (update.docChanged && !syncing.current && !update.state.readOnly) {
         onChangeRef.current(update.state.doc.toString());
       }
@@ -219,7 +235,7 @@ export function JsonTemplateEditor({
       keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       json(),
-      linter(jsonParseLinter()),
+      emr ? [] : linter(jsonParseLinter()),
       lintGutter(),
       tooltips(tooltipHost ? {
         parent: tooltipHost,
@@ -229,7 +245,7 @@ export function JsonTemplateEditor({
       editorTheme,
       ...(fillHeight ? [fillHeightTheme] : []),
       compartments.variables.of(
-        enableTemplateVariables ? createVariableExtensions(() => knownRef.current) : []
+        enableTemplateVariables ? createVariableExtensions(() => knownRef.current, emr, key => detailRef.current?.(key)) : []
       ),
       compartments.readOnly.of(EditorState.readOnly.of(readOnly)),
       updateListener
@@ -248,7 +264,7 @@ export function JsonTemplateEditor({
       tooltipHost?.remove();
       viewRef.current = null;
     };
-  }, [compartments, editorRef, fillHeight]);
+  }, [compartments, editorRef, fillHeight, emr]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -264,14 +280,25 @@ export function JsonTemplateEditor({
 
   useEffect(() => {
     const view = viewRef.current;
+    if (!view || !issues || view.state.doc.toString() !== value) return;
+    view.dispatch(setDiagnostics(view.state, issues.map(({ fix, ...issue }) => ({
+      ...issue,
+      actions: fix ? [{ name: t(fix.insert === undefined ? "Remove field" : "Apply fix"), apply(target) {
+        if (target.state.doc.toString() === value) target.dispatch({ changes: fix, userEvent: "input.complete" });
+      } }] : undefined
+    }))));
+  }, [issues, value, t]);
+
+  useEffect(() => {
+    const view = viewRef.current;
     if (view) {
       view.dispatch({
         effects: compartments.variables.reconfigure(
-          enableTemplateVariables ? createVariableExtensions(() => knownRef.current) : []
+          enableTemplateVariables ? createVariableExtensions(() => knownRef.current, emr, key => detailRef.current?.(key)) : []
         )
       });
     }
-  }, [knownVariables, compartments, enableTemplateVariables]);
+  }, [knownVariables, compartments, enableTemplateVariables, emr]);
 
   useEffect(() => {
     const view = viewRef.current;

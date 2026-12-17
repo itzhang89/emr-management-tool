@@ -103,12 +103,10 @@ export function TemplateExportDialog({ template, onClose }: { template: JobConfi
 type ImportChoice = { payload: JobConfigTemplateExport; plan: AccountVariableImport };
 
 export function TemplateImportButton({
-  editor,
   disabled,
   variablesDirty,
   onImport
 }: {
-  editor?: boolean;
   disabled?: boolean;
   variablesDirty?: boolean;
   onImport: (payload: JobConfigTemplateExport, variableImport?: AccountVariableImport) => Promise<void> | void;
@@ -163,7 +161,7 @@ export function TemplateImportButton({
       </Label>
       <Button type="button" size="sm" variant="outline" disabled={busy || disabled} onClick={read}>
         <Upload data-icon="inline-start" />
-        {editor ? t("Import JSON") : t("Import")}
+        {t("Import")}
       </Button>
       {choice && (
         <Dialog
@@ -183,8 +181,7 @@ export function TemplateImportButton({
             </DialogHeader>
             <VariableNames names={Object.keys(choice.plan.expected)} />
             <p className="text-table text-muted-foreground">
-              {t("Keeping local values still imports the template and new variables.")}{" "}
-              {editor && t("Variables are applied when you save the template.")}
+              {t("Keeping local values still imports the template and new variables.")}
             </p>
             <DialogFooter>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setChoice(undefined)}>

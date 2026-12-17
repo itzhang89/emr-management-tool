@@ -131,15 +131,20 @@ export function replaceTemplateVariables(
   });
 }
 
+export function jobNameError(name: string) {
+  if (!name?.trim()) return "Job name is required.";
+  if (name.length > 64) return "Job name must be 64 characters or fewer.";
+  if (!EMR_JOB_NAME_PATTERN.test(name)) return EMR_JOB_NAME_MESSAGE;
+}
+
 export function validateSubmitPayload(
   payload: ResolvedJobPayload,
   customVariables: TemplateVariableDefinition[] = [],
   customVariableValues: Record<string, string | number | boolean | string[]> = {}
 ): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
-  if (!payload.name?.trim()) errors.push("Job name is required.");
-  if (payload.name && payload.name.length > 64) errors.push("Job name must be 64 characters or fewer.");
-  if (payload.name && !EMR_JOB_NAME_PATTERN.test(payload.name)) errors.push(EMR_JOB_NAME_MESSAGE);
+  const nameError = jobNameError(payload.name);
+  if (nameError) errors.push(nameError);
   if (!payload.virtualClusterId?.trim()) errors.push("Virtual cluster is required.");
   if (!payload.executionRoleArn?.trim()) errors.push("Execution role ARN is required.");
   if (!payload.releaseLabel?.trim()) errors.push("Release label is required.");

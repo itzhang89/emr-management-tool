@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { saveTextFile } from "@/services/fileDownload";
 import { ApplicationConfigTemplatesPage } from "@/pages/ApplicationConfigTemplatesPage";
+import { defaultExamplePayload } from "@/services/jobConfigExamples";
 import type { JobConfigTemplate } from "@/types/domain";
 
 const { createTemplate, importTemplate, updateTemplate, setTemplateScope, listTemplates, deleteTemplate, openTextFile, toastError } = vi.hoisted(() => ({
@@ -21,6 +22,7 @@ const { createTemplate, importTemplate, updateTemplate, setTemplateScope, listTe
 }));
 
 vi.mock("@/hooks/useJobConfigTemplates", () => ({
+  useSubmitUser: () => ({ data: "test-user" }),
   useJobConfigTemplates: () => ({ data: listTemplates() }),
   useCreateJobConfigTemplate: () => ({ mutateAsync: createTemplate, isPending: false }),
   useImportJobConfigTemplate: () => ({ mutateAsync: importTemplate, isPending: false }),
@@ -40,6 +42,15 @@ vi.mock("@/hooks/useTemplates", () => ({
     data: {
       resourceTemplates: [{ id: "tiny", name: "Tiny", resources: {}, builtIn: true, createdAt: "", updatedAt: "" }]
     }
+  })
+}));
+
+vi.mock("@/hooks/useClusterSelection", () => ({
+  useClusterSelection: () => ({
+    account: { id: "active-account", name: "Test account", ssoAccountId: "123456789012" },
+    query: {},
+    current: { id: "vc1", name: "Cluster A" },
+    running: [{ id: "vc1", name: "Cluster A" }]
   })
 }));
 
@@ -64,7 +75,7 @@ const example: JobConfigTemplate = {
   id: "daily-etl",
   name: "example",
   description: "Starter template",
-  payloadTemplate: "{}",
+  payloadTemplate: defaultExamplePayload(),
   customVariables: [{ name: "ENV", type: "enum", options: ["dev", "prod"] }],
   defaultResourceTemplateId: "tiny",
   builtIn: true,
@@ -115,11 +126,80 @@ describe("ApplicationConfigTemplatesPage", () => {
     await user.click(screen.getByRole("button", { name: "Edit example" }));
     const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
     if (!view) throw new Error("Missing editor");
-    act(() => view.dispatch({ changes: { from: 0, to: 2, insert: '{"name":""}' }, selection: { anchor: 9 } }));
+    const start = view.state.doc.toString().indexOf("$");
+    act(() => view.dispatch({ selection: { anchor: start, head: start + "${template_name}".length } }));
     await user.click(screen.getByRole("button", { name: "Insert ENV" }));
-    expect(view.state.doc.toString()).toBe('{"name":"${ENV}"}');
+    const expected = defaultExamplePayload().replace("${template_name}", "${ENV}");
+    expect(view.state.doc.toString()).toBe(expected);
     await user.keyboard("{Meta>}s{/Meta}");
-    expect(updateTemplate).toHaveBeenCalledWith(expect.objectContaining({ payloadTemplate: '{"name":"${ENV}"}' }));
+    expect(updateTemplate).toHaveBeenCalledWith(expect.objectContaining({ payloadTemplate: expected }));
+  });
+
+  it("blocks both save paths for invalid fields and lets users fix and undo without losing edits", async () => {
+    const user = userEvent.setup();
+    listTemplates.mockReturnValue([{ ...example, payloadTemplate: defaultExamplePayload().replace("releaseLabel", "ReleaseLabel") }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(updateTemplate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /Errors/ }));
+    await user.click(screen.getByRole("button", { name: "Apply fix" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("renders the unsaved draft with temporary values and keeps the source editor mounted", async () => {
+    const user = userEvent.setup();
+    listTemplates.mockReturnValue([{
+      ...example,
+      payloadTemplate: defaultExamplePayload().replaceAll("${region}", "${ACCOUNT_BUCKET}").replace("${executionRoleArn}", "job-role")
+        .replace("job.py", "${file}.py"),
+      customVariables: [{ name: "file", type: "text", defaultValue: "daily" }]
+    }]);
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    const source = document.querySelector(".cm-editor");
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "-draft");
+    await user.click(screen.getByRole("tab", { name: "Rendered preview" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Local validation passed");
+    expect(screen.getByRole("textbox", { name: "Payload JSON" })).toHaveTextContent("example-draft-test-user");
+    await user.type(screen.getByRole("textbox", { name: "file" }), "2");
+    expect(screen.getByRole("textbox", { name: "Payload JSON" })).toHaveTextContent("daily2.py");
+    await user.click(screen.getByRole("button", { name: "Copy JSON" }));
+    const payload = JSON.parse(await navigator.clipboard.readText());
+    expect(payload.virtualClusterId).toBe("vc1");
+    expect(payload.jobDriver.sparkSubmitJobDriver.entryPoint).toContain("daily2.py");
+    expect(payload.accountId).toBeUndefined();
+    await user.click(screen.getByRole("tab", { name: "Template JSON" }));
+    expect(document.querySelector(".cm-editor")).toBe(source);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateTemplate.mock.calls[0][0].customVariables[0].defaultValue).toBe("daily");
+  });
+
+  it("keeps missing account variables non-blocking for save and prevents copying incomplete previews", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "network-test");
+    await user.click(screen.getByRole("tab", { name: "Rendered preview" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Missing variable · region");
+    expect(screen.getByRole("button", { name: "Copy JSON" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("switches starters and follows the cursor in field help", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.click(screen.getByRole("combobox", { name: "Starter" }));
+    await user.click(screen.getByRole("option", { name: "Spark JAR" }));
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(view.state.doc.toString()).toContain("--class");
+    await user.click(screen.getByRole("tab", { name: "Field help" }));
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf("entryPoint") + 1 } }));
+    expect(screen.getByText("S3 URI of a Python script or JAR.")).toBeInTheDocument();
   });
 
   it.each([false, true])("exports account variables only on opt-in (%s)", async include => {
@@ -166,16 +246,13 @@ describe("ApplicationConfigTemplatesPage", () => {
     }
   });
 
-  it("stages imported variables in the editor until save", async () => {
+  it.each(["New template", "Edit example"])("keeps imports out of the %s editor", async (name) => {
     const user = userEvent.setup();
     renderPage();
-    openTextFile.mockResolvedValueOnce(JSON.stringify({ ...example, accountVariables: { NEW: "hello" } }));
-    await user.click(screen.getByRole("button", { name: "New template" }));
-    await user.click(screen.getByRole("button", { name: "Import JSON" }));
-    expect(createTemplate).not.toHaveBeenCalled();
-    expect(screen.getByText(/Saving will import 1/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(createTemplate.mock.calls[0][0].variableImport.variables.NEW.value).toBe("hello");
+    await user.click(screen.getByRole("button", { name }));
+    const editor = within(screen.getByRole("region", { name: /application config template/i }));
+    expect(editor.queryByRole("checkbox", { name: "Import account variables" })).not.toBeInTheDocument();
+    expect(editor.queryByRole("button", { name: /Import/ })).not.toBeInTheDocument();
   });
 
   it("passes the original name to the import mutation for conflict resolution", async () => {
@@ -262,6 +339,7 @@ describe("ApplicationConfigTemplatesPage", () => {
     renderPage();
 
     await user.click(screen.getByRole("button", { name: "New template" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "sample");
     const share = screen.getByRole("switch", { name: "Share with all accounts" });
     expect(share).not.toBeChecked();
     await user.click(share);
@@ -315,9 +393,9 @@ describe("ApplicationConfigTemplatesPage", () => {
     });
 
     const options = await within(dialog).findByRole("listbox");
-    expect(within(options).getByRole("option", { name: "AWS_REGION" })).toBeInTheDocument();
-    expect(within(options).getByRole("option", { name: "ACCOUNT_BUCKET" })).toBeInTheDocument();
-    expect(within(options).getByRole("option", { name: "DRAFT_KEY" })).toBeInTheDocument();
+    expect(within(options).getByRole("option", { name: /^AWS_REGION/ })).toBeInTheDocument();
+    expect(within(options).getByRole("option", { name: /^ACCOUNT_BUCKET/ })).toBeInTheDocument();
+    expect(within(options).getByRole("option", { name: /^DRAFT_KEY/ })).toBeInTheDocument();
     expect(within(options).queryByRole("option", { name: "VAR_1" })).not.toBeInTheDocument();
 
     await user.keyboard("{Escape}");
@@ -331,8 +409,8 @@ describe("ApplicationConfigTemplatesPage", () => {
         userEvent: "input.type"
       });
     });
-    const accountVariable = await within(dialog).findByRole("option", { name: "ACCOUNT_BUCKET" });
-    expect(within(dialog).queryByRole("option", { name: "DRAFT_KEY" })).not.toBeInTheDocument();
+    const accountVariable = await within(dialog).findByRole("option", { name: /^ACCOUNT_BUCKET/ });
+    expect(within(dialog).queryByRole("option", { name: /^DRAFT_KEY/ })).not.toBeInTheDocument();
     await user.click(accountVariable);
     expect(dialog).toBeInTheDocument();
     expect(view.state.doc.toString()).toBe('{"name":"${ACCOUNT_BUCKET}"}');
@@ -356,29 +434,20 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(variableNameInputs[1]?.value).toBe("VAR_1");
   });
 
-  it("resets the editor to the first imported JSON snapshot after confirmation", async () => {
+  it("resets the editor to the original template after confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    openTextFile.mockResolvedValue(
-      JSON.stringify({
-        name: "Imported Template",
-        description: "Imported description",
-        payloadTemplate: "{\"name\":\"imported\"}",
-        customVariables: [{ name: "DATE", type: "date", description: "Business date" }],
-        defaultResourceTemplateId: "tiny"
-      })
-    );
+    listTemplates.mockReturnValue([{ ...example, customVariables: [{ name: "DATE", type: "date", description: "Business date" }] }]);
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByRole("button", { name: /Template/i }));
-    await user.click(screen.getByRole("button", { name: /Import JSON/i }));
-    const nameInput = screen.getByDisplayValue("Imported Template");
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
+    const nameInput = screen.getByDisplayValue("example");
     await user.clear(nameInput);
     await user.type(nameInput, "Changed Template");
     await user.click(screen.getByRole("button", { name: /Reset/i }));
 
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("overwrite all current settings"));
-    expect(screen.getByDisplayValue("Imported Template")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("example")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Edit DATE description/i }));
     expect(screen.getByDisplayValue("Business date")).toBeInTheDocument();
   });
@@ -423,18 +492,11 @@ describe("ApplicationConfigTemplatesPage", () => {
   });
 
   it("shows boolean output format options for boolean variables", async () => {
-    openTextFile.mockResolvedValue(
-      JSON.stringify({
-        name: "Bool Template",
-        payloadTemplate: "{\"name\":\"bool\"}",
-        customVariables: [{ name: "enabled", type: "boolean", defaultValue: false, format: "numeric" }]
-      })
-    );
+    listTemplates.mockReturnValue([{ ...example, customVariables: [{ name: "enabled", type: "boolean", defaultValue: false, format: "numeric" }] }]);
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByRole("button", { name: /Template/i }));
-    await user.click(screen.getByRole("button", { name: /Import JSON/i }));
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
 
     expect(screen.getByText("1 / 0")).toBeInTheDocument();
     expect(
@@ -444,18 +506,11 @@ describe("ApplicationConfigTemplatesPage", () => {
   });
 
   it("shows enum display format options for enum variables", async () => {
-    openTextFile.mockResolvedValue(
-      JSON.stringify({
-        name: "Enum Template",
-        payloadTemplate: "{\"name\":\"enum\"}",
-        customVariables: [{ name: "ENV", type: "enum", options: ["dev", "prod"], format: "combobox" }]
-      })
-    );
+    listTemplates.mockReturnValue([{ ...example, customVariables: [{ name: "ENV", type: "enum", options: ["dev", "prod"], format: "combobox" }] }]);
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByRole("button", { name: /Template/i }));
-    await user.click(screen.getByRole("button", { name: /Import JSON/i }));
+    await user.click(screen.getByRole("button", { name: "Edit example" }));
 
     expect(screen.getByText("combobox")).toBeInTheDocument();
   });

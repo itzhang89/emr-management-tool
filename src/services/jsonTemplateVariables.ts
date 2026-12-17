@@ -51,12 +51,13 @@ export function diagnoseUnknownTemplateVariables(
     }));
 }
 
-export function createTemplateVariableCompletion(getKnown: () => string[]): CompletionSource {
+export function createTemplateVariableCompletion(getKnown: () => string[], detail?: (name: string) => string | undefined): CompletionSource {
   return (context) => {
     const before = context.matchBefore(/\$\{\w*$/);
     if (!before) return null;
     const options: Completion[] = getKnown().map((name) => ({
       label: name,
+      detail: detail?.(name),
       type: "variable",
       apply(view, completion, from, to) {
         const line = view.state.doc.lineAt(to);

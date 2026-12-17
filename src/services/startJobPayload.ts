@@ -40,7 +40,7 @@ const monitoring = z.strictObject({
 });
 
 // Only expose fields that the Rust StartJobRun builder actually forwards.
-const startJobPayload = z.strictObject({
+export const startJobPayload = z.strictObject({
   name: z.string(),
   virtualClusterId: z.string(),
   executionRoleArn: z.string(),
