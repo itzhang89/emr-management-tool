@@ -581,6 +581,7 @@ mod tests {
     /// attached, which only the first call of a step ever has.
     fn call(tool: &str, signature: Option<&str>) -> ChatToolCall {
         ChatToolCall {
+            audit_id: None,
             call_id: format!("c-{tool}"),
             tool: tool.to_string(),
             args: json!({}),
@@ -827,6 +828,7 @@ mod tests {
             &[Turn::Assistant {
                 text: Some("checking".to_string()),
                 tool_calls: vec![ChatToolCall {
+                    audit_id: None,
                     call_id: "c-1".to_string(),
                     tool: "find_job".to_string(),
                     args: json!({"jobId": "abc"}),

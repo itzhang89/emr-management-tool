@@ -1097,12 +1097,6 @@ pub struct McpAuditEntry {
     pub model_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct McpAuditQuery {
-    pub limit: Option<usize>,
-}
-
 // --- LLM provider configuration -------------------------------------------
 // Two levels: provider → model. A provider is one place to send requests —
 // protocol, address, API keys, custom headers — and its models hang directly off
@@ -1552,6 +1546,8 @@ impl ChatRole {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatToolCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_id: Option<String>,
     pub call_id: String,
     pub tool: String,
     pub args: serde_json::Value,

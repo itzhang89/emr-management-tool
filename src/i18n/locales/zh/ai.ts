@@ -6,6 +6,18 @@ import type { TranslationDictionary } from "@/i18n/types";
  * Settings page. Keys are the exact English source text.
  */
 const ai: TranslationDictionary = {
+  "Call details": "调用详情",
+  "Audit entry unavailable": "找不到该审计记录，可能已过期。",
+  "External MCP": "外部 MCP",
+  "Call ID": "调用 ID",
+  "↑↓ Switch entries": "↑↓ 切换记录",
+  "{count} new calls": "有 {count} 条新记录",
+  "All tools": "全部工具",
+  "All sources": "全部来源",
+  "Tool, model, error or ID": "搜索工具、模型、错误或 ID",
+  "No calls match these filters.": "当前筛选条件下没有调用记录。",
+  "↑↓ Select · Enter Details": "↑↓ 选择 · Enter 查看详情",
+  "Page size": "每页条数",
   "More": "更多",
   "Local data": "本地数据",
   "Data management": "数据管理",
@@ -165,7 +177,7 @@ const ai: TranslationDictionary = {
   "Ask why a job failed — paste its job id": "粘贴作业 ID，询问其失败原因",
   "Asking the provider what models it offers...": "正在询问提供商提供哪些模型...",
   Assistant: "助手",
-  Audit: "审计",
+  Audit: "调用审计",
   "Available tools": "可用工具",
   "Avatar colour": "头像颜色",
   "Awaiting a pattern to preview.": "等待输入模式以预览。",
@@ -374,7 +386,7 @@ const ai: TranslationDictionary = {
   "Preview masking": "预览脱敏效果",
   Protocol: "协议",
   "Provider / Model": "提供商 / 模型",
-  Providers: "提供商",
+  Providers: "AI 提供商",
   "Question updated and answered again": "问题已更新并重新回答",
   "Reasoning": "推理",
   "Recorded for reference. Requests are not yet trimmed to these.":

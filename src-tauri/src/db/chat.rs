@@ -1800,6 +1800,7 @@ mod tests {
 
         user_message(&pool, &session_id, "why did it fail?").await;
         let calls = [ChatToolCall {
+            audit_id: None,
             call_id: "c1".to_string(),
             tool: "find_job".to_string(),
             args: serde_json::json!({"jobId": "abc"}),
@@ -1910,6 +1911,7 @@ mod tests {
             &placeholder.id,
             Some("the driver ran out of memory"),
             &[ChatToolCall {
+                audit_id: None,
                 call_id: "c1".to_string(),
                 tool: "analyze_job_failure".to_string(),
                 args: serde_json::json!({}),

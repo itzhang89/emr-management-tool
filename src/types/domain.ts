@@ -1065,6 +1065,7 @@ export interface ChatSession {
 export type ChatRole = "user" | "assistant" | "tool" | "context_reset";
 
 export interface ChatToolCall {
+  auditId?: string | null;
   callId: string;
   tool: string;
   args: Record<string, unknown>;
@@ -1167,6 +1168,7 @@ export interface ChatDeltaEvent {
 
 /** Emitted twice per tool call: once at "start", once at "end". */
 export interface ChatToolEvent {
+  auditId?: string | null;
   sessionId: string;
   messageId: string;
   callId: string;

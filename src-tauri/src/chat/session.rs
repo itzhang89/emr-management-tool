@@ -40,6 +40,7 @@ pub struct DeltaEvent {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolEvent {
+    pub audit_id: Option<String>,
     pub session_id: String,
     pub message_id: String,
     pub call_id: String,
@@ -993,7 +994,8 @@ async fn run_tools(
         let args = match parse_tool_arguments(arguments) {
             Ok(args) => args,
             Err(message) => {
-                let call = ChatToolCall {
+                let mut call = ChatToolCall {
+                    audit_id: None,
                     call_id: call_id.clone(),
                     tool: tool.clone(),
                     args: serde_json::json!({"raw": arguments}),
@@ -1005,8 +1007,8 @@ async fn run_tools(
                     // carry its signature.
                     signature: signature.clone(),
                 };
+                call.audit_id = Some(audit_chat_call(provider_id, model_id, &call));
                 emit_tool_end(app, session_id, message_id, &call);
-                audit_chat_call(provider_id, model_id, &call);
                 executed.push(call);
                 continue;
             }
@@ -1016,6 +1018,7 @@ async fn run_tools(
             app,
             EVENT_TOOL,
             ToolEvent {
+                audit_id: None,
                 session_id: session_id.to_string(),
                 message_id: message_id.to_string(),
                 call_id: call_id.clone(),
@@ -1032,8 +1035,9 @@ async fn run_tools(
         let outcome = call_tool(app, in_process, tool, &args, cancel).await;
         let duration_ms = started.elapsed().as_millis() as i64;
 
-        let call = match outcome {
+        let mut call = match outcome {
             Ok(result) => ChatToolCall {
+                audit_id: None,
                 call_id: call_id.clone(),
                 tool: tool.clone(),
                 args,
@@ -1043,6 +1047,7 @@ async fn run_tools(
                 signature: signature.clone(),
             },
             Err(error) => ChatToolCall {
+                audit_id: None,
                 call_id: call_id.clone(),
                 tool: tool.clone(),
                 args,
@@ -1053,7 +1058,7 @@ async fn run_tools(
             },
         };
 
-        audit_chat_call(provider_id, model_id, &call);
+        call.audit_id = Some(audit_chat_call(provider_id, model_id, &call));
         emit_tool_end(app, session_id, message_id, &call);
         executed.push(call);
     }
@@ -1065,7 +1070,7 @@ async fn run_tools(
 /// that drove it. Written fire-and-forget through the shared MCP audit helper —
 /// the in-process `McpTools` server has auditing switched off, so nothing here
 /// is double-recorded. Tool-agnostic, so newly added tools are audited for free.
-fn audit_chat_call(provider_id: &str, model_id: &str, call: &ChatToolCall) {
+fn audit_chat_call(provider_id: &str, model_id: &str, call: &ChatToolCall) -> String {
     crate::mcp::audit::record(
         &call.tool,
         None,
@@ -1075,7 +1080,7 @@ fn audit_chat_call(provider_id: &str, model_id: &str, call: &ChatToolCall) {
         call.duration_ms.unwrap_or(0),
         Some(provider_id.to_string()),
         Some(model_id.to_string()),
-    );
+    )
 }
 
 fn emit_tool_end(app: &AppHandle, session_id: &str, message_id: &str, call: &ChatToolCall) {
@@ -1083,6 +1088,7 @@ fn emit_tool_end(app: &AppHandle, session_id: &str, message_id: &str, call: &Cha
         app,
         EVENT_TOOL,
         ToolEvent {
+            audit_id: call.audit_id.clone(),
             session_id: session_id.to_string(),
             message_id: message_id.to_string(),
             call_id: call.call_id.clone(),
@@ -1190,6 +1196,7 @@ mod tests {
 
     fn call(call_id: &str, result: Option<serde_json::Value>, error: Option<&str>) -> ChatToolCall {
         ChatToolCall {
+            audit_id: None,
             call_id: call_id.to_string(),
             tool: "find_job".to_string(),
             args: serde_json::json!({"jobId": "abc"}),

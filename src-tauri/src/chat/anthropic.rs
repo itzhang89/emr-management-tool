@@ -434,6 +434,7 @@ mod tests {
     #[test]
     fn tool_use_and_results_are_content_blocks() {
         let call = ChatToolCall {
+            audit_id: None,
             call_id: "toolu_1".to_string(),
             tool: "find_job".to_string(),
             args: json!({"jobId": "abc"}),

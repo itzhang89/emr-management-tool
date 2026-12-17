@@ -1,205 +1,432 @@
-import { useMemo, useState } from "react";
-import { format } from "date-fns";
-import { ChevronDown, LoaderCircle } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from "@/components/ui/table";
-import { cn } from "@/lib/utils";
+import { useState, useEffect, useRef } from "react";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { format, isToday } from "date-fns";
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Table, TableBody, TableRow, TableHeader, TableHead, TableCell } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsTrigger, TabsList, TabsContent } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
+import { RawJson } from "@/components/ui/RawJson";
+import { Choice } from "../Controls";
 import { useT } from "@/i18n";
-import { CopyJsonButton } from "@/components/ui/CopyJsonButton";
 import { formatDuration, formatJson } from "@/lib/format";
-import { useQuery } from "@tanstack/react-query";
+import { isImeComposing } from "@/lib/keyboardShortcut";
 import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { tauriClient } from "@/services/tauriClient";
-import type { LlmProvider, McpAuditEntry } from "@/types/domain";
 
-/**
- * One-line JSON for table cells. The cell itself truncates with CSS, so this
- * only caps the string to keep very large responses out of the DOM.
- */
-function inlineJson(value: unknown): string {
-  const text = JSON.stringify(value ?? {}) ?? "{}";
-  return text.length > 600 ? `${text.slice(0, 600)}…` : text;
+function stamp(value: string, full = false) {
+  const date = new Date(value);
+  return isNaN(+date)
+    ? value
+    : format(date, full ? "yyyy-MM-dd HH:mm:ss" : isToday(date) ? "HH:mm:ss" : "MM/dd HH:mm:ss");
 }
-
-/**
- * One label for "who called this tool". In-process Chat rows record the
- * provider + model that drove the call; external HTTP-agent rows have neither.
- * The provider is looked up by id so the row reads e.g. "Anthropic ·
- * claude-opus-4-8"; if a provider was deleted the id falls back to the model id
- * alone rather than a dangling reference.
- */
-function modelLabel(entry: McpAuditEntry, providersById: Map<string, LlmProvider>): string {
-  if (!entry.modelId) return "—";
-  const provider = entry.providerId ? providersById.get(entry.providerId) : undefined;
-  const name = provider?.name ?? "";
-  return name ? `${name} · ${entry.modelId}` : entry.modelId;
+function Status({ status }: { status: string }) {
+  const t = useT();
+  return status === "error" ? (
+    <span className="text-destructive">● {t("Error")}</span>
+  ) : (
+    <span className="text-emerald-700 dark:text-emerald-400">● {t("Success")}</span>
+  );
 }
-
-function AuditLogRow({
-  entry,
-  providersById
+export function AuditDrawer({
+  id,
+  onClose,
+  prev,
+  next
 }: {
-  entry: McpAuditEntry;
-  providersById: Map<string, LlmProvider>;
+  id: string;
+  onClose: () => void;
+  prev?: () => void;
+  next?: () => void;
 }) {
   const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  const isError = entry.status === "error" || Boolean(entry.error);
+  const detail = useQuery({
+    queryKey: ["audit-detail", id],
+    queryFn: () => tauriClient.auditDetail(id),
+    gcTime: 0,
+    retry: 1
+  });
+  const entry = detail.data;
+  const providers = useLlmProviders();
+  const copy = (raw: string) =>
+    navigator.clipboard.writeText(raw).then(
+      () => toast.success(t("Copied to clipboard")),
+      () => toast.error(t("Copy failed"))
+    );
   return (
-    <>
-      <TableRow
-        className="cursor-pointer hover:bg-muted/50"
-        onClick={() => setExpanded((value) => !value)}
-        aria-expanded={expanded}
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent
+        aria-describedby={undefined}
+        overlayClassName="bg-black/15"
+        className="inset-y-0 right-0 left-auto flex h-screen max-w-[560px] translate-x-0 translate-y-0 flex-col gap-3 rounded-none p-5"
+        onKeyDown={(e) => {
+          if (isImeComposing(e) || e.target instanceof HTMLInputElement) return;
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            (e.key === "ArrowUp" ? prev : next)?.();
+          }
+        }}
       >
-        <TableCell className="w-8 pr-0">
-          <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", expanded && "rotate-180")} />
-        </TableCell>
-        <TableCell className="whitespace-nowrap font-mono text-xs">
-          {format(new Date(entry.timestamp), "yyyy-MM-dd HH:mm:ss")}
-        </TableCell>
-        <TableCell>
-          {isError ? (
-            <Badge variant="destructive" className="text-xs">
-              {t("Error")}
-            </Badge>
-          ) : (
-            <Badge
-              variant="secondary"
-              className="bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-            >
-              {t("Success")}
-            </Badge>
+        <div className="flex items-center gap-2">
+          {(prev || next) && (
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7"
+                disabled={!prev}
+                aria-label={t("Previous")}
+                onClick={prev}
+              >
+                <ChevronLeft />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7"
+                disabled={!next}
+                aria-label={t("Next")}
+                onClick={next}
+              >
+                <ChevronRight />
+              </Button>
+            </>
           )}
-        </TableCell>
-        <TableCell className="truncate font-mono text-xs">{entry.tool}</TableCell>
-        <TableCell className="truncate font-mono text-xs text-muted-foreground">
-          {modelLabel(entry, providersById)}
-        </TableCell>
-        <TableCell className="truncate font-mono text-xs text-muted-foreground">
-          {entry.client || "—"}
-        </TableCell>
-        <TableCell className="truncate font-mono text-xs text-muted-foreground">
-          {inlineJson(entry.args)}
-        </TableCell>
-        <TableCell className="truncate font-mono text-xs text-muted-foreground">
-          {isError ? entry.error : inlineJson(entry.result)}
-        </TableCell>
-        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-          {formatDuration(entry.durationMs)}
-        </TableCell>
-      </TableRow>
-      {expanded && (
-        <TableRow className="hover:bg-muted/30">
-          <TableCell colSpan={9} className="bg-muted/30 py-3">
-            <div className="space-y-3">
-              {/* Responses dwarf the arguments, so split the width 1:4 rather
-                  than evenly. */}
-              <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,4fr)]">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex h-7 items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {t("Request arguments")}
-                    </p>
-                    <CopyJsonButton value={entry.args} label={t("Request arguments")} />
-                  </div>
-                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs">
-                    {formatJson(entry.args)}
-                  </pre>
-                </div>
-                <div className="min-w-0 space-y-1">
-                  <div className="flex h-7 items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {t("Response content")}
-                    </p>
-                    <CopyJsonButton value={entry.result} label={t("Response content")} />
-                  </div>
-                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs">
-                    {formatJson(entry.result)}
-                  </pre>
-                </div>
-              </div>
-              {entry.error && (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium text-destructive">{t("Error")}</p>
-                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-destructive/10 p-2 text-xs text-destructive">
-                    {entry.error}
-                  </pre>
-                </div>
-              )}
+          <DialogTitle className="text-sm">{t("Call details")}</DialogTitle>
+        </div>
+        {detail.isLoading ? (
+          t("Loading…")
+        ) : !entry ? (
+          <div className="text-sm">
+            {detail.isError ? String(detail.error) : t("Audit entry unavailable")}{" "}
+            <Button size="sm" onClick={() => detail.refetch()}>
+              {t("Retry")}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <h3 className="min-w-0 break-all font-mono text-base font-semibold">{entry.tool}</h3>
+              <Status status={entry.status} />
             </div>
-          </TableCell>
-        </TableRow>
-      )}
-    </>
+            <p className="text-xs text-muted-foreground">
+              {stamp(entry.timestamp, true)} · {formatDuration(entry.durationMs)}
+            </p>
+            {entry.error && (
+              <pre className="workspace-scroll max-h-36 overflow-auto rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-xs whitespace-pre-wrap break-all text-destructive">
+                {entry.error}
+              </pre>
+            )}
+            <Tabs defaultValue="overview" className="flex min-h-0 flex-1 flex-col gap-3">
+              <TabsList className="self-start">
+                <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
+                <TabsTrigger value="args">{t("Request arguments")}</TabsTrigger>
+                <TabsTrigger value="result">{t("Response content")}</TabsTrigger>
+              </TabsList>
+              <TabsContent value="overview" className="workspace-scroll mt-0 space-y-3 overflow-auto">
+                <dl className="grid grid-cols-[110px_1fr] gap-2 break-all text-[13px]">
+                  <dt>{t("Client")}</dt>
+                  <dd>{entry.client ?? (entry.modelId ? t("Chat") : t("External MCP"))}</dd>
+                  <dt>{t("Providers")}</dt>
+                  <dd>{providers.data?.find((p) => p.id === entry.providerId)?.name ?? "—"}</dd>
+                  <dt>{t("Model")}</dt>
+                  <dd className="font-mono">{entry.modelId ?? "—"}</dd>
+                  <dt>{t("Call ID")}</dt>
+                  <dd className="font-mono">{entry.id}</dd>
+                </dl>
+                <RawJson title={t("Request arguments")} raw={formatJson(entry.args)} onCopy={copy} />
+              </TabsContent>
+              {(["args", "result"] as const).map((k) => (
+                <TabsContent value={k} key={k} className="workspace-scroll mt-0 overflow-auto">
+                  <RawJson
+                    title={k === "args" ? t("Request arguments") : t("Response content")}
+                    raw={formatJson(entry[k])}
+                    onCopy={copy}
+                  />
+                </TabsContent>
+              ))}
+            </Tabs>
+          </>
+        )}
+        <footer className="border-t pt-3 text-xs text-muted-foreground">
+          {(prev || next) && t("↑↓ Switch entries") + " · "}Esc {t("Close")}
+        </footer>
+      </DialogContent>
+    </Dialog>
   );
 }
-
-// The "Audit" tab trigger is the only label for this view — the panel itself
-// renders just the structured table, with no repeated heading or description.
+const defaults = { status: "all", hours: "24", tool: "all", source: "all", search: "" };
 export function McpAuditPanel() {
   const t = useT();
-  const { data: entries, isLoading } = useQuery({
-    queryKey: ["mcp-audit-entries"],
-    queryFn: () => tauriClient.listMcpAuditEntries(500),
-    // Always show the latest rows the MCP server has written.
-    refetchInterval: 3000,
-    refetchOnWindowFocus: true
+  const [filters, setFilters] = useState(defaults);
+  const [auto, toggle] = useState(true),
+    [page, go] = useState(0),
+    [limit, size] = useState(20);
+  const [selected, select] = useState<string>(),
+    [open, show] = useState(false),
+    [anchor, freeze] = useState<number>();
+  const [search, type] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const providers = useLlmProviders();
+  const { status, hours, source, tool } = filters;
+  const request = {
+    limit,
+    offset: page * limit,
+    anchor,
+    status: status === "all" ? undefined : status,
+    hours: Number(hours) || undefined,
+    source: source === "all" ? undefined : source,
+    tool: tool === "all" ? undefined : tool,
+    search: filters.search || undefined
+  };
+  const list = useQuery({
+    queryKey: ["audit-page", request],
+    queryFn: () => tauriClient.auditPage(request),
+    refetchInterval: auto ? 5000 : false,
+    refetchOnWindowFocus: auto,
+    placeholderData: keepPreviousData
   });
-  const { data: providers } = useLlmProviders();
-  const providersById = useMemo(
-    () => new Map((providers ?? []).map((provider) => [provider.id, provider])),
-    [providers]
-  );
-
-  if (isLoading) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircle className="size-4 animate-spin" />
-        {t("Loading entries...")}
-      </p>
-    );
+  const rows = list.data?.entries ?? [];
+  const index = rows.findIndex((e) => e.id === selected);
+  function reset() {
+    go(0);
+    freeze(undefined);
+    select(undefined);
+    show(false);
+    const box = root.current?.querySelector("[data-list] > div");
+    if (box) box.scrollTop = 0;
   }
-
-  if ((entries ?? []).length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t("No tool invocations recorded yet. Entries appear here after an AI assistant calls a tool through the MCP server.")}
-      </p>
-    );
+  function change(patch: Partial<typeof defaults>) {
+    reset();
+    setFilters((v) => ({ ...v, ...patch }));
   }
-
+  useEffect(() => {
+    if (filters.search === search.trim()) return;
+    const timer = setTimeout(() => change({ search: search.trim() }), 240);
+    return () => clearTimeout(timer);
+  }, [search, filters.search]);
+  const choose = (i: number) => {
+    if (!rows[i]) return;
+    freeze(list.data?.anchor);
+    select(rows[i].id);
+    root.current?.querySelectorAll("tbody tr")[i]?.scrollIntoView?.({ block: "nearest" });
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isImeComposing(e) || open || document.querySelector('[role="dialog"],[role="listbox"]'))
+        return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "f") {
+        e.preventDefault();
+        root.current?.querySelector("input")?.focus();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLInputElement) return;
+      if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+        e.preventDefault();
+        choose(index < 0 ? 0 : index + (e.key === "ArrowDown" ? 1 : -1));
+      }
+      if (e.key === "Enter" && index >= 0 && !(e.target instanceof HTMLElement && e.target.closest("button"))) {
+        e.preventDefault();
+        show(true);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  const pages = Math.max(1, Math.ceil((list.data?.total ?? 0) / limit));
   return (
-    <div className="w-full min-w-0 overflow-x-auto rounded-lg border">
-      {/* Fixed layout so the sized metadata columns stay put and Arguments /
-          Response absorb the remaining desktop width. */}
-      <Table className="w-full table-fixed">
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-8" />
-            <TableHead className="w-40">{t("Time")}</TableHead>
-            <TableHead className="w-24">{t("Status")}</TableHead>
-            <TableHead className="w-44">{t("Tool")}</TableHead>
-            <TableHead className="w-48">{t("Provider / Model")}</TableHead>
-            <TableHead className="w-40">{t("Client")}</TableHead>
-            <TableHead className="w-[22%]">{t("Arguments")}</TableHead>
-            <TableHead>{t("Response")}</TableHead>
-            <TableHead className="w-24">{t("Duration")}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {(entries ?? []).map((entry) => (
-            <AuditLogRow key={entry.id} entry={entry} providersById={providersById} />
+    <div ref={root} className="flex min-h-0 flex-1 flex-col gap-3 text-[13px]">
+      <header className="flex items-center gap-2">
+        <h2 className="mr-auto text-sm font-semibold">{t("Audit")}</h2>
+        {list.data?.newer ? (
+          <Button variant="ghost" size="sm" className="text-primary" onClick={reset}>
+            {t("{count} new calls", { count: list.data.newer })}
+          </Button>
+        ) : null}
+        <label htmlFor="audit-refresh" className="text-xs">
+          {t("Auto refresh")} · 5s
+        </label>
+        <Switch id="audit-refresh" checked={auto} onCheckedChange={toggle} />
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={t("Refresh")}
+          className="size-8"
+          onClick={() => {
+            reset();
+            if (anchor === undefined) list.refetch();
+          }}
+        >
+          <RefreshCw />
+        </Button>
+      </header>
+      <div className="flex flex-wrap gap-2">
+        <Tabs value={status} onValueChange={(v) => change({ status: v })}>
+          <TabsList className="h-8">
+            {[
+              ["all", t("All")],
+              ["success", t("Success")],
+              ["error", t("Error")]
+            ].map(([k, v]) => (
+              <TabsTrigger key={k} className="px-2 text-xs" value={k}>
+                {v}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <Choice
+          label={t("Time")}
+          value={hours}
+          onChange={(v) => change({ hours: v })}
+          className="h-8 w-auto text-xs"
+          options={{ 24: t("Last 24 hours"), 168: t("Last 7 days"), all: t("All") }}
+        />
+        <Choice
+          label={t("Tool")}
+          value={tool}
+          onChange={(v) => change({ tool: v })}
+          className="h-8 w-36 text-xs"
+          options={{ all: t("All tools"), ...Object.fromEntries((list.data?.tools ?? []).map((x) => [x, x])) }}
+        />
+        <Choice
+          label={t("Client")}
+          value={source}
+          onChange={(v) => change({ source: v })}
+          className="h-8 w-auto text-xs"
+          options={{ all: t("All sources"), chat: t("Chat"), external: t("External MCP") }}
+        />
+        <Input
+          className="h-8 min-w-36 flex-1 text-xs"
+          type="search"
+          placeholder={t("Tool, model, error or ID")}
+          value={search}
+          onChange={(e) => type(e.target.value)}
+        />
+      </div>
+      {list.isError && (
+        <div role="alert" className="text-destructive">
+          {String(list.error)}{" "}
+          <Button size="sm" variant="outline" onClick={() => list.refetch()}>
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
+      <div
+        data-list
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card"
+        onScrollCapture={(e) => {
+          if (e.target instanceof HTMLElement && e.target.scrollTop > 0) freeze(list.data?.anchor);
+        }}
+      >
+        <Table
+          containerClassName="workspace-scroll min-h-0 flex-1"
+          className="table-fixed text-[13px] [&_td]:h-9 [&_td]:truncate [&_td]:px-3 [&_td]:py-0 [&_th]:h-9 [&_th]:px-3 [&_th]:text-xs"
+        >
+          <TableHeader className="sticky top-0 bg-muted">
+            <TableRow>
+              <TableHead className="w-32">{t("Time")}</TableHead>
+              <TableHead className="w-24">{t("Status")}</TableHead>
+              <TableHead>{t("Tool")}</TableHead>
+              <TableHead>{t("Provider / Model")}</TableHead>
+              <TableHead className="w-24 text-right">{t("Duration")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((e, i) => {
+              const provider = providers.data?.find((p) => p.id === e.providerId);
+              const source = e.modelId
+                ? [provider?.name, e.modelId].filter(Boolean).join(" · ")
+                : e.client || t("External MCP");
+              return (
+                <TableRow
+                  key={e.id}
+                  aria-selected={i === index}
+                  className="cursor-pointer aria-selected:bg-primary/10"
+                  onClick={() => choose(i)}
+                  onDoubleClick={() => {
+                    choose(i);
+                    show(true);
+                  }}
+                >
+                  <TableCell title={stamp(e.timestamp, true)} className="tabular-nums">
+                    {stamp(e.timestamp)}
+                  </TableCell>
+                  <TableCell>
+                    <Status status={e.status} />
+                  </TableCell>
+                  <TableCell>
+                    <button
+                      title={e.tool}
+                      className="block h-8 w-full truncate text-left font-mono text-xs hover:text-primary"
+                      onClick={() => {
+                        choose(i);
+                        show(true);
+                      }}
+                    >
+                      {e.tool}
+                    </button>
+                  </TableCell>
+                  <TableCell title={source}>{source}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatDuration(e.durationMs)}</TableCell>
+                </TableRow>
+              );
+            })}
+            {!rows.length && !list.isError && (
+              <TableRow>
+                <TableCell colSpan={5} className="text-center text-muted-foreground">
+                  {list.isLoading ? t("Loading entries...") : t("No calls match these filters.")}
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        <footer className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+          <span className="mr-auto">{t("↑↓ Select · Enter Details")}</span>
+          <Choice
+            label={t("Page size")}
+            className="h-7 w-auto text-xs"
+            value={String(limit)}
+            onChange={(v) => {
+              reset();
+              size(+v);
+            }}
+            options={{ 10: "10", 20: "20", 50: "50", 100: "100" }}
+          />
+          <span>
+            {page + 1} / {pages}
+          </span>
+          {[-1, 1].map((n) => (
+            <Button
+              key={n}
+              size="icon"
+              variant="outline"
+              aria-label={n === 1 ? t("Next") : t("Previous")}
+              className="size-7"
+              disabled={list.isPlaceholderData || page + n < 0 || page + n >= pages}
+              onClick={() => {
+                select(undefined);
+                freeze(list.data?.anchor);
+                go(page + n);
+                const box = root.current?.querySelector("[data-list] > div");
+                if (box) box.scrollTop = 0;
+              }}
+            >
+              {n === 1 ? <ChevronRight /> : <ChevronLeft />}
+            </Button>
           ))}
-        </TableBody>
-      </Table>
+        </footer>
+      </div>
+      {selected && open && (
+        <AuditDrawer
+          id={selected}
+          prev={index > 0 ? () => choose(index - 1) : undefined}
+          next={index >= 0 && index < rows.length - 1 ? () => choose(index + 1) : undefined}
+          onClose={() => show(false)}
+        />
+      )}
     </div>
   );
 }

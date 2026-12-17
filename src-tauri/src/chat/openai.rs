@@ -436,6 +436,7 @@ mod tests {
     #[test]
     fn a_tool_round_trip_keeps_the_call_id_linkage() {
         let call = ChatToolCall {
+            audit_id: None,
             call_id: "call_1".to_string(),
             tool: "find_job".to_string(),
             args: json!({"jobId": "abc"}),

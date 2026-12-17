@@ -94,47 +94,160 @@ pub async fn mcp_status(app_state: TauriState<'_, AppState>) -> AppResult<McpSta
     })
 }
 
-/// Read recent MCP tool invocations from the audit table for the Audit Log
-/// tab. The MCP server writes one row per invocation into the app's SQLite
-/// database; newest first.
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditQuery {
+    pub status: Option<String>,
+    pub hours: Option<i64>,
+    pub tool: Option<String>,
+    pub source: Option<String>,
+    pub search: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub anchor: Option<i64>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditPage {
+    entries: Vec<serde_json::Value>,
+    tools: Vec<String>,
+    total: i64,
+    anchor: i64,
+    newer: i64,
+}
+
 #[tauri::command]
-pub async fn list_mcp_audit_entries(
-    request: Option<crate::models::McpAuditQuery>,
-) -> AppResult<Vec<crate::models::McpAuditEntry>> {
-    let limit = request.and_then(|r| r.limit).unwrap_or(200).min(1000) as i64;
+pub async fn audit_page(request: AuditQuery) -> AppResult<AuditPage> {
     let pool = crate::db::repository::pool().await?;
+    read_page(&pool, request)
+        .await
+        .map_err(|e| AppError::storage(e.to_string()))
+}
 
-    let rows = sqlx::query(
-        "select id, timestamp, status, tool, client, duration_ms, args_json, result_json, error, provider_id, model_id
-         from mcp_audit
-         order by timestamp desc
-         limit ?1",
-    )
-    .bind(limit)
-    .fetch_all(&pool)
-    .await
-    .map_err(|e| AppError::storage(format!("Failed to read audit entries: {e}")))?;
+async fn read_page(pool: &sqlx::SqlitePool, q: AuditQuery) -> Result<AuditPage, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let latest: i64 = sqlx::query_scalar("select coalesce(max(rowid),0) from mcp_audit")
+        .fetch_one(&mut *tx)
+        .await?;
+    let anchor = q.anchor.unwrap_or(latest);
+    let after = q
+        .hours
+        .map(|h| (chrono::Utc::now() - chrono::Duration::hours(h.clamp(1, 720))).to_rfc3339());
+    macro_rules! filter { () => {"from mcp_audit where (?1 is null or timestamp>=?1)
+        and (?2 is null or status=?2) and (?3 is null or tool=?3)
+        and (?4 is null or (?4='chat' and model_id is not null) or (?4='external' and model_id is null))
+        and (?5 is null or instr(lower(tool||' '||coalesce(client,'')||' '||coalesce(model_id,'')||' '||coalesce(error,'')||' '||id),lower(?5))>0)" }; }
+    let count_sql=concat!("select count(case when rowid<=?6 then 1 end) as total,count(case when rowid>?6 then 1 end) as newer ",filter!());
+    let page_sql = concat!(
+        "select id,timestamp,status,tool,client,duration_ms,provider_id,model_id ",
+        filter!(),
+        " and rowid<=?6 order by timestamp desc,id desc limit ?7 offset ?8"
+    );
+    let bind = |sql| {
+        sqlx::query(sql)
+            .bind(&after)
+            .bind(&q.status)
+            .bind(&q.tool)
+            .bind(&q.source)
+            .bind(&q.search)
+            .bind(anchor)
+    };
+    let counts = bind(count_sql).fetch_one(&mut *tx).await?;
+    let rows = bind(page_sql)
+        .bind(q.limit.unwrap_or(20).clamp(1, 100))
+        .bind(q.offset.unwrap_or(0).max(0))
+        .fetch_all(&mut *tx)
+        .await?;
+    let tools = sqlx::query_scalar("select distinct tool from mcp_audit order by tool")
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let entries=rows.into_iter().map(|r|serde_json::json!({
+        "id":r.get::<String,_>("id"),"timestamp":r.get::<String,_>("timestamp"),
+        "status":r.get::<String,_>("status"),"tool":r.get::<String,_>("tool"),
+        "durationMs":r.get::<i64,_>("duration_ms"),"client":r.get::<Option<String>,_>("client"),
+        "providerId":r.get::<Option<String>,_>("provider_id"),"modelId":r.get::<Option<String>,_>("model_id")
+    })).collect();
+    Ok(AuditPage {
+        entries,
+        tools,
+        anchor,
+        total: counts.get("total"),
+        newer: counts.get("newer"),
+    })
+}
 
-    let mut entries = Vec::with_capacity(rows.len());
-    for row in rows {
-        let args_json: String = row.get("args_json");
-        let result_json: String = row.get("result_json");
-        entries.push(crate::models::McpAuditEntry {
-            id: row.get("id"),
-            timestamp: row.get("timestamp"),
-            status: row.get("status"),
-            tool: row.get("tool"),
-            client: row.get("client"),
-            duration_ms: row.get("duration_ms"),
-            args: serde_json::from_str(&args_json).unwrap_or(serde_json::Value::Null),
-            result: serde_json::from_str(&result_json).unwrap_or(serde_json::Value::Null),
-            error: row.get("error"),
-            provider_id: row.get("provider_id"),
-            model_id: row.get("model_id"),
-        });
+#[tauri::command]
+pub async fn audit_detail(
+    request: crate::models::ChatIdRequest,
+) -> AppResult<Option<crate::models::McpAuditEntry>> {
+    let pool = crate::db::repository::pool().await?;
+    let row = sqlx::query("select * from mcp_audit where id=?1")
+        .bind(request.id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| AppError::storage(e.to_string()))?;
+    Ok(row.map(|row| crate::models::McpAuditEntry {
+        id: row.get("id"),
+        timestamp: row.get("timestamp"),
+        status: row.get("status"),
+        tool: row.get("tool"),
+        client: row.get("client"),
+        duration_ms: row.get("duration_ms"),
+        args: serde_json::from_str(row.get("args_json")).unwrap_or_default(),
+        result: serde_json::from_str(row.get("result_json")).unwrap_or_default(),
+        error: row.get("error"),
+        provider_id: row.get("provider_id"),
+        model_id: row.get("model_id"),
+    }))
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    #[tokio::test]
+    async fn summary_is_filtered_and_frozen_while_reading_history() -> Result<(), sqlx::Error> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        sqlx::query("create table mcp_audit(id text,timestamp text,status text,tool text,client text,duration_ms integer,provider_id text,model_id text,error text)").execute(&pool).await?;
+        sqlx::query("insert into mcp_audit values('a','1','error','find_job',null,2,null,'model','denied'),('b','2','success','list',null,1,null,null,null)").execute(&pool).await?;
+        let first = read_page(
+            &pool,
+            AuditQuery {
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(first.total, 2);
+        assert_eq!(first.entries.len(), 1);
+        assert_eq!(first.entries[0]["id"], "b");
+        assert!(first.entries[0].get("result").is_none());
+        let filtered = read_page(
+            &pool,
+            AuditQuery {
+                source: Some("chat".into()),
+                search: Some("DENIED".into()),
+                status: Some("error".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(filtered.total, 1);
+        let frozen = read_page(
+            &pool,
+            AuditQuery {
+                anchor: Some(1),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!((frozen.newer, frozen.total), (1, 1));
+        Ok(())
     }
-
-    Ok(entries)
 }
 
 /// The tools currently advertised to Chat / external agents. DBHub entries are

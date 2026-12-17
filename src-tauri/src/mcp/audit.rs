@@ -23,7 +23,9 @@ pub fn record(
     duration_ms: i64,
     provider_id: Option<String>,
     model_id: Option<String>,
-) {
+) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let audit_id = id.clone();
     // Tool results can embed raw log tails (an analyze tool's evidence). They
     // are too large and too noisy to keep per-invocation, so any `rawLogs`
     // object dropped wherever it sits — for every tool and every transport.
@@ -44,7 +46,7 @@ pub fn record(
             }
         };
         let entry = McpAuditEntry {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             timestamp: started_at.to_rfc3339(),
             status: if error.is_some() { "error" } else { "success" }.to_string(),
             tool,
@@ -63,6 +65,7 @@ pub fn record(
             );
         }
     });
+    audit_id
 }
 
 /// Remove every `rawLogs` key from a JSON tree — the audit row keeps the

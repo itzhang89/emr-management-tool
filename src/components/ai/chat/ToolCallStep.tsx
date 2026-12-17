@@ -1,3 +1,4 @@
+import { AuditDrawer } from "../server/McpAuditPanel";
 import { useState } from "react";
 import { ChevronRight, CircleAlert, LoaderCircle, Wrench } from "lucide-react";
 import { toast } from "sonner";
@@ -14,6 +15,7 @@ import type { LiveToolCall } from "@/services/chatStream";
 
 /** A tool step, from either a live stream event or a persisted message. */
 export type ToolStep = {
+  auditId?: string | null;
   callId: string;
   tool: string;
   args: Record<string, unknown>;
@@ -27,6 +29,7 @@ export type ToolStep = {
 
 export function toolStepFromEvent(event: LiveToolCall): ToolStep {
   return {
+    auditId: event.auditId,
     callId: event.callId,
     tool: event.tool,
     args: event.args,
@@ -40,6 +43,7 @@ export function toolStepFromEvent(event: LiveToolCall): ToolStep {
 
 export function toolStepFromStored(call: ChatToolCall): ToolStep {
   return {
+    auditId: call.auditId,
     callId: call.callId,
     tool: call.tool,
     args: call.args,
@@ -84,7 +88,8 @@ const toolLabels: Record<string, string> = {
 
 export function ToolCallStep({ step }: { step: ToolStep }) {
   const t = useT();
-  const [expanded, setExpanded] = useState(false);
+  const [audit, setAudit] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(step.error));
   const [confirmState, setConfirmState] = useState<"idle" | "running" | "done" | "dismissed">("idle");
   const [confirmResult, setConfirmResult] = useState<Record<string, unknown> | null>(null);
   const failed = Boolean(step.error);
@@ -170,6 +175,12 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
         </span>
       </button>
 
+      {failed && step.auditId && (
+        <Button size="sm" variant="link" onClick={() => setAudit(true)}>
+          {t("Call details")}
+        </Button>
+      )}
+      {audit && step.auditId && <AuditDrawer id={step.auditId} onClose={() => setAudit(false)} />}
       {awaitingConfirm && (
         <div className="space-y-2 border-t px-1.5 py-1.5">
           <p className="text-xs text-muted-foreground">

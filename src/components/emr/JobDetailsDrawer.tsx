@@ -1,9 +1,10 @@
+import {RawJson} from "@/components/ui/RawJson";
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import {
   ArrowRight, ChevronLeft, ChevronRight, Copy, Download, Ellipsis, ExternalLink,
   FileText, Maximize, Minimize, Play, Sparkles, TriangleAlert, X
 } from "lucide-react";
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { JobRunDuration, useJobRunClock } from "@/components/emr/JobRunDuration";
 import { Button } from "@/components/ui/button";
@@ -493,25 +494,5 @@ function ConfigurationTable({ entries }: { entries: [string, string][] }) {
       </TableBody>
     </Table>
     {!filtered.length ? <p className="text-sm text-muted-foreground">{t("No matching configuration values.")}</p> : null}
-  </div>;
-}
-
-function RawJson({ raw, onCopy }: { raw: string; onCopy: (raw: string) => void }) {
-  const t = useT();
-  const [search, setSearch] = useState("");
-  const displayed = raw;
-  const parts = search ? displayed.split(new RegExp(`(${search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi")) : [displayed];
-  return <div className="space-y-2">
-    <div className="flex items-center gap-2">
-      <Input type="search" aria-label={t("Search JSON")} placeholder={t("Search JSON")} value={search} onChange={(event) => setSearch(event.target.value)} />
-      <Button variant="outline" size="sm" onClick={() => onCopy(raw)}><Copy className={cn(actionIcon, "text-muted-foreground")} />{t("Copy JSON")}</Button>
-    </div>
-    {search ? <p role="status" className="text-xs text-muted-foreground">{t("{count} matches", { count: (parts.length - 1) / 2 })}</p> : null}
-    <details open className={detailCard}>
-      <summary className="min-h-7 cursor-pointer text-sm font-medium">DescribeJobRun</summary>
-      <pre className="font-mono text-[13px] wrap-anywhere whitespace-pre-wrap">
-        {parts.map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : <Fragment key={index}>{part}</Fragment>)}
-      </pre>
-    </details>
   </div>;
 }
