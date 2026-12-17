@@ -68,6 +68,7 @@ pub fn run() {
             commands::emr::describe_job_run,
             commands::emr::describe_job_run_json,
             commands::emr::get_job_log_configuration,
+            commands::emr::execution_role_exists,
             commands::emr::start_job_run,
             commands::emr::cancel_job_run,
             commands::templates::list_templates,

@@ -352,6 +352,59 @@ async fn cache_terminal_job_log_configuration(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecutionRoleCheck {
+    account_id: String,
+    arn: String,
+}
+
+fn execution_role_name(arn: &str) -> Option<&str> {
+    let (prefix, path) = arn.split_once(":role/")?;
+    let (partition, account) = prefix.strip_prefix("arn:")?.split_once(":iam::")?;
+    let name = path.rsplit('/').next()?;
+    (!partition.is_empty()
+        && account.len() == 12
+        && account.bytes().all(|c| c.is_ascii_digit())
+        && (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_+=,.@-".contains(&c)))
+    .then_some(name)
+}
+
+#[tauri::command]
+pub async fn execution_role_exists(app: AppHandle, request: ExecutionRoleCheck) -> AppResult<bool> {
+    let name = execution_role_name(&request.arn)
+        .ok_or_else(|| AppError::validation("Invalid execution role ARN."))?;
+    let runtime = runtime_for_context(
+        &app,
+        AwsCommandContext {
+            account_id: Some(request.account_id),
+        },
+    )
+    .await?;
+    let client = aws_sdk_iam::Client::new(&runtime.config);
+    // GetRole takes only a name. Check the account, partition and path as well.
+    match client.get_role().role_name(name).send().await {
+        Ok(response) => Ok(response
+            .role()
+            .is_some_and(|role| role.arn() == request.arn)),
+        Err(error)
+            if error
+                .as_service_error()
+                .is_some_and(|e| e.is_no_such_entity_exception()) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(runtime.annotate_aws_error(AppError::aws_for_account_sdk(
+            "iam",
+            runtime.account.id.clone(),
+            error,
+        ))),
+    }
+}
+
 // Keep the on-disk request flat so existing job history remains readable.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -945,6 +998,16 @@ mod tests {
         MonitoringConfiguration, RetryPolicyConfiguration, RetryPolicyExecution,
         S3MonitoringConfiguration, SparkSubmitJobDriver,
     };
+
+    #[test]
+    fn extracts_iam_role_name_from_paths_only_for_role_arns() {
+        assert_eq!(
+            super::execution_role_name("arn:aws:iam::123456789012:role/team/job-role"),
+            Some("job-role")
+        );
+        assert!(super::execution_role_name("arn:aws:iam::123456789012:user/job-role").is_none());
+        assert!(super::execution_role_name("arn:aws:iam::123456789012:role/").is_none());
+    }
 
     #[tokio::test]
     async fn captures_the_complete_describe_job_run_response() {
