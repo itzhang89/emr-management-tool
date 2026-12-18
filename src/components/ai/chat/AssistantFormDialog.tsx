@@ -1,5 +1,5 @@
-import { codexId, parseCodex, useLocalAgent } from "@/hooks/useLocalAgent";
-import { CodexControls } from "./EnginePicker";
+import { agentId, agentNames, agents, parseAgent, useLocalAgents } from "@/hooks/useLocalAgent";
+import { AgentControls } from "./EnginePicker";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Copy, Maximize2, Minimize2 } from "lucide-react";
@@ -37,7 +37,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
     update = useUpdateChatAssistant();
   const pending = create.isPending || update.isPending;
   const models = useModelOptions();
-  const agent = useLocalAgent();
+  const status = useLocalAgents();
   const prefs = useAiPreferences();
   const { requestLeave, dialog } = useDiscardChanges();
   const [expanded, expand] = useState(false),
@@ -51,6 +51,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
     tools: a?.enabledTools ?? null
   }));
   const [v, set] = useState(initial);
+  const selected = parseAgent(v.model);
   const dirty = JSON.stringify(v) !== JSON.stringify(initial);
   const cancel = () => !pending && requestLeave(dirty, () => onOpenChange(false));
   const languages = {
@@ -145,7 +146,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                   {t("Default model")}
                   <ModelSelect
                     className="h-8 w-full"
-                    value={parseCodex(v.model) ? codexId() : v.model || "inherit"}
+                    value={selected ? agentId(selected.kind) : v.model || "inherit"}
                     onChange={(id) => set({ ...v, model: id === "inherit" ? "" : id })}
                     options={[
                       {
@@ -156,18 +157,16 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                         isDefault: false
                       },
                       ...models,
-                      ...(agent.ready || parseCodex(v.model)
-                        ? [
-                            {
-                              id: codexId(),
-                              providerName: t("Local agents"),
-                              series: "",
-                              modelId: agent.ready ? "Codex CLI" : "Codex CLI · " + t("Unavailable"),
-                              isDefault: false
-                            }
-                          ]
-                        : []),
-                      ...(v.model && !parseCodex(v.model) && !models.some((m) => m.id === v.model)
+                      ...agents
+                        .filter((kind) => status[kind].ready || selected?.kind === kind)
+                        .map((kind) => ({
+                          id: agentId(kind),
+                          providerName: t("Local agents"),
+                          series: "",
+                          modelId: status[kind].ready ? agentNames[kind] : agentNames[kind] + " · " + t("Unavailable"),
+                          isDefault: false
+                        })),
+                      ...(v.model && !selected && !models.some((m) => m.id === v.model)
                         ? [
                             {
                               id: v.model,
@@ -180,7 +179,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                         : [])
                     ]}
                   />
-                  {parseCodex(v.model) && <CodexControls value={v.model} onChange={(model) => set({ ...v, model })} />}
+                  {selected && <AgentControls value={v.model} onChange={(model) => set({ ...v, model })} />}
                 </div>
                 <div className="grid content-start gap-1">
                   {t("Reply language")}
@@ -244,7 +243,13 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
             </div>
           </TabsContent>
           <TabsContent className="mt-0 flex min-h-0 flex-1 flex-col" value="tools">
-            {parseCodex(v.model) && <p className="mb-2 text-xs text-muted-foreground">{t("Codex uses only Analyze job failure and Match rules when allowed. Other permissions apply to API models.")}</p>}
+            {selected && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                {t(
+                  "Local agents can use authorized job diagnosis, rule matching and workspace tools."
+                )}
+              </p>
+            )}
             <ToolPermissions value={v.tools} onChange={(tools) => set({ ...v, tools })} />
           </TabsContent>
         </Tabs>

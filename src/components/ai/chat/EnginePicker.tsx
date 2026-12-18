@@ -3,7 +3,7 @@ import { Bot, Check, ChevronDown, Settings2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
-import { codexId, parseCodex, useLocalAgent } from "@/hooks/useLocalAgent";
+import { agentId, agents, agentNames, parseAgent, useLocalAgents, useLocalAgent } from "@/hooks/useLocalAgent";
 import { Choice } from "../Controls";
 
 interface Props {
@@ -24,13 +24,13 @@ export function EnginePicker({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const local = !!parseCodex(value);
-  const { data, ready } = useLocalAgent();
+  const local = parseAgent(value)?.kind;
+  const status = useLocalAgents();
   const select = (id: string) => {
     setOpen(false);
-    if (local !== !!parseCodex(id)) onChange(id);
+    if (local !== parseAgent(id)?.kind) onChange(id);
   };
-  const title = local ? "Codex CLI" : t("AI providers");
+  const title = local ? agentNames[local] : t("AI providers");
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -58,21 +58,27 @@ export function EnginePicker({
           {!local && <Check className="ml-auto size-4 text-primary" />}
         </Button>
         <div className="mt-1 border-t px-2 pb-1 pt-2 text-xs text-muted-foreground">{t("Local agents")}</div>
-        <Button
-          variant="ghost"
-          disabled={!ready}
-          className="h-12 w-full justify-start px-2 text-left font-normal"
-          onClick={() => select(codexId())}
-        >
-          <Terminal className="size-4 shrink-0" />
-          <span className="grid min-w-0 flex-1">
-            Codex CLI
-            <span className="truncate text-xs text-muted-foreground" title={data?.path ?? ""}>
-              {ready ? data?.path : t("Configure in Agent settings")}
-            </span>
-          </span>
-          {local && <Check className="size-4 text-primary" />}
-        </Button>
+        {agents.map((kind) => {
+          const { ready, data } = status[kind];
+          return (
+            <Button
+              key={kind}
+              variant="ghost"
+              disabled={!ready}
+              className="h-12 w-full justify-start px-2 text-left font-normal"
+              onClick={() => select(agentId(kind))}
+            >
+              <Terminal className="size-4 shrink-0" />
+              <span className="grid min-w-0 flex-1">
+                {agentNames[kind]}
+                <span className="truncate text-xs text-muted-foreground" title={data?.path ?? ""}>
+                  {ready ? data?.path : t("Configure in Agent settings")}
+                </span>
+              </span>
+              {local === kind && <Check className="size-4 text-primary" />}
+            </Button>
+          );
+        })}
         <div className="mt-1 border-t pt-1">
           <Button
             variant="ghost"
@@ -91,10 +97,10 @@ export function EnginePicker({
   );
 }
 
-export function CodexControls({ value, disabled, onChange }: Props) {
+export function AgentControls({ value, disabled, onChange }: Props) {
   const t = useT();
-  const { data } = useLocalAgent();
-  const { model, effort } = parseCodex(value) ?? { model: "", effort: "" };
+  const { kind, model, effort } = parseAgent(value)!;
+  const { data } = useLocalAgent(kind);
   const models = data?.models ?? [];
   const efforts = models.find((m) => m.id === model)?.efforts ?? models[0]?.efforts ?? [];
   const choices: Record<string, string> = {
@@ -113,16 +119,18 @@ export function CodexControls({ value, disabled, onChange }: Props) {
           ...Object.fromEntries(models.map((m) => [m.id, m.id])),
           ...(model ? { [model]: model } : {})
         }}
-        onChange={(name) => onChange(codexId(name === "auto" ? "" : name))}
+        onChange={(name) => onChange(agentId(kind, name === "auto" ? "" : name))}
       />
-      <Choice
-        label={t("Reasoning effort")}
-        value={effort || "auto"}
-        disabled={disabled}
-        className="h-7 w-auto gap-2 border-transparent bg-transparent px-1.5 text-xs shadow-none hover:bg-muted"
-        options={choices}
-        onChange={(e) => onChange(codexId(model, e === "auto" ? "" : e))}
-      />
+      {kind === "codex" && (
+        <Choice
+          label={t("Reasoning effort")}
+          value={effort || "auto"}
+          disabled={disabled}
+          className="h-7 w-auto gap-2 border-transparent bg-transparent px-1.5 text-xs shadow-none hover:bg-muted"
+          options={choices}
+          onChange={(e) => onChange(agentId(kind, model, e === "auto" ? "" : e))}
+        />
+      )}
       <span className="px-1 text-xs text-muted-foreground">{t("Read-only diagnosis")}</span>
     </div>
   );

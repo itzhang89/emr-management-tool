@@ -1,3 +1,8 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { tauriClient } from "@/services/tauriClient";
+import { WorkspaceS3Navigation } from "./WorkspaceFiles";
+import { WorkspacePicker } from "./WorkspacePicker";
+import { ConversationRow } from "./ConversationRow";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { LoaderCircle, PanelLeftClose, PanelLeftOpen, Plus, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -26,8 +31,8 @@ import {
   useModelOptions,
   type ModelOption
 } from "@/components/ai/chat/ModelSelect";
-import { EnginePicker, CodexControls } from "./EnginePicker";
-import { codexId, parseCodex, useLocalAgent } from "@/hooks/useLocalAgent";
+import { EnginePicker, AgentControls } from "./EnginePicker";
+import { agentId, agentNames, parseAgent, useLocalAgents } from "@/hooks/useLocalAgent";
 import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { isClearContextKey, isImeComposing } from "@/lib/keyboardShortcut";
 import { replyPreferences } from "@/services/aiPreferences";
@@ -35,6 +40,7 @@ import { dbAnalysisPrompt, dbSessionTitle } from "@/services/aiAnalyzeDb";
 import { jobAnalysisPrompt, jobGroupName, EMR_ASSISTANT, findJobAnalysis, jobRuns } from "@/services/aiAnalyzeJob";
 import { useSessionStore } from "@/stores/sessionStore";
 import {
+  CHAT_SESSIONS_KEY,
   useChatAssistants,
   useChatConversation,
   useChatSessions,
@@ -48,7 +54,7 @@ import type { ChatAssistant, ChatMessage, ChatSession } from "@/types/domain";
 
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 480;
-const SIDEBAR_DEFAULT_WIDTH = 248;
+const SIDEBAR_DEFAULT_WIDTH = 304;
 
 function clampSidebarWidth(width: number) {
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width));
@@ -70,21 +76,22 @@ function resolveEffectiveModelId(
  * The Chat tab: assistants and conversations on the left, the selected
  * conversation on the right.
  *
- * Every answer is grounded in the same in-process MCP tools external agents
- * reach over HTTP, so what the model can see here is exactly what the Audit tab
- * would show for an outside client.
+ * Workspace tools are private to the current turn. Other advertised tools
+ * reuse the in-process MCP client.
  */
 export function ChatPanel({
   visible = true,
   onRule,
   onConfigureModels,
   onConfigureAgents,
+  onConfigureWorkspaces,
   ...nav
 }: JobNavigation & {
   visible?: boolean;
   onRule?: (value: RuleIntent) => void;
   /** Jump to the Providers tab, optionally with a specific provider preselected. */
   onConfigureAgents?: () => void;
+  onConfigureWorkspaces?: () => void;
   onConfigureModels: (providerId?: string) => void;
 }) {
   const t = useT();
@@ -98,7 +105,8 @@ export function ChatPanel({
   const deleteAssistant = useDeleteChatAssistant();
   const modelOptions = useModelOptions();
   const llmProviders = useLlmProviders();
-  const agent = useLocalAgent();
+  const status = useLocalAgents();
+  const defaultLocal = status.codex.ready ? agentId("codex") : status.claude.ready ? agentId("claude") : null;
   const noProviders = modelOptions.length === 0;
   const [draftEngine, setDraftEngine] = useState<string | null>(null);
 
@@ -124,13 +132,32 @@ export function ChatPanel({
   const [sidebarVisible, setSidebarVisible] = useState(() => localStorage.getItem("ai-sidebar-hidden") !== "yes");
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const selectionKey = JSON.stringify(["ai-last", account?.id, account?.region]);
+  const client = useQueryClient();
+  const [draftFolders, setDraftFolders] = useState<{ key: string; ids: string[] }>();
+  const draftIds = draftFolders?.key === selectionKey ? draftFolders.ids : undefined;
+  const folders = useMutation({
+    mutationFn: async ({ session, ids, copy }: { session: string; ids: string[]; copy?: boolean }) => {
+      if (!account) throw new Error("Select an AWS account first.");
+      // When switching engines, keep an explicit opt-out even if all previously
+      // selected folders have since been disabled or removed.
+      if (copy && ids.length) {
+        const available = await tauriClient.workspaces(account.id, account.region);
+        ids = ids.filter((id) => available.some((w) => w.config.enabled && w.id === id));
+      }
+      await tauriClient.selectWorkspaces(account.id, account.region, session, ids);
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: CHAT_SESSIONS_KEY }),
+    onError: (e) => toast.error(t(e.message))
+  });
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() =>
     account ? localStorage.getItem(selectionKey) : null
   );
   const sessionList = useMemo(
     () =>
       (sessions.data ?? []).filter(
-        (s) => !s.job || (s.job.accountId === account?.id && s.job.region === account.region)
+        (s) =>
+          (!s.scopeAccount || (s.scopeAccount === account?.id && s.scopeRegion === account.region)) &&
+          (!s.job || (s.job.accountId === account?.id && s.job.region === account.region))
       ),
     [sessions.data, account?.id, account?.region]
   );
@@ -155,14 +182,15 @@ export function ChatPanel({
     [assistantList, activeSession]
   );
 
-  const emrDefault = assistantList.find((a) => a.id === EMR_ASSISTANT)?.defaultModelId;
+  const emrAssistant = assistantList.find((a) => a.id === EMR_ASSISTANT);
+  const emrDefault = emrAssistant?.defaultModelId;
   const defaultApi = defaultModelOption(modelOptions)?.id;
-  const defaultEngine = defaultApi ?? (agent.ready ? codexId() : null);
+  const defaultEngine = defaultApi ?? defaultLocal;
   const effectiveModelId = activeSession
     ? resolveEffectiveModelId(activeSession, activeAssistant, modelOptions)
     : (draftEngine ?? emrDefault ?? defaultEngine);
-  const local = !!parseCodex(effectiveModelId);
-  const noModels = local ? !agent.ready : noProviders;
+  const local = parseAgent(effectiveModelId)?.kind;
+  const noModels = local ? !status[local].ready : noProviders;
 
   // The last model any conversation ran on, so an auto-created analysis session
   // can start on the model the user was just using. The sessions list is ordered
@@ -225,7 +253,9 @@ export function ChatPanel({
     if (!pendingAiAnalyze) return;
     // Wait for the real lists so the find-or-reuse decision is made against
     // loaded data, not an empty first render.
-    if (((!emrDefault && noProviders) || parseCodex(emrDefault)) && agent.isLoading) return;
+    const preferred = parseAgent(emrDefault)?.kind;
+    if (preferred && status[preferred].isLoading) return;
+    if (!emrDefault && noProviders && (status.codex.isLoading || status.claude.isLoading)) return;
     if (assistants.isLoading || sessions.isLoading || llmProviders.isLoading) return;
 
     // Consume the intent atomically. Reading through getState() and clearing
@@ -252,8 +282,9 @@ export function ChatPanel({
     const title = jobGroupName(data.jobName, data.jobId);
     const text = jobAnalysisPrompt(data, replyPreferences(assistantId).language);
     const modelId = emrDefault ?? findModelOption(modelOptions, lastUsedModelId)?.id ?? defaultEngine;
-    if (!modelId || (parseCodex(modelId) ? !agent.ready : noProviders)) {
-      toast.error(t(parseCodex(modelId) ? "Configure in Agent settings" : "Configure a provider"));
+    const engine = parseAgent(modelId)?.kind;
+    if (!modelId || (engine ? !status[engine].ready : noProviders)) {
+      toast.error(t(engine ? "Configure in Agent settings" : "Configure a provider"));
       return;
     }
     createSession
@@ -267,8 +298,10 @@ export function ChatPanel({
     assistants.isLoading,
     sessions.isLoading,
     llmProviders.isLoading,
-    agent.isLoading,
-    agent.ready,
+    status.codex.isLoading,
+    status.claude.isLoading,
+    status.codex.ready,
+    status.claude.ready,
     noProviders,
     emrDefault,
     defaultEngine,
@@ -385,16 +418,27 @@ export function ChatPanel({
   const startSession = useCallback(
     (assistantId: string, selected?: string | null) => {
       const configured = assistantList.find((a) => a.id === assistantId)?.defaultModelId;
-      const modelId = selected ?? configured ?? (noProviders && agent.ready ? codexId() : undefined);
+      const modelId = selected ?? configured ?? (noProviders ? defaultLocal : undefined);
       createSession.mutate(
         { assistantId, ...(modelId ? { modelId } : {}) },
         {
-          onSuccess: (sessionId) => setPendingNewSession({ sessionId, text: "" }),
+          onSuccess: async (sessionId) => {
+            if (!activeSession && account && draftIds && assistantId === EMR_ASSISTANT) {
+              try {
+                await folders.mutateAsync({ session: sessionId, ids: draftIds });
+                setDraftFolders(undefined);
+              } catch {
+                await deleteSession.mutateAsync(sessionId);
+                return;
+              }
+            }
+            setPendingNewSession({ sessionId, text: "" });
+          },
           onError: (error: Error) => toast.error(error.message || "Failed to start a conversation")
         }
       );
     },
-    [createSession, assistantList, noProviders, agent.ready]
+    [createSession, assistantList, noProviders, defaultLocal, activeSession, account, draftIds, folders, deleteSession]
   );
 
   const confirmDelete = () => {
@@ -508,6 +552,16 @@ export function ChatPanel({
     if (!activeSession && local && effectiveModelId) {
       try {
         const sessionId = await createSession.mutateAsync({ assistantId: EMR_ASSISTANT, modelId: effectiveModelId });
+        if (account && draftIds) {
+          try {
+            await folders.mutateAsync({ session: sessionId, ids: draftIds });
+            setDraftFolders(undefined);
+          } catch {
+            await deleteSession.mutateAsync(sessionId);
+            setComposerText(text);
+            return;
+          }
+        }
         setPendingNewSession({ sessionId, text });
       } catch (error) {
         setComposerText(text);
@@ -615,10 +669,11 @@ export function ChatPanel({
     );
   }
 
-  const busy = streamingActive || conversation.sending || updateSession.isPending || createSession.isPending;
+  const busy =
+    folders.isPending || streamingActive || conversation.sending || updateSession.isPending || createSession.isPending;
   const changeModel = (modelId: string) => {
     if (!activeSession) return setDraftEngine(modelId);
-    if (!!parseCodex(modelId) !== local && conversation.messages.length) {
+    if (parseAgent(modelId)?.kind !== local && conversation.messages.length) {
       createSession.mutate(
         {
           assistantId: activeSession.assistantId,
@@ -627,7 +682,17 @@ export function ChatPanel({
           modelId
         },
         {
-          onSuccess: (sessionId) => setPendingNewSession({ sessionId, text: "" }),
+          onSuccess: async (sessionId) => {
+            if (account && activeSession.workspaceIds) {
+              try {
+                await folders.mutateAsync({ session: sessionId, ids: activeSession.workspaceIds, copy: true });
+              } catch {
+                await deleteSession.mutateAsync(sessionId);
+                return;
+              }
+            }
+            setPendingNewSession({ sessionId, text: "" });
+          },
           onError: (error: Error) => toast.error(error.message)
         }
       );
@@ -760,75 +825,77 @@ export function ChatPanel({
           />
         )}
         {/* The transcript owns its own scrolling — see MessageList. */}
-        <MessageList
-          job={activeSession?.job}
-          sessionId={activeSession?.id ?? null}
-          messages={conversation.messages}
-          assistant={activeAssistant}
-          streaming={conversation.streaming}
-          isLoading={conversation.isLoading}
-          modelOptions={modelOptions}
-          editingMessageId={editingMessage?.id ?? null}
-          onCopy={handleCopy}
-          onEdit={handleEditRequest}
-          onConfigureProvider={local ? openAgents : () => void handleConfigureProvider()}
-          onDelete={setMessageDeleteTarget}
-          onRegenerate={handleRegenerate}
-          onRegenerateWithModel={handleRegenerateWithModel}
-          onSwitchVersion={handleSwitchVersion}
-          emptyHint={
-            local && !agent.ready ? (
-              <Button variant="outline" size="sm" onClick={openAgents}>
-                {t("Configure in Agent settings")}
-              </Button>
-            ) : noModels ? (
-              <div className="space-y-3 text-sm">
-                <div className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
-                  <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
-                  <p>
-                    {t(
-                      "No model is configured yet. Chat sends your messages and tool results — including log excerpts — to the provider you configure. Until now this app sent nothing anywhere except AWS."
-                    )}
-                  </p>
-                </div>
-                <Button type="button" size="sm" variant="outline" className="mr-2" onClick={openAgents}>
-                  {t("Agent settings")}
+        <WorkspaceS3Navigation.Provider value={nav.onOpenS3}>
+          <MessageList
+            job={activeSession?.job}
+            sessionId={activeSession?.id ?? null}
+            messages={conversation.messages}
+            assistant={activeAssistant}
+            streaming={conversation.streaming}
+            isLoading={conversation.isLoading}
+            modelOptions={modelOptions}
+            editingMessageId={editingMessage?.id ?? null}
+            onCopy={handleCopy}
+            onEdit={handleEditRequest}
+            onConfigureProvider={local ? openAgents : () => void handleConfigureProvider()}
+            onDelete={setMessageDeleteTarget}
+            onRegenerate={handleRegenerate}
+            onRegenerateWithModel={handleRegenerateWithModel}
+            onSwitchVersion={handleSwitchVersion}
+            emptyHint={
+              local && !status[local].ready ? (
+                <Button variant="outline" size="sm" onClick={openAgents}>
+                  {t("Configure in Agent settings")}
                 </Button>
-                <Button type="button" size="sm" onClick={() => onConfigureModels()}>
-                  {t("Configure a provider")}
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-1 text-sm text-muted-foreground">
-                {!local && !activeSession && assistantList.some((a) => a.id === EMR_ASSISTANT) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="mb-2"
-                    disabled={createSession.isPending}
-                    onClick={() => startSession(EMR_ASSISTANT, effectiveModelId)}
-                  >
-                    {t("Start EMR analysis")}
-                  </Button>
-                )}
-                {activeSession?.job ? (
-                  <p>{t("Use Job actions → Analyze again to start a new diagnosis.")}</p>
-                ) : activeSession && activeSession.assistantId !== EMR_ASSISTANT ? (
-                  <p>{t("Ask the assistant…")}</p>
-                ) : (
-                  <>
-                    <p>{t("Paste a job id and ask why it failed.")}</p>
-                    <p className="text-xs">
-                      {local
-                        ? t("Read-only EMR diagnosis · logs and matching rules")
-                        : t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
+              ) : noModels ? (
+                <div className="space-y-3 text-sm">
+                  <div className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
+                    <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                    <p>
+                      {t(
+                        "No model is configured yet. Chat sends your messages and tool results — including log excerpts — to the provider you configure. Until now this app sent nothing anywhere except AWS."
+                      )}
                     </p>
-                  </>
-                )}
-              </div>
-            )
-          }
-        />
+                  </div>
+                  <Button type="button" size="sm" variant="outline" className="mr-2" onClick={openAgents}>
+                    {t("Agent settings")}
+                  </Button>
+                  <Button type="button" size="sm" onClick={() => onConfigureModels()}>
+                    {t("Configure a provider")}
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-1 text-sm text-muted-foreground">
+                  {!local && !activeSession && assistantList.some((a) => a.id === EMR_ASSISTANT) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="mb-2"
+                      disabled={createSession.isPending}
+                      onClick={() => startSession(EMR_ASSISTANT, effectiveModelId)}
+                    >
+                      {t("Start EMR analysis")}
+                    </Button>
+                  )}
+                  {activeSession?.job ? (
+                    <p>{t("Use Job actions → Analyze again to start a new diagnosis.")}</p>
+                  ) : activeSession && activeSession.assistantId !== EMR_ASSISTANT ? (
+                    <p>{t("Ask the assistant…")}</p>
+                  ) : (
+                    <>
+                      <p>{t("Paste a job id and ask why it failed.")}</p>
+                      <p className="text-xs">
+                        {local
+                          ? t("Read-only EMR diagnosis · logs and matching rules")
+                          : t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )
+            }
+          />
+        </WorkspaceS3Navigation.Provider>
 
         {visible &&
           activeSession?.job &&
@@ -848,46 +915,77 @@ export function ChatPanel({
             />
           )}
         {!activeSession && !sidebarVisible && sessionList.length > 0 && (
-          <div className="mx-5 mb-3 grid gap-0.5 text-xs text-muted-foreground">
-            <span className="mb-1">{t("Recent conversations")}</span>
-            {sessionList.slice(0, 3).map((session) => (
-              <button
-                type="button"
-                key={session.id}
-                onClick={() => setActiveSessionId(session.id)}
-                className="h-7 truncate rounded px-1 text-left hover:bg-muted hover:text-foreground"
-                aria-label={t("Open recent · {name}", { name: session.title })}
+          <div className="mx-5 mb-3 min-h-0 overflow-hidden text-xs">
+            <div className="mb-1 flex items-center justify-between text-muted-foreground">
+              <span>{t("Recent conversations")}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs"
+                onClick={() => {
+                  setSidebarVisible(true);
+                  localStorage.setItem("ai-sidebar-hidden", "no");
+                }}
               >
-                {session.title}
-              </button>
+                {t("View all")}
+              </Button>
+            </div>
+            {sessionList.slice(0, 5).map((session, i) => (
+              <div
+                key={session.id}
+                className={
+                  "group/session relative flex items-center rounded-lg hover:bg-muted " +
+                  (i >= 3 ? "[@media(max-height:740px)]:hidden" : "")
+                }
+              >
+                <ConversationRow recent session={session} onClick={() => setActiveSessionId(session.id)} />
+              </div>
             ))}
           </div>
         )}
         <Composer
           controls={
-            local ? (
-              agent.ready ? (
-                <CodexControls value={effectiveModelId} disabled={busy} onChange={changeModel} />
+            <>
+              {local ? (
+                status[local].ready ? (
+                  <AgentControls value={effectiveModelId} disabled={busy} onChange={changeModel} />
+                ) : (
+                  <Button variant="ghost" size="sm" onClick={openAgents}>
+                    {t("Agent settings")}
+                  </Button>
+                )
               ) : (
-                <Button variant="ghost" size="sm" onClick={openAgents}>
-                  {t("Agent settings")}
-                </Button>
-              )
-            ) : (
-              !noProviders && (
-                <ModelSelect
-                  options={modelOptions}
-                  value={effectiveModelId}
+                !noProviders && (
+                  <ModelSelect
+                    options={modelOptions}
+                    value={effectiveModelId}
+                    disabled={busy}
+                    onChange={changeModel}
+                    className="h-7 w-auto max-w-52 gap-2 border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-muted"
+                  />
+                )
+              )}
+              {account && (
+                <WorkspacePicker
+                  account={account}
+                  key={selectionKey + (activeSession?.id ?? "")}
+                  session={activeSession}
                   disabled={busy}
-                  onChange={changeModel}
-                  className="h-7 w-auto max-w-52 gap-2 border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-muted"
+                  draft={draftIds}
+                  permissions={(activeAssistant ?? emrAssistant)?.enabledTools}
+                  update={(ids) =>
+                    activeSession
+                      ? folders.mutate({ session: activeSession.id, ids })
+                      : setDraftFolders({ key: selectionKey, ids })
+                  }
+                  manage={onConfigureWorkspaces}
                 />
-              )
-            )
+              )}
+            </>
           }
           placeholder={
             !activeSession && local
-              ? t("Message Codex CLI or paste a failed job ID…")
+              ? t("Message {agent} or paste a failed job ID…", { agent: agentNames[local] })
               : activeSession?.job
                 ? t("Ask a follow-up about this run…")
                 : activeSession?.assistantId !== EMR_ASSISTANT
@@ -897,6 +995,7 @@ export function ChatPanel({
           disabled={
             (!activeSession && !local) ||
             noModels ||
+            folders.isPending ||
             createSession.isPending ||
             updateSession.isPending ||
             !!pendingNewSession

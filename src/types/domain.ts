@@ -1048,6 +1048,13 @@ export interface JobAnalysisContext {
 }
 
 export interface ChatSession {
+  workspaceIds?: string[] | null;
+  scopeAccount?: string | null;
+  scopeRegion?: string | null;
+  analyzedAt?: string | null;
+  lastModel?: string | null;
+  engine?: string | null;
+  actual?: string | null;
   job?: JobAnalysisContext | null;
   id: string;
   assistantId: string;

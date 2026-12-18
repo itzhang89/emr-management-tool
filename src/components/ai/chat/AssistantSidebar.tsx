@@ -1,5 +1,5 @@
 import { formatModShortcut } from "@/lib/keyboardShortcut";
-import { threadRows } from "@/services/aiAnalyzeJob";
+import { ConversationRow, engineLabel } from "./ConversationRow";
 import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { format, isToday, isValid } from "date-fns";
+
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { ChatAssistant, ChatSession } from "@/types/domain";
@@ -68,20 +68,24 @@ export function AssistantSidebar({
     return assistants
       .map((assistant) => {
         const own = sessions.filter((session) => session.assistantId === assistant.id);
-        if (!needle) return { assistant, sessions: threadRows(own, activeSessionId), matched: true };
+        if (!needle) return { assistant, sessions: own, matched: true };
 
         const assistantMatches = (assistant.builtIn ? t(assistant.name) : assistant.name)
           .toLowerCase()
           .includes(needle);
         const matching = own.filter((session) =>
-          [session.title, session.job?.jobName, session.job?.jobId, session.job?.virtualClusterName].some((value) =>
-            value?.toLowerCase().includes(needle)
-          )
+          [
+            session.title,
+            engineLabel(session, ""),
+            session.job?.jobName,
+            session.job?.jobId,
+            session.job?.virtualClusterName
+          ].some((value) => value?.toLowerCase().includes(needle))
         );
         return {
           assistant,
           // An assistant whose own name matches keeps all of its sessions.
-          sessions: threadRows(assistantMatches ? own : matching, activeSessionId),
+          sessions: assistantMatches ? own : matching,
           matched: assistantMatches || matching.length > 0
         };
       })
@@ -220,43 +224,25 @@ export function AssistantSidebar({
                       <div
                         key={session.id}
                         className={cn(
-                          "group/session relative flex h-8 items-center rounded-md",
+                          "group/session relative flex h-12 items-center rounded-md",
                           session.id === activeSessionId ? "bg-primary/10 font-medium text-primary" : "hover:bg-muted"
                         )}
                       >
-                        <button
-                          type="button"
+                        <ConversationRow
+                          session={session}
+                          active={session.id === activeSessionId}
                           onClick={() => onSelectSession(session.id)}
-                          aria-current={session.id === activeSessionId}
-                          aria-label={session.title}
-                          title={
-                            session.job
-                              ? [
-                                  session.title,
-                                  session.job.virtualClusterName ?? session.job.virtualClusterId,
-                                  session.job.jobId
-                                ].join(" · ")
-                              : session.title
-                          }
-                          className="flex h-full min-w-0 flex-1 items-center gap-1 px-2 text-left text-[13px]"
-                        >
-                          <span className="flex-1 truncate">{session.title}</span>
-                          {isValid(new Date(session.updatedAt)) && (
-                            <span className="text-[11px] tabular-nums text-muted-foreground group-hover/session:invisible group-focus-within/session:invisible">
-                              {format(
-                                new Date(session.updatedAt),
-                                isToday(new Date(session.updatedAt)) ? "HH:mm" : "MM/dd"
-                              )}
-                            </span>
-                          )}
-                        </button>
+                        />
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
-                              className="absolute right-0 size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/session:opacity-100 focus-visible:opacity-100"
+                              className={cn(
+                                "absolute right-0 size-7 bg-muted shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/session:opacity-100 focus-visible:opacity-100",
+                                session.job && "bottom-0"
+                              )}
                               aria-label={t("Delete conversation {title}", { title: session.title })}
                               onClick={() => onDeleteSession(session)}
                             >

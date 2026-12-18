@@ -99,6 +99,11 @@ Ground claims in tool output.";
 
 /// EMR failure analysis: diagnosis + runbooks + optional approved rerun.
 const EMR_ENABLED_TOOLS: &[&str] = &[
+    "list_workspaces",
+    "list_workspace_files",
+    "find_workspace_files",
+    "search_workspace",
+    "read_workspace_file",
     "list_accounts",
     "find_job",
     "analyze_job_failure",
@@ -157,8 +162,18 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
     // a foreign key on the versions table). Drop them first so the create list
     // rebuilds them. These layouts are the author's own unreleased schemas.
     drop_legacy_layouts(pool).await?;
+    let migrating_tool_preferences = table_definition(pool, "ai_tool_preferences")
+        .await?
+        .is_none();
 
     for statement in [
+        "create table if not exists diagnosis_source (
+            account_id text not null, region text not null, root text not null,
+            primary key(account_id,region))",
+        "create table if not exists ai_workspace(id text primary key, account text not null, region text not null, root text not null, config text not null, unique(account,region,root))",
+        "insert or ignore into ai_workspace select lower(hex(randomblob(16))),account_id,region,root,'{}' from diagnosis_source",
+        "delete from diagnosis_source where exists(select 1 from ai_workspace w where w.account=account_id and w.region=diagnosis_source.region and w.root=diagnosis_source.root)",
+        "create table if not exists claude_paths (kind text primary key, path text not null)",
         "create table if not exists local_agent (id text primary key, path text not null, enabled integer not null)",
         "create table if not exists chat_assistants (
             id text primary key,
@@ -194,6 +209,11 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
             error_details text,
             created_at text not null
         )",
+        "create table if not exists ai_scope(session text primary key references chat_sessions(id) on delete cascade,account text not null,region text not null,selection text not null)",
+        "create trigger if not exists cleanup_ai_scope after delete on chat_sessions begin delete from ai_scope where session=old.id; end",
+        "create table if not exists ai_execution(message text primary key references chat_messages(id) on delete cascade,engine text,actual text,requested text)",
+        "create trigger if not exists cleanup_ai_execution after delete on chat_messages begin delete from ai_execution where message=old.id; end",
+        "create table if not exists ai_tool_preferences(assistant text primary key references chat_assistants(id) on delete cascade)",
         // One row per answer a message has ever produced. The `chat_messages`
         // row itself mirrors the *active* version (its columns are the displayed
         // content), so existing readers — history, streaming, list — need no
@@ -250,6 +270,41 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
             .execute(pool)
             .await
             .map_err(|error| AppError::storage(error.to_string()))?;
+    }
+    // Recreating an account must never restore an old local folder grant.
+    // Retain the account binding on its history so other profiles can't see it.
+    if table_definition(pool, "aws_accounts").await?.is_some() {
+        sqlx::query(
+            "create trigger if not exists revoke_ai_workspaces after delete on aws_accounts
+             begin delete from ai_workspace where account=old.id; end",
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::storage(e.to_string()))?;
+    }
+    // Only upgrade the shipped allowlist. Preserve custom restrictions from
+    // before we tracked explicit changes, including an empty allowlist.
+    if migrating_tool_preferences {
+        let old_emr = EMR_ENABLED_TOOLS
+            .iter()
+            .copied()
+            .filter(|name| !name.contains("workspace"))
+            .collect::<Vec<_>>();
+        for (assistant, previous) in [
+            (BUILT_IN_ASSISTANT_ID, old_emr.as_slice()),
+            (PATROL_ASSISTANT_ID, PATROL_ENABLED_TOOLS),
+            (RECONCILE_ASSISTANT_ID, RECONCILE_ENABLED_TOOLS),
+        ] {
+            sqlx::query(
+                "insert or ignore into ai_tool_preferences
+                 select id from chat_assistants where id=? and enabled_tools is not ?",
+            )
+            .bind(assistant)
+            .bind(serde_json::json!(previous).to_string())
+            .execute(pool)
+            .await
+            .map_err(|e| AppError::storage(e.to_string()))?;
+        }
     }
     seed_built_in_assistants(pool).await
 }
@@ -310,8 +365,8 @@ async fn table_definition(pool: &SqlitePool, name: &str) -> AppResult<Option<Str
 }
 
 /// Inserts built-in assistants once. Prompts and curated tool allowlists refresh
-/// on every start so improvements reach existing installs; the user's own edits
-/// to name, model, or accent are left alone.
+/// on start unless the user has customized the tools. User-selected names,
+/// models and accents are left alone.
 async fn seed_built_in_assistants(pool: &SqlitePool) -> AppResult<()> {
     let now = Utc::now().to_rfc3339();
 
@@ -325,7 +380,8 @@ async fn seed_built_in_assistants(pool: &SqlitePool) -> AppResult<()> {
          values (?1, 'EMR failure analysis', ?2, null, ?3, 'blue', 0, 1, ?4, ?4)
          on conflict(id) do update set
             system_prompt = excluded.system_prompt,
-            enabled_tools = excluded.enabled_tools",
+            enabled_tools = case when exists (select 1 from ai_tool_preferences where assistant=excluded.id)
+                then chat_assistants.enabled_tools else excluded.enabled_tools end",
     )
     .bind(BUILT_IN_ASSISTANT_ID)
     .bind(BUILT_IN_SYSTEM_PROMPT)
@@ -345,7 +401,8 @@ async fn seed_built_in_assistants(pool: &SqlitePool) -> AppResult<()> {
          values (?1, 'ETL daily patrol', ?2, null, ?3, 'violet', 1, 1, ?4, ?4)
          on conflict(id) do update set
             system_prompt = excluded.system_prompt,
-            enabled_tools = excluded.enabled_tools",
+            enabled_tools = case when exists (select 1 from ai_tool_preferences where assistant=excluded.id)
+                then chat_assistants.enabled_tools else excluded.enabled_tools end",
     )
     .bind(PATROL_ASSISTANT_ID)
     .bind(PATROL_SYSTEM_PROMPT)
@@ -365,7 +422,8 @@ async fn seed_built_in_assistants(pool: &SqlitePool) -> AppResult<()> {
          values (?1, 'Source ↔ Yellowbrick reconcile', ?2, null, ?3, 'amber', 2, 1, ?4, ?4)
          on conflict(id) do update set
             system_prompt = excluded.system_prompt,
-            enabled_tools = excluded.enabled_tools",
+            enabled_tools = case when exists (select 1 from ai_tool_preferences where assistant=excluded.id)
+                then chat_assistants.enabled_tools else excluded.enabled_tools end",
     )
     .bind(RECONCILE_ASSISTANT_ID)
     .bind(RECONCILE_SYSTEM_PROMPT)
@@ -578,6 +636,9 @@ pub async fn update_assistant(
             .map_err(|error| AppError::storage(error.to_string()))?;
     }
     if let Some(enabled_tools) = patch.enabled_tools {
+        // Remember explicit choices even when the selection happens to equal an older built-in default.
+        sqlx::query("insert or ignore into ai_tool_preferences select id from chat_assistants where id=? and built_in=1")
+            .bind(id).execute(pool).await.map_err(|e|AppError::storage(e.to_string()))?;
         sqlx::query("update chat_assistants set enabled_tools = ?1 where id = ?2")
             .bind(encode_tools(enabled_tools)?)
             .bind(id)
@@ -678,18 +739,48 @@ async fn session_ids_for_assistant(
 
 /// Every session, newest activity first, with its message count for the sidebar.
 pub async fn list_sessions(pool: &SqlitePool) -> AppResult<Vec<ChatSession>> {
-    let rows = sqlx::query(
-        "select s.*, (select count(*) from chat_messages m where m.session_id = s.id) as message_count
-         from chat_sessions s
-         order by s.updated_at desc",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| AppError::storage(error.to_string()))?;
+    session_rows(pool, None).await
+}
+
+pub(crate) async fn session_by_id(pool: &SqlitePool, id: &str) -> AppResult<ChatSession> {
+    session_rows(pool, Some(id))
+        .await?
+        .pop()
+        .ok_or_else(|| AppError::validation(format!("Chat session {id} was not found.")))
+}
+
+async fn session_rows(pool: &SqlitePool, id: Option<&str>) -> AppResult<Vec<ChatSession>> {
+    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "select s.*, (select count(*) from chat_messages m where m.session_id = s.id) as message_count,
+          a.account as scope_account,a.region as scope_region,a.selection,
+          r.created_at as analyzed_at, coalesce(e.requested,r.model_id) as last_model,e.engine,e.actual
+         from chat_sessions s left join ai_scope a on a.session=s.id
+         left join chat_messages r on r.id=(select id from chat_messages where session_id=s.id and role='assistant' order by seq desc limit 1)
+         left join ai_execution e on e.message=r.id",
+    );
+    if let Some(id) = id {
+        query.push(" where s.id=").push_bind(id);
+    } else {
+        query.push(" order by coalesce(r.created_at,s.updated_at) desc");
+    }
+    let rows = query
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
 
     Ok(rows
         .into_iter()
         .map(|row| ChatSession {
+            workspace_ids: row
+                .get::<Option<String>, _>("selection")
+                .map(|s| serde_json::from_str(&s).unwrap_or_default()),
+            scope_account: row.get("scope_account"),
+            scope_region: row.get("scope_region"),
+            analyzed_at: row.get("analyzed_at"),
+            last_model: row.get("last_model"),
+            engine: row.get("engine"),
+            actual: row.get("actual"),
             job: row
                 .get::<Option<String>, _>("job_context")
                 .and_then(|raw| serde_json::from_str(&raw).ok()),
@@ -1641,17 +1732,28 @@ mod tests {
         assert!(patrol_tools.iter().any(|t| t == "execute_sql_*"));
 
         let reconcile_tools = reconcile.enabled_tools.as_deref().unwrap_or_default();
-        assert!(reconcile_tools.iter().any(|t| t == "compare_table_freshness"));
+        assert!(reconcile_tools
+            .iter()
+            .any(|t| t == "compare_table_freshness"));
         assert!(!reconcile_tools.iter().any(|t| t == "propose_rerun_job"));
 
         let emr_prompt = emr.system_prompt.as_deref().unwrap_or_default();
         assert!(emr_prompt.contains("find_job"), "{emr_prompt}");
         assert!(emr_prompt.contains("analyze_job_failure"), "{emr_prompt}");
         let patrol_prompt = patrol.system_prompt.as_deref().unwrap_or_default();
-        assert!(patrol_prompt.contains("compare_table_freshness"), "{patrol_prompt}");
+        assert!(
+            patrol_prompt.contains("compare_table_freshness"),
+            "{patrol_prompt}"
+        );
         let reconcile_prompt = reconcile.system_prompt.as_deref().unwrap_or_default();
-        assert!(reconcile_prompt.contains("compare_table_freshness"), "{reconcile_prompt}");
-        assert!(reconcile_prompt.contains("Do not call propose_rerun_job"), "{reconcile_prompt}");
+        assert!(
+            reconcile_prompt.contains("compare_table_freshness"),
+            "{reconcile_prompt}"
+        );
+        assert!(
+            reconcile_prompt.contains("Do not call propose_rerun_job"),
+            "{reconcile_prompt}"
+        );
     }
 
     #[tokio::test]
@@ -1680,10 +1782,9 @@ mod tests {
             .unwrap();
         assert_eq!(id, "dbhub-c1");
 
-        let again =
-            ensure_dbhub_assistant(&pool, "c1", "bigdata_etl", "execute_sql_bigdata_etl")
-                .await
-                .unwrap();
+        let again = ensure_dbhub_assistant(&pool, "c1", "bigdata_etl", "execute_sql_bigdata_etl")
+            .await
+            .unwrap();
         assert_eq!(again, id);
         assert_eq!(
             list_assistants(&pool)
@@ -1695,10 +1796,9 @@ mod tests {
             1
         );
 
-        let renamed =
-            ensure_dbhub_assistant(&pool, "c1", "Bigdata ETL", "execute_sql_bigdata_etl")
-                .await
-                .unwrap();
+        let renamed = ensure_dbhub_assistant(&pool, "c1", "Bigdata ETL", "execute_sql_bigdata_etl")
+            .await
+            .unwrap();
         assert_eq!(renamed, id);
         let assistant = list_assistants(&pool)
             .await
@@ -2507,5 +2607,91 @@ mod tests {
         // A blank revision and a missing row are both rejected.
         assert!(update_message_content(&pool, &q.id, "   ").await.is_err());
         assert!(update_message_content(&pool, "nope", "x").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_the_old_default_receives_automatic_workspace_permissions() {
+        let pool = test_pool().await;
+        sqlx::query("drop table ai_tool_preferences")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("update chat_assistants set enabled_tools=? where id=?")
+            .bind(r#"["list_accounts","find_job","analyze_job_failure","list_job_log_objects","get_job_log_text","match_runbooks","propose_rerun_job"]"#)
+            .bind(BUILT_IN_ASSISTANT_ID)
+            .execute(&pool).await.unwrap();
+        sqlx::query("update chat_assistants set enabled_tools='[]' where id=?")
+            .bind(PATROL_ASSISTANT_ID)
+            .execute(&pool)
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let list = list_assistants(&pool).await.unwrap();
+        let emr = list.iter().find(|a| a.id == BUILT_IN_ASSISTANT_ID).unwrap();
+        let patrol = list.iter().find(|a| a.id == PATROL_ASSISTANT_ID).unwrap();
+        assert!(emr
+            .enabled_tools
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|s| s == "read_workspace_file"));
+        assert_eq!(patrol.enabled_tools, Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn execution_snapshot_and_permissions_survive_configuration_changes() {
+        let pool = test_pool().await;
+        let id = session(&pool).await;
+        let row = append_message(
+            &pool,
+            &id,
+            ChatRole::Assistant,
+            NewMessage {
+                model_id: Some("agent:claude::"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query("insert into ai_execution values(?,'claude','deepseek-demo','agent:claude::')")
+            .bind(&row.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("update chat_sessions set model_id='agent:codex::'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let tools = vec!["find_job".to_string()];
+        update_assistant(
+            &pool,
+            BUILT_IN_ASSISTANT_ID,
+            AssistantPatch {
+                enabled_tools: Some(Some(&tools)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        migrate(&pool).await.unwrap();
+        let s = list_sessions(&pool).await.unwrap().pop().unwrap();
+        assert_eq!(s.actual.as_deref(), Some("deepseek-demo"));
+        assert_eq!(s.last_model.as_deref(), Some("agent:claude::"));
+        assert!(s.analyzed_at.is_some());
+        let a = list_assistants(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == BUILT_IN_ASSISTANT_ID)
+            .unwrap();
+        assert_eq!(a.enabled_tools, Some(tools));
+        delete_session(&pool, &id).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("select count(*) from ai_execution")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
     }
 }

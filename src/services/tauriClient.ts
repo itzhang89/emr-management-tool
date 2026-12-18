@@ -124,7 +124,30 @@ import type {
 export type InvokeFunction = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 export type UpdateProgressHandler = (percent: number) => void;
 
+export interface WorkspaceConfig {
+  name: string;
+  description: string;
+  instructions: string;
+  extensions: string;
+  ignore: string;
+  priority: number;
+  enabled: boolean;
+  recursive: boolean;
+  search: boolean;
+  read: boolean;
+}
+export interface Workspace { id: string; root: string; config: WorkspaceConfig }
+export interface WorkspaceChange {
+  action: "local" | "s3" | "edit" | "remove";
+  uri?: string;
+  config?: WorkspaceConfig;
+  id?: string;
+}
+export type AgentKind = "codex" | "claude";
+
 export interface LocalAgentStatus {
+  claudePaths?: { directory: string | null; settings: string | null } | null;
+  providerHost?: string | null;
   path: string | null;
   enabled: boolean;
   version: string | null;
@@ -314,9 +337,18 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     updateRemediationRunbook: (id: string, request: RemediationRunbookInput) =>
       call<RemediationRunbook>("update_remediation_runbook", { id, request }),
     deleteRemediationRunbook: (id: string) => call<void>("delete_remediation_runbook", { id }),
-    localAgentStatus: (probe = false) => invoke<LocalAgentStatus>("local_agent_status", { probe }),
-    configureLocalAgent: (enabled: boolean, pick = false, reset = false) =>
-      invoke<LocalAgentStatus>("configure_local_agent", { enabled, pick, reset }),
+    localAgentStatus: (agent: AgentKind, probe = false) => invoke<LocalAgentStatus>("local_agent_status", { agent, probe }),
+    configureClaudePath: (directory: boolean, clear: boolean) =>
+      invoke<LocalAgentStatus>("configure_claude_path", { directory, clear }),
+    configureLocalAgent: (agent: AgentKind, enabled: boolean, pick = false, reset = false) =>
+      invoke<LocalAgentStatus>("configure_local_agent", { agent, enabled, pick, reset }),
+    workspaces: (account: string, region: string) => invoke<Workspace[]>("workspaces", { account, region }),
+    changeWorkspace: (account: string, region: string, change: WorkspaceChange) =>
+      invoke<Workspace[]>("change_workspace", { account, region, ...change }),
+    selectWorkspaces: (account: string, region: string, session: string, ids: string[]) =>
+      invoke<void>("select_workspaces", { account, region, session, ids }),
+    workspacePreview: (account: string, region: string, id: string, path: string, line: number) =>
+      invoke<{ lines: string[]; startLine: number; partial: boolean }>("workspace_preview", { account, region, id, path, line }),
     listLlmProviders: () => call<LlmProvider[]>("list_llm_providers"),
     createLlmProvider: (request: CreateLlmProviderRequest) => call<string>("create_llm_provider", request),
     updateLlmProvider: (request: UpdateLlmProviderRequest) => call<void>("update_llm_provider", request),

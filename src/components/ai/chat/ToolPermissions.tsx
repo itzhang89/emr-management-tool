@@ -1,3 +1,4 @@
+import { workspaceTools } from "@/hooks/useWorkspaces";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -23,7 +24,10 @@ export function ToolPermissions({
     queryFn: () => tauriClient.listMcpTools(),
     staleTime: 10000
   });
-  const available = tools.data ?? [];
+  const available = [
+    ...(tools.data ?? []),
+    ...Object.entries(workspaceTools).map(([name, description]) => ({ name, description, category: "workspace" }))
+  ];
   const names = available.map((x) => x.name);
   const selected = value ?? names;
   const groups: Record<string, string> = {
@@ -32,9 +36,11 @@ export function ToolPermissions({
     glue: "Glue / Athena",
     dbhub: "DBHub",
     runbook: t("Runbooks"),
+    workspace: t("Workspaces"),
     missing: t("Unavailable")
   };
   const labels: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(workspaceTools).map(([k, v]) => [k, t(v)])),
     analyze_job_failure: t("Analyze job failure"),
     find_job: t("Find job"),
     list_accounts: t("Accounts"),

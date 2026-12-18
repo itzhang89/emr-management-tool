@@ -21,10 +21,14 @@ const chatCancel = vi.fn();
 const regenerateChatMessage = vi.fn();
 const updateChatMessage = vi.fn();
 const clearChatContext = vi.fn();
+const listWorkspaces = vi.fn();
+const selectWorkspaces = vi.fn();
 
 vi.mock("@/services/tauriClient", () => ({
   tauriClient: {
-    localAgentStatus: () => localAgentStatus(),
+    workspaces: (...args: unknown[]) => listWorkspaces(...args),
+    selectWorkspaces: (...args: unknown[]) => selectWorkspaces(...args),
+    localAgentStatus: (kind: string) => localAgentStatus(kind),
     listChatAssistants: () => listChatAssistants(),
     listChatSessions: () => listChatSessions(),
     listChatMessages: (id: string) => listChatMessages(id),
@@ -175,6 +179,8 @@ function renderPanel(onConfigureModels = vi.fn(), account?:{id:string; region:st
 describe("ChatPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listWorkspaces.mockResolvedValue([]);
+    selectWorkspaces.mockResolvedValue(undefined);
     localAgentStatus.mockResolvedValue({enabled:false});
     streamHandlers = null;
     listChatAssistants.mockResolvedValue([assistant()]);
@@ -200,6 +206,21 @@ describe("ChatPanel", () => {
     expect(createChatSession).toHaveBeenCalledWith(expect.objectContaining({job,modelId}));
     expect(screen.getByRole("combobox",{name:"Reasoning effort"})).toHaveTextContent("medium");
     expect(screen.getByRole("button",{name:/Engine · Codex CLI/})).toBeInTheDocument();
+  });
+
+  it("starts with Claude Code when only that CLI is ready", async () => {
+    listLlmProviders.mockResolvedValue([]);
+    localAgentStatus.mockImplementation(async (kind) => ({
+      enabled: kind === "claude", authenticated: kind === "claude", models: []
+    }));
+    listChatAssistants.mockResolvedValue([assistant({ id: "emr-failure-analysis" })]);
+    const user = userEvent.setup();
+    renderPanel();
+    await screen.findByRole("button", {name: "Engine · Claude Code"});
+    await user.type(screen.getByLabelText("Message"), "hello{Enter}");
+    await waitFor(() => expect(createChatSession).toHaveBeenCalledWith({
+      assistantId: "emr-failure-analysis", modelId: "agent:claude::"
+    }));
   });
 
   it("does not silently switch a disabled Codex conversation to an API model", async () => {
@@ -384,6 +405,46 @@ describe("ChatPanel", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteChatSession).toHaveBeenCalledWith("s1"));
+  });
+
+  it("shows the recorded agent and served model, filtering out other account scopes", async () => {
+    const user = userEvent.setup();
+    const job={accountId:"prod",region:"eu-west-1",jobId:"000000038jivpdpghef",virtualClusterId:"vc",jobName:"pipeline",createdAt:"2026-12-01"};
+    listChatSessions.mockResolvedValue([
+      session({id:"one",job,modelId:"agent:codex::",lastModel:"agent:claude:sonnet:",actual:"deepseek-demo"}),
+      session({id:"other",title:"Account B",scopeAccount:"b",scopeRegion:job.region}),
+      session({id:"plain",title:"Manual chat"})
+    ]);
+    renderPanel(vi.fn(),{id:job.accountId,region:job.region});
+    expect(await screen.findByText(job.jobId)).toBeInTheDocument();
+    expect(screen.queryByText("Account B")).not.toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox"),"deepseek");
+    expect(screen.getByText("Claude Code / deepseek-demo")).toBeInTheDocument();
+    expect(screen.queryByText("Manual chat")).not.toBeInTheDocument();
+  });
+
+  it("preserves an empty scope when switching engines after a folder was disabled", async () => {
+    const user = userEvent.setup();
+    const account = { id: "qa", region: "eu-central-1" };
+    const current = session({ messageCount: 1, workspaceIds: ["disabled"] });
+    listChatSessions.mockResolvedValue([current]);
+    listChatMessages.mockResolvedValue([message()]);
+    listWorkspaces.mockResolvedValue([
+      { id: "disabled", root: "/inactive", config: { enabled: false } },
+      { id: "new", root: "/new", config: { enabled: true, name: "New" } }
+    ]);
+    localAgentStatus.mockResolvedValue({ enabled: true, authenticated: true, models: [] });
+    createChatSession.mockImplementationOnce(async () => {
+      listChatSessions.mockResolvedValue([current, session({ id: "next", modelId: "agent:codex::" })]);
+      return "next";
+    });
+    renderPanel(vi.fn(), account);
+    await user.click(await screen.findByRole("button", { name: current.title }));
+    await screen.findByText("why did it fail?");
+    await user.click(screen.getByRole("button", { name: "Engine · AI providers" }));
+    await user.click(await screen.findByRole("button", { name: /Codex CLI/ }));
+    await waitFor(() => expect(selectWorkspaces).toHaveBeenCalledWith(account.id, account.region, "next", []));
+    expect(chatSend).not.toHaveBeenCalled();
   });
 
   it("filters assistants and conversations together", async () => {

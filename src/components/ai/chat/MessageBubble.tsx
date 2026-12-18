@@ -1,4 +1,4 @@
-import { parseCodex } from "@/hooks/useLocalAgent";
+import { agentNames, parseAgent } from "@/hooks/useLocalAgent";
 import { useAiPreferences } from "@/services/aiPreferences";
 import { useState } from "react";
 import { format as formatDate } from "date-fns";
@@ -218,7 +218,7 @@ export function AssistantMessage({
   // re-answered at all (two or more versions), the capsules ride along with the
   // action row so switching versions needs no trip through the "@" model menu.
   const multipleVersions = versions.length > 1;
-  const agent = parseCodex(modelId);
+  const agent = parseAgent(modelId);
 
   return (
     <div className="group flex gap-3" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
@@ -230,7 +230,7 @@ export function AssistantMessage({
           <span className="font-medium">{assistantName}</span>
           {modelId && (
             <span className="font-mono text-muted-foreground">
-              {agent ? ["Codex CLI", agent.model, agent.effort].filter(Boolean).join(" · ") : modelId}
+              {agent ? [agentNames[agent.kind], agent.model, agent.effort].filter(Boolean).join(" · ") : modelId}
             </span>
           )}
           {durationMs != null && !streaming && (

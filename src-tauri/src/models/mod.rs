@@ -1494,6 +1494,13 @@ pub struct JobAnalysisContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSession {
+    pub workspace_ids: Option<Vec<String>>,
+    pub scope_account: Option<String>,
+    pub scope_region: Option<String>,
+    pub analyzed_at: Option<String>,
+    pub last_model: Option<String>,
+    pub engine: Option<String>,
+    pub actual: Option<String>,
     pub job: Option<JobAnalysisContext>,
     pub id: String,
     pub assistant_id: String,

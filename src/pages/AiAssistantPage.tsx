@@ -1,4 +1,4 @@
-import { parseCodex } from "@/hooks/useLocalAgent";
+import { agentNames, parseAgent } from "@/hooks/useLocalAgent";
 import { Fragment, useEffect } from "react";
 import { StoredConversations } from "@/components/ai/settings/StoredConversations";
 import { useDiscardChanges } from "@/components/layout/DiscardChanges";
@@ -23,6 +23,7 @@ import { RedactionPanel } from "@/components/ai/server/RedactionPanel";
 import { RunbooksPanel } from "@/components/ai/runbooks/RunbooksPanel";
 
 import { Settings2 } from "lucide-react";
+import { WorkspaceSettings } from "@/components/ai/settings/WorkspaceSettings";
 import { LocalAgentSettings } from "@/components/ai/settings/LocalAgentSettings";
 import { ReplySettings } from "@/components/ai/settings/ReplySettings";
 import { AssistantFormDialog } from "@/components/ai/chat/AssistantFormDialog";
@@ -125,8 +126,8 @@ function AssistantSettings() {
               </button>
               <span className="truncate px-3 font-mono text-xs">
                 {a.defaultModelId
-                  ? parseCodex(a.defaultModelId)
-                    ? "Codex CLI"
+                  ? parseAgent(a.defaultModelId)
+                    ? agentNames[parseAgent(a.defaultModelId)!.kind]
                     : (models.find((m) => m.id === a.defaultModelId)?.modelId ?? t("Unavailable"))
                   : t("Use default")}
               </span>
@@ -229,6 +230,7 @@ export function AiAssistantPage(nav: JobNavigation) {
     ["agents", t("Local agents"), <LocalAgentSettings />],
     ["assistants", t("Manage assistants"), <AssistantSettings />],
     ["preferences", t("Reply preferences"), <ReplySettings />],
+    ["workspaces", t("Workspaces"), <WorkspaceSettings />],
     ["redact", t("Redaction"), <RedactionPanel onDirty={setDirty} />],
     ["server", t("MCP Server"), <McpServerPanel onAudit={() => setSection("audit")} />],
     ["audit", t("Audit"), <McpAuditPanel />],
@@ -277,6 +279,10 @@ export function AiAssistantPage(nav: JobNavigation) {
             setTab("runbooks");
           }}
           visible={tab === "chat"}
+          onConfigureWorkspaces={() => {
+            setSection("workspaces");
+            setTab("settings");
+          }}
           onConfigureAgents={() => {
             setSection("agents");
             setTab("settings");
@@ -298,12 +304,16 @@ export function AiAssistantPage(nav: JobNavigation) {
           onValueChange={(next) => requestLeave(dirty, () => setSection(next))}
           className="flex h-full gap-4"
         >
-          <TabsList className="h-fit w-40 shrink-0 flex-col items-stretch gap-1 rounded-xl border bg-card p-2">
+          <TabsList className="workspace-scroll h-fit max-h-full overflow-y-auto w-40 shrink-0 flex-col items-stretch gap-1 rounded-xl border bg-card p-2">
             {panels.map(([id, label]) => (
               <Fragment key={id}>
-                {["providers", "redact", "data"].includes(id) && (
+                {["providers", "workspaces", "data"].includes(id) && (
                   <span className="px-3 pb-1 pt-2 text-[11px] text-muted-foreground">
-                    {id === "providers" ? t("Basics") : id === "redact" ? t("Tools & security") : t("Data management")}
+                    {id === "providers"
+                      ? t("Basics")
+                      : id === "workspaces"
+                        ? t("Tools & security")
+                        : t("Data management")}
                   </span>
                 )}
                 <TabsTrigger

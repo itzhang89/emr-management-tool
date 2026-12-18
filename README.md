@@ -255,7 +255,7 @@ or AWS accounts; large result sets keep only their metadata with a rerun hint.
 
 ## AI Assistant
 
-The **AI Assistant** page collects the app's AI capabilities into four tabs.
+Use **AI Assistant** to open conversations, maintain runbooks and manage AI settings.
 
 **Chat** answers questions about job failures, database analysis, daily ETL
 patrol, and source↔warehouse freshness. Assistants are presets — a system prompt,
@@ -277,6 +277,41 @@ DBHub connection workspaces open Chat under a per-connection assistant
 (`DB · <connection>`), restricted to that connection's `execute_sql_<slug>`
 tool, so analyses for the same database stay grouped. Every tool call the model
 makes is shown as an expandable step with its arguments and result.
+
+### Workspaces and conversation history
+
+In **AI settings → Workspaces**, add a local project folder or an S3 prefix
+for the active AWS account and region. Give each folder a name, purpose and
+search hints. For example, suggest looking under `resources/sql` for files
+matching the job name. **Advanced settings** controls extensions, excluded
+folders and priority. Search hints cannot grant permissions.
+
+- Job History → Analyze starts with enabled folders for EMR failure analysis.
+  Use the **Workspaces** menu in the composer to narrow or clear the selection.
+  Other chats start with no folder access. The assistant must also have the
+  corresponding tool permissions.
+- Chat can list authorized roots, browse subfolders, find files by glob, search
+  for literal text and read numbered lines. Try “Find `**/Main.scala` and explain
+  the error at line 128.” Click a file in the tool result to preview the current
+  version. Check the deployed revision before drawing conclusions.
+- File listings are cached for five minutes, up to 10,000 local entries or ten
+  S3 pages. Content searches check at most eight candidate files of up to 2 MiB
+  each. Narrow a partial search with a path pattern. Reads default to 80 lines
+  and are capped at 200. Each reply has a shared limit of 12 workspace calls
+  and roughly 58,000 characters of file results. With reading disabled,
+  searches return paths and line numbers only. Workspace tools cannot change
+  files or run commands.
+- The sidebar shows the last analysis time, engine, recorded model and job ID.
+  Search by model, agent, title or job ID. Older conversations may lack a
+  recorded engine or model.
+
+In **AI settings → Local agents**, enable a locally installed Codex CLI or
+Claude Code. The CLI manages authentication. Claude Code can use compatible
+endpoints configured with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` in
+the same settings file. Its workspace bridge runs only for the current turn
+on a private loopback port. Workspace tools are unavailable to external MCP clients.
+
+### Runbooks and providers
 
 **Runbooks** (AI Assistant tab) store match rules and remediation advice. An
 *approved* runbook that includes an EMR rerun action allows Chat's
@@ -307,6 +342,12 @@ Before this feature the app sent data to AWS and nowhere else. Chat changes that
 your messages and the tool results, including log excerpts, go to the provider you
 configure. No provider is configured by default.
 
+- **Workspace data can reach the selected model.** This includes folder names,
+  hints, relative file paths, search matches and excerpts. Only authorize
+  projects without secrets. Redaction is best effort. Tool history stores
+  references and line numbers instead of file contents, but the answer can
+  quote excerpts. Removing a folder revokes future reads and keeps previous
+  answers and the original files.
 - **AWS credentials never reach the model.** They stay in the AWS SDK clients;
   `list_accounts` exposes only account display names and regions.
 - **Stored LLM API keys are masked in the UI.** They are stored per endpoint in

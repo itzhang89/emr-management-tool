@@ -1,3 +1,5 @@
+import { workspaceTools } from "@/hooks/useWorkspaces";
+import { WorkspaceFiles } from "./WorkspaceFiles";
 import { AuditDrawer } from "../server/McpAuditPanel";
 import { useEffect, useState } from "react";
 import { ChevronRight, CircleAlert, LoaderCircle, Wrench } from "lucide-react";
@@ -78,8 +80,10 @@ function confirmationFromResult(result: Record<string, unknown> | null | undefin
 }
 
 const toolLabels: Record<string, string> = {
+  ...workspaceTools,
   find_job: "Locate job",
   analyze_job_failure: "Inspect job failure",
+  inspect_job_source: "Inspect ETL source",
   list_job_log_objects: "Find logs",
   get_job_log_text: "Read job logs",
   match_runbooks: "Match runbooks",
@@ -178,7 +182,8 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
         </span>
       </button>
 
-      {failed && step.auditId && (
+      {step.tool in workspaceTools && step.result && <WorkspaceFiles result={step.result} />}
+      {(failed || (expanded && step.tool in workspaceTools)) && step.auditId && (
         <Button size="sm" variant="link" onClick={() => setAudit(true)}>
           {t("Call details")}
         </Button>
@@ -228,7 +233,7 @@ export function ToolCallStep({ step }: { step: ToolStep }) {
             <div className="space-y-1">
               <p className="text-[10px] font-medium uppercase tracking-wide text-destructive">{t("Error")}</p>
               <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-destructive/10 p-2 font-mono text-xs leading-relaxed text-destructive">
-                {step.error}
+                {t(step.error)}
               </pre>
             </div>
           ) : step.result != null ? (

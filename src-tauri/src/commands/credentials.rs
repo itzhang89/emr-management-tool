@@ -368,6 +368,9 @@ async fn persist_account(app: &AppHandle, mut account: AwsAccount) -> AppResult<
     }
 
     repository::upsert_aws_account(&pool, &account).await?;
+    if account.is_active {
+        crate::chat::agent::source::account_changed();
+    }
     let _ = app;
     Ok(account)
 }
@@ -380,6 +383,7 @@ pub async fn set_active_aws_account(request: serde_json::Value) -> AppResult<Aws
         .ok_or_else(|| AppError::validation("accountId is required."))?;
     let pool = repository::pool().await?;
     repository::set_active_aws_account(&pool, account_id).await?;
+    crate::chat::agent::source::account_changed();
     repository::get_aws_account(&pool, account_id)
         .await?
         .map(AwsAccountSummary::from)
@@ -428,6 +432,7 @@ pub async fn update_aws_account(
     let new_secret = trim_opt(request.secret_access_key.clone());
     let credentials_touched = new_access_key.is_some() || new_secret.is_some();
 
+    let switched_region = account.is_active && account.region != region;
     account.region = region.to_string();
     account.updated_at = Utc::now();
     account.auth_method = target_method;
@@ -490,6 +495,9 @@ pub async fn update_aws_account(
     }
 
     repository::upsert_aws_account(&pool, &account).await?;
+    if switched_region {
+        crate::chat::agent::source::account_changed();
+    }
     Ok(AwsAccountSummary::from(account))
 }
 
@@ -753,7 +761,13 @@ pub async fn delete_aws_account(
         }
     }
 
+    let was_active = repository::active_aws_account(&pool)
+        .await?
+        .is_some_and(|a| a.id == account_id);
     repository::delete_aws_account(&pool, account_id).await?;
+    if was_active {
+        crate::chat::agent::source::account_changed();
+    }
 
     let mut accounts = repository::list_aws_accounts(&pool).await?;
     if !accounts.iter().any(|account| account.is_active) {
