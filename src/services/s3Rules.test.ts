@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { getS3ObjectEditability } from "./s3Rules";
 
 describe("getS3ObjectEditability", () => {
+  it.each(["properties", "PROPERTIES", "ini", "toml", "xml", "jsonl", "sh", "hql"])("allows .%s", (ext) => {
+    expect(getS3ObjectEditability({ key: `config/job.${ext}`, size: 15 }).editable).toBe(true);
+  });
+
   it("allows documented text extensions", () => {
     expect(getS3ObjectEditability({ key: "jobs/query.sql", size: 1024 })).toEqual({
       editable: true,

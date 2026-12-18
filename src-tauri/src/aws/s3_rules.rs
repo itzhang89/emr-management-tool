@@ -10,6 +10,34 @@ const EDITABLE_EXTENSIONS: &[&str] = &[
     "sc",
     "csv",
     "py",
+    "ini",
+    "cfg",
+    "config",
+    "cnf",
+    "toml",
+    "env",
+    "xml",
+    "jsonl",
+    "ndjson",
+    "jsonc",
+    "tsv",
+    "md",
+    "markdown",
+    "rst",
+    "sh",
+    "bash",
+    "zsh",
+    "hql",
+    "hive",
+    "java",
+    "js",
+    "ts",
+    "r",
+    "pyspark",
+    "gradle",
+    "sbt",
+    "sqltemplate",
+    "hocon",
 ];
 const EDITOR_LIMIT_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -57,6 +85,22 @@ pub fn s3_object_editability(key: &str, size: u64) -> S3ObjectEditability {
 #[cfg(test)]
 mod tests {
     use super::s3_object_editability;
+
+    #[test]
+    fn common_text_files() {
+        for ext in [
+            "properties",
+            "PROPERTIES",
+            "ini",
+            "toml",
+            "xml",
+            "jsonl",
+            "sh",
+            "hql",
+        ] {
+            assert!(s3_object_editability(&format!("config/job.{ext}"), 15).editable);
+        }
+    }
 
     #[test]
     fn allows_documented_text_extensions() {
