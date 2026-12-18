@@ -37,6 +37,7 @@ vi.mock("@/components/emr/JobRunTrendChart", () => ({
 describe("DashboardPage", () => {
   beforeEach(() => {
     useEffectiveVirtualClusterId.mockReturnValue("vc-1");
+    const createdNow = new Date().toISOString();
     useDashboardJobRuns.mockReturnValue({
       data: [
         {
@@ -44,21 +45,21 @@ describe("DashboardPage", () => {
           name: "ok",
           state: "COMPLETED",
           virtualClusterId: "vc-1",
-          createdAt: new Date().toISOString()
+          createdAt: createdNow
         },
         {
           id: "job-2",
           name: "bad",
           state: "FAILED",
           virtualClusterId: "vc-1",
-          createdAt: new Date().toISOString()
+          createdAt: createdNow
         },
         {
           id: "job-3",
-          name: "run",
+          name: "BAD_260803_0245",
           state: "RUNNING",
           virtualClusterId: "vc-1",
-          createdAt: new Date().toISOString()
+          createdAt: createdNow
         },
         {
           id: "job-4",
@@ -87,7 +88,8 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("combobox", { name: "Recent activity range" })).toHaveTextContent("Last 24 hours");
     const ranking = screen.getByRole("table", { name: "Most frequent job failures" });
     expect(within(ranking).getAllByRole("row")).toHaveLength(2);
-    expect(within(ranking).getByRole("row", { name: "bad Failed 1" })).toBeInTheDocument();
+    expect(within(ranking).getByRole("columnheader", { name: "Failed / total" })).toBeInTheDocument();
+    expect(within(ranking).getByRole("row", { name: "bad Failed 1 / 2" })).toBeInTheDocument();
     expect(screen.queryByText("Recent Jobs")).not.toBeInTheDocument();
     const oldestDay = new Date();
     oldestDay.setDate(oldestDay.getDate() - 6);
@@ -100,6 +102,7 @@ describe("DashboardPage", () => {
     const onOpenFailedJob = vi.fn();
     render(<DashboardPage onOpenFailedJob={onOpenFailedJob} />);
 
+    expect(screen.getByText("Click a job name for its run history or the failure count for failed runs.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "15d" }));
 
     expect(useDashboardJobRuns).toHaveBeenLastCalledWith("vc-1", expect.any(String), 15);
@@ -107,7 +110,7 @@ describe("DashboardPage", () => {
     expect(screen.getByTestId("hourly-chart")).toHaveTextContent("1 failures");
     expect(screen.getByText("Success Rate (15d)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Select earliest day with failures" }));
-    expect(screen.getByRole("row", { name: "BAD Failed 1" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "BAD Failed 1 / 1" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "BAD" }));
 
     expect(onOpenFailedJob).toHaveBeenCalledWith(expect.objectContaining({
@@ -123,7 +126,7 @@ describe("DashboardPage", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Back to last 24 hours" }));
-    expect(screen.getByRole("row", { name: "bad Failed 1" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "bad Failed 1 / 2" })).toBeInTheDocument();
   });
 
   it("opens the full bucket on double click and preserves daily legend and range settings", async () => {

@@ -250,6 +250,7 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
 
     // Columns added after the table shipped. `create table if not exists` leaves
     // an existing database unchanged, so later columns arrive here.
+    migrate_execution_requested_model(pool).await?;
     if !assistant_column_exists(pool, "match_question_language").await? {
         sqlx::query(
             "alter table chat_assistants add column match_question_language integer not null default 1",
@@ -307,6 +308,38 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
         }
     }
     seed_built_in_assistants(pool).await
+}
+
+async fn migrate_execution_requested_model(pool: &SqlitePool) -> AppResult<()> {
+    const HAS_REQUESTED: &str =
+        "select exists(select 1 from pragma_table_info('ai_execution') where name = 'requested')";
+    if sqlx::query_scalar::<_, bool>(HAS_REQUESTED)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?
+    {
+        return Ok(());
+    }
+
+    // Multiple IPC commands may open the database at the same time.
+    let mut tx = pool
+        .begin_with("begin immediate")
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    let has_requested: bool = sqlx::query_scalar(HAS_REQUESTED)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    if !has_requested {
+        sqlx::query("alter table ai_execution add column requested text")
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| AppError::storage(error.to_string()))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|error| AppError::storage(error.to_string()))?;
+    Ok(())
 }
 
 /// Whether `chat_assistants` already has a column — guards the alter above.
@@ -2636,6 +2669,48 @@ mod tests {
             .iter()
             .any(|s| s == "read_workspace_file"));
         assert_eq!(patrol.enabled_tools, Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn upgrades_execution_rows_without_a_requested_model() {
+        let pool = test_pool().await;
+        sqlx::query("alter table ai_execution drop column requested")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let id = session(&pool).await;
+        let reply = append_message(
+            &pool,
+            &id,
+            ChatRole::Assistant,
+            NewMessage {
+                model_id: Some("agent:claude::"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query("insert into ai_execution(message, engine, actual) values(?, 'claude', 'legacy-model')")
+            .bind(&reply.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(list_sessions(&pool)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("no such column: e.requested"));
+
+        migrate(&pool).await.unwrap();
+        migrate(&pool).await.unwrap();
+        let old = list_sessions(&pool).await.unwrap().pop().unwrap();
+        assert_eq!(old.id, id);
+        assert_eq!(old.engine.as_deref(), Some("claude"));
+        assert_eq!(old.actual.as_deref(), Some("legacy-model"));
+        assert_eq!(old.last_model.as_deref(), Some("agent:claude::"));
+
+        let new_id = session(&pool).await;
+        assert_eq!(session_by_id(&pool, &new_id).await.unwrap().message_count, 0);
     }
 
     #[tokio::test]

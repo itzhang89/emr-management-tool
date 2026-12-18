@@ -416,6 +416,7 @@ const ai: TranslationDictionary = {
   "Label (optional)": "标签（可选）",
   "Loading conversation...": "正在加载对话...",
   "Loading conversations...": "正在加载对话列表...",
+  "Could not load conversations.": "无法加载对话列表。",
   "Loading entries...": "正在加载记录...",
   "Loading model list...": "正在加载模型列表...",
   "Loading providers...": "正在加载提供商...",

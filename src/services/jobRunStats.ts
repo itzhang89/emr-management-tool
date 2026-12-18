@@ -61,6 +61,7 @@ interface FailedJobCount {
   lastFailure: number;
   name: string;
   count: number;
+  total: number;
 }
 
 export type DashboardHistoryIntent = DashboardHistoryQuery & { accountId: string };
@@ -176,12 +177,14 @@ export function rankFailedJobs(
     const key = jobTitleKey(name);
     let entry = groups.get(key);
     if (!entry) {
-      entry = { name, count: 0, latest: job, lastFailure: -Infinity };
+      entry = { name, count: 0, total: 0, latest: job, lastFailure: -Infinity };
       groups.set(key, entry);
     } else if (created > Date.parse(entry.latest.createdAt)) {
       entry.latest = job;
     }
-    if (job.state === "FAILED" && created <= to) {
+    if (created > to) continue;
+    entry.total++;
+    if (job.state === "FAILED") {
       if (created > entry.lastFailure) {
         entry.name = name;
         entry.lastFailure = created;

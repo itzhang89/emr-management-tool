@@ -1,5 +1,5 @@
 import { formatModShortcut } from "@/lib/keyboardShortcut";
-import { ConversationRow, engineLabel } from "./ConversationRow";
+import { conversationTimeLabel, engineLabel } from "./ConversationRow";
 import { useEffect, useMemo, useState } from "react";
 import {
   Bot,
@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { jobGroupName, jobThreadKey, threadRows } from "@/services/aiAnalyzeJob";
 import type { ChatAssistant, ChatSession } from "@/types/domain";
 
 /**
@@ -90,7 +91,7 @@ export function AssistantSidebar({
         };
       })
       .filter((group) => group.matched);
-  }, [assistants, sessions, filter, t, activeSessionId]);
+  }, [assistants, sessions, filter, t]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 pr-1">
@@ -220,39 +221,48 @@ export function AssistantSidebar({
                   <p className="pl-6 text-xs text-muted-foreground">{t("No conversations yet.")}</p>
                 ) : (
                   <div className="pl-2">
-                    {own.map((session) => (
-                      <div
-                        key={session.id}
-                        className={cn(
-                          "group/session relative flex h-12 items-center rounded-md",
-                          session.id === activeSessionId ? "bg-primary/10 font-medium text-primary" : "hover:bg-muted"
-                        )}
-                      >
-                        <ConversationRow
-                          session={session}
-                          active={session.id === activeSessionId}
-                          onClick={() => onSelectSession(session.id)}
-                        />
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className={cn(
-                                "absolute right-0 size-7 bg-muted shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/session:opacity-100 focus-visible:opacity-100",
-                                session.job && "bottom-0"
-                              )}
-                              aria-label={t("Delete conversation {title}", { title: session.title })}
-                              onClick={() => onDeleteSession(session)}
-                            >
-                              <Trash2 className="size-3" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t("Delete conversation")}</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    ))}
+                    {threadRows(own, activeSessionId).map((session) => {
+                      const title = session.job ? jobGroupName(session.job.jobName, session.job.jobId) : session.title;
+                      const active = session.id === activeSessionId;
+                      return (
+                        <div
+                          key={jobThreadKey(session)}
+                          className={cn(
+                            "group/session relative flex h-8 items-center rounded-md",
+                            active ? "bg-primary/10 font-medium text-primary" : "hover:bg-muted"
+                          )}
+                        >
+                          <button
+                            type="button"
+                            aria-current={active}
+                            aria-label={title}
+                            title={session.job?.jobName || title}
+                            className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left"
+                            onClick={() => onSelectSession(session.id)}
+                          >
+                            <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
+                            <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground transition-opacity group-hover/session:opacity-0 group-has-[:focus-visible]/session:opacity-0">
+                              {conversationTimeLabel(session, t("Yesterday"))}
+                            </span>
+                          </button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="pointer-events-none absolute right-0 size-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/session:pointer-events-auto group-hover/session:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                                aria-label={t("Delete conversation {title}", { title })}
+                                onClick={() => onDeleteSession(session)}
+                              >
+                                <Trash2 className="size-3" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t("Delete conversation")}</TooltipContent>
+                          </Tooltip>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

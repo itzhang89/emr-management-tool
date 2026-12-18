@@ -7,8 +7,10 @@ import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { engineLabel } from "./ConversationRow";
+import type { ModelOption } from "./ModelSelect";
 import { useT } from "@/i18n";
-import { jobAnalysisPrompt } from "@/services/aiAnalyzeJob";
+import { conversationTime, jobAnalysisPrompt } from "@/services/aiAnalyzeJob";
 import { replyPreferences } from "@/services/aiPreferences";
 import { emrService } from "@/services/emrService";
 import { liveDescribeToStartJobPayload } from "@/services/startJobPayload";
@@ -22,14 +24,15 @@ export interface JobNavigation {
   onOpenS3?: (uri: string) => void;
 }
 
-function timestamp(value: string) {
+function timestamp(value: string, pattern = "MM/dd HH:mm") {
   const date = new Date(value);
-  return isValid(date) ? format(date, "MM/dd HH:mm") : "—";
+  return isValid(date) ? format(date, pattern) : "—";
 }
 
 export function JobContext({
   session,
   runs,
+  modelOptions,
   onSelect,
   nav,
   disabled,
@@ -37,6 +40,7 @@ export function JobContext({
 }: {
   session: ChatSession;
   runs: ChatSession[];
+  modelOptions: ModelOption[];
   onSelect: (id: string) => void;
   nav: JobNavigation;
   disabled: boolean;
@@ -98,16 +102,34 @@ export function JobContext({
           {account}
         </span>
         <Select value={session.id} onValueChange={onSelect}>
-          <SelectTrigger aria-label={t("Analyzed runs")} className="h-7 w-auto gap-1 px-2 text-xs tabular-nums">
-            <SelectValue>{timestamp(context.createdAt)}</SelectValue>
+          <SelectTrigger aria-label={t("Analyzed runs")} className="h-7 w-auto shrink-0 gap-1 px-2 text-xs tabular-nums">
+            <SelectValue>{timestamp(conversationTime(session))}</SelectValue>
           </SelectTrigger>
-          <SelectContent className="workspace-scroll max-h-72 overflow-y-auto">
-            {runs.map((run) => (
-              <SelectItem key={run.id} value={run.id} textValue={timestamp(run.job!.createdAt)}>
-                <span title={run.job!.createdAt}>{timestamp(run.job!.createdAt)}</span>
-                <span className="ml-2 font-mono text-xs text-muted-foreground">{run.job!.jobId}</span>
-              </SelectItem>
-            ))}
+          <SelectContent
+            align="end"
+            className="workspace-scroll max-h-[min(18rem,var(--radix-select-content-available-height))] w-[min(34rem,var(--radix-select-content-available-width))] overflow-y-auto"
+          >
+            {runs.map((run) => {
+              const time = conversationTime(run);
+              const label = timestamp(time, "MM/dd HH:mm:ss");
+              const model = engineLabel(run, t("Default model"), modelOptions) || t("No model recorded");
+              const id = run.job!.jobId;
+              return (
+                <SelectItem
+                  key={run.id}
+                  value={run.id}
+                  textValue={[label, model, id].join(" · ")}
+                  title={[time, model, id].join(" · ")}
+                  className="[&>span:last-child]:min-w-0 [&>span:last-child]:flex-1"
+                >
+                  <span className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 text-xs">
+                    <span className="whitespace-nowrap tabular-nums text-muted-foreground">{label}</span>
+                    <span className="truncate font-medium">{model}</span>
+                    <span className="font-mono text-muted-foreground">{id}</span>
+                  </span>
+                </SelectItem>
+              );
+            })}
           </SelectContent>
         </Select>
         <Button size="sm" className="h-7 gap-1 px-2 text-xs" variant="ghost" onClick={() => nav.onOpenLogs?.(job)}>

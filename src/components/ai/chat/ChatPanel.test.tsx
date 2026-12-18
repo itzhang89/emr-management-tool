@@ -1,5 +1,5 @@
 import { useSessionStore } from "@/stores/sessionStore";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -208,6 +208,29 @@ describe("ChatPanel", () => {
     expect(screen.getByRole("button",{name:/Engine · Codex CLI/})).toBeInTheDocument();
   });
 
+  it("resumes pending job analysis when conversation loading succeeds on retry", async () => {
+    const job = {
+      accountId: "prod", region: "us-east-1", jobId: "job-retry", virtualClusterId: "vc",
+      jobName: "etl", createdAt: "2026-12-01"
+    };
+    listChatAssistants.mockResolvedValue([assistant({ id: "emr-failure-analysis" })]);
+    listChatSessions.mockResolvedValue([]).mockRejectedValueOnce(
+      new Error("no such column: e.requested")
+    );
+    createChatSession.mockImplementationOnce(async () => {
+      listChatSessions.mockResolvedValue([session({ job, assistantId: "emr-failure-analysis", modelId: "m1" })]);
+      return "s1";
+    });
+    useSessionStore.getState().setPendingAiAnalyze(job);
+    renderPanel(vi.fn(), { id: job.accountId, region: job.region });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load conversations.");
+    expect(createChatSession).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(chatSend).toHaveBeenCalledWith("s1", expect.stringContaining(job.jobId)));
+    expect(createChatSession).toHaveBeenCalledTimes(1);
+  });
+
   it("starts with Claude Code when only that CLI is ready", async () => {
     listLlmProviders.mockResolvedValue([]);
     localAgentStatus.mockImplementation(async (kind) => ({
@@ -407,19 +430,50 @@ describe("ChatPanel", () => {
     await waitFor(() => expect(deleteChatSession).toHaveBeenCalledWith("s1"));
   });
 
-  it("shows the recorded agent and served model, filtering out other account scopes", async () => {
+  it("groups jobs by name and shows each scoped conversation with its recorded model in the time picker", async () => {
     const user = userEvent.setup();
-    const job={accountId:"prod",region:"eu-west-1",jobId:"000000038jivpdpghef",virtualClusterId:"vc",jobName:"pipeline",createdAt:"2026-12-01"};
+    const job = {
+      accountId: "prod", region: "eu-west-1", jobId: "run-new", virtualClusterId: "vc",
+      jobName: "pipeline_20261202", createdAt: "2026-12-02"
+    };
+    const latest = session({
+      id: "latest", job, analyzedAt: "2026-12-02T10:00:00",
+      modelId: "agent:codex::", lastModel: "agent:claude:sonnet:", actual: "deepseek-demo"
+    });
+    const earlier = session({
+      id: "earlier", job: { ...job, jobId: "run-old", jobName: "pipeline_20261201", createdAt: "2026-12-01" },
+      analyzedAt: "2026-12-01T12:30:00", lastModel: "gpt-test", engine: "API test"
+    });
     listChatSessions.mockResolvedValue([
-      session({id:"one",job,modelId:"agent:codex::",lastModel:"agent:claude:sonnet:",actual:"deepseek-demo"}),
-      session({id:"other",title:"Account B",scopeAccount:"b",scopeRegion:job.region}),
-      session({id:"plain",title:"Manual chat"})
+      latest,
+      earlier,
+      session({ id: "other", title: "Account B", job: { ...job, accountId: "b" } }),
+      session({ id: "plain", title: "Manual chat" })
     ]);
-    renderPanel(vi.fn(),{id:job.accountId,region:job.region});
-    expect(await screen.findByText(job.jobId)).toBeInTheDocument();
+    renderPanel(vi.fn(), { id: job.accountId, region: job.region });
+
+    const group = await screen.findByRole("button", { name: "pipeline" });
+    expect(screen.getAllByRole("button", { name: "pipeline" })).toHaveLength(1);
+    expect(group).toHaveTextContent("10:00");
+    expect(group).not.toHaveTextContent("run-new");
+    expect(group).not.toHaveTextContent("Claude Code");
     expect(screen.queryByText("Account B")).not.toBeInTheDocument();
-    await user.type(screen.getByRole("searchbox"),"deepseek");
-    expect(screen.getByText("Claude Code / deepseek-demo")).toBeInTheDocument();
+    await user.click(group);
+
+    await user.click(screen.getByRole("combobox", { name: "Analyzed runs" }));
+    const list = screen.getByRole("listbox");
+    const options = within(list).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent(/12\/02 10:00:00.*Claude Code \/ deepseek-demo.*run-new/);
+    expect(options[1]).toHaveTextContent(/12\/01 12:30:00.*API test \/ gpt-test.*run-old/);
+    await user.click(options[1]);
+    await waitFor(() => expect(listChatMessages).toHaveBeenCalledWith("earlier"));
+
+    await user.click(screen.getByRole("button", { name: "Delete conversation pipeline" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("pipeline · run-old");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.type(screen.getByRole("searchbox"), "deepseek");
+    expect(screen.getByRole("button", { name: "pipeline" })).toBeInTheDocument();
     expect(screen.queryByText("Manual chat")).not.toBeInTheDocument();
   });
 

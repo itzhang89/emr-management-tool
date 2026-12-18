@@ -103,9 +103,13 @@ export function threadRows(sessions: ChatSession[], activeId: string | null) {
   return [...rows.values()];
 }
 
+export function conversationTime(session: ChatSession) {
+  return session.analyzedAt || session.updatedAt || session.createdAt || session.job?.createdAt || "";
+}
+
 export function jobRuns(sessions: ChatSession[], current: ChatSession) {
   const key = jobThreadKey(current);
   return sessions
     .filter((s) => s.job && jobThreadKey(s) === key)
-    .sort((a, b) => Date.parse(b.job!.createdAt) - Date.parse(a.job!.createdAt));
+    .sort((a, b) => (Date.parse(conversationTime(b)) || 0) - (Date.parse(conversationTime(a)) || 0));
 }

@@ -117,6 +117,8 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
   );
   const hourly = useMemo(() => aggregateHourlyJobCounts(jobs, recentWindow), [jobs, recentWindow]);
   const failedJobs = useMemo(() => rankFailedJobs(jobs, recentWindow, now.getTime()), [jobs, recentWindow, now]);
+  const failureDigits = Math.max(2, ...failedJobs.map(({ count }) => String(count).length));
+  const totalDigits = Math.max(2, ...failedJobs.map(({ total }) => String(total).length));
   const successRate = successRatePercent(daily);
   const running = useMemo(() => countRunningJobs(jobs), [jobs]);
   const recentFailures = useMemo(() => countFailedInLast24Hours(jobs, now), [jobs, now]);
@@ -261,56 +263,70 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
                   <span className="shrink-0 text-xs text-muted-foreground">{t("Top {limit}", { limit: FAILED_JOB_RANKING_LIMIT })}</span>
                 </div>
                 {failedJobs.length > 0 ? (
-                  <Table
-                    aria-label={rankingTitle}
-                    className="table-fixed"
-                    containerClassName="workspace-scroll max-h-56 overscroll-contain"
-                  >
-                    <TableHeader className="sticky top-0 z-10 bg-card">
-                      <TableRow>
-                        <TableHead scope="col" className="h-7 px-2 text-xs">{t("Job Name")}</TableHead>
-                        <TableHead scope="col" className="h-7 w-24 px-2 text-xs" title={t("Latest run across all synced dates")}>
-                          {t("Latest status")}
-                        </TableHead>
-                        <TableHead scope="col" className="h-7 w-20 px-2 text-right text-xs">{t("Failed runs")}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {failedJobs.map(({ name, count, latest, lastFailure }) => (
-                        <TableRow key={name}>
-                          <TableCell className="h-7 px-2 py-0">
-                            <Button
-                              type="button"
-                              variant="link"
-                              title={t("View run history for {name}", { name })}
-                              disabled={!onOpenFailedJob}
-                              className="block h-7 w-full truncate rounded-sm p-0 text-left text-sm"
-                              onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow, allStatesSince: lastFailure })}
-                            >
-                              {name}
-                            </Button>
-                          </TableCell>
-                          <TableCell className="h-7 px-2 py-0">
-                            <JobStateLabel state={latest.state} title={t("Latest run: {name} · {time}", {
-                              name: latest.name || latest.id, time: new Date(latest.createdAt).toLocaleString(locale)
-                            })} />
-                          </TableCell>
-                          <TableCell className="h-7 px-2 py-0 text-right">
-                            <Button
-                              type="button"
-                              variant="link"
-                              className="h-7 min-w-7 justify-end p-0 text-destructive tabular-nums"
-                              title={t("View failures for {name}", { name })}
-                              disabled={!onOpenFailedJob}
-                              onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow })}
-                            >
-                              {count}
-                            </Button>
-                          </TableCell>
+                  <>
+                    <Table
+                      aria-label={rankingTitle}
+                      className="table-fixed"
+                      containerClassName="workspace-scroll max-h-56 overscroll-contain"
+                    >
+                      <TableHeader className="sticky top-0 z-10 bg-card">
+                        <TableRow>
+                          <TableHead scope="col" className="h-7 px-2 text-xs">{t("Job Name")}</TableHead>
+                          <TableHead scope="col" className="h-7 w-24 px-2 text-xs" title={t("Latest run across all synced dates")}>
+                            {t("Latest status")}
+                          </TableHead>
+                          <TableHead scope="col" className="h-7 w-28 px-2 text-right text-xs">{t("Failed / total")}</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {failedJobs.map(({ name, count, total, latest, lastFailure }) => (
+                          <TableRow key={name}>
+                            <TableCell className="h-7 px-2 py-0">
+                              <Button
+                                type="button"
+                                variant="link"
+                                title={t("View run history for {name}", { name })}
+                                disabled={!onOpenFailedJob}
+                                className="block h-7 w-full truncate rounded-sm p-0 text-left text-sm"
+                                onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow, allStatesSince: lastFailure })}
+                              >
+                                {name}
+                              </Button>
+                            </TableCell>
+                            <TableCell className="h-7 px-2 py-0">
+                              <JobStateLabel state={latest.state} title={t("Latest run: {name} · {time}", {
+                                name: latest.name || latest.id, time: new Date(latest.createdAt).toLocaleString(locale)
+                              })} />
+                            </TableCell>
+                            <TableCell className="h-7 px-2 py-0 text-right">
+                              <div
+                                className="inline-grid items-center gap-x-1 whitespace-nowrap text-xs tabular-nums"
+                                style={{ gridTemplateColumns: `max(28px, ${failureDigits}ch) auto ${totalDigits}ch` }}
+                              >
+                                <Button
+                                  type="button"
+                                  variant="link"
+                                  className="h-7 min-w-7 justify-end p-0 text-xs text-destructive"
+                                  title={t("View failures for {name}", { name })}
+                                  disabled={!onOpenFailedJob}
+                                  onClick={() => onOpenFailedJob?.({ name, virtualClusterId, window: recentWindow })}
+                                >
+                                  {count}
+                                </Button>
+                                <span className="text-muted-foreground"> / </span>
+                                {" "}<span className="text-muted-foreground">{total}</span>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    {onOpenFailedJob && (
+                      <p className="border-t px-2 pt-2 text-xs text-muted-foreground">
+                        {t("Click a job name for its run history or the failure count for failed runs.")}
+                      </p>
+                    )}
+                  </>
                 ) : !jobsQuery.isFetching && !jobsQuery.error ? (
                   <p className="pt-3 text-sm text-muted-foreground">{t("No failed jobs in this range.")}</p>
                 ) : null}

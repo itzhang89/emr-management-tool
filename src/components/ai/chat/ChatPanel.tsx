@@ -37,6 +37,7 @@ import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { isClearContextKey, isImeComposing } from "@/lib/keyboardShortcut";
 import { replyPreferences } from "@/services/aiPreferences";
 import { dbAnalysisPrompt, dbSessionTitle } from "@/services/aiAnalyzeDb";
+import { formatAppError } from "@/services/appErrorMessage";
 import { jobAnalysisPrompt, jobGroupName, EMR_ASSISTANT, findJobAnalysis, jobRuns } from "@/services/aiAnalyzeJob";
 import { useSessionStore } from "@/stores/sessionStore";
 import {
@@ -98,6 +99,7 @@ export function ChatPanel({
   const { account } = nav;
   const assistants = useChatAssistants();
   const sessions = useChatSessions();
+  const sessionsUnavailable = sessions.isError && !sessions.data;
   const createSession = useCreateChatSession();
   const ensureDbhubAssistant = useEnsureDbhubChatAssistant();
   const updateSession = useUpdateChatSession();
@@ -256,7 +258,7 @@ export function ChatPanel({
     const preferred = parseAgent(emrDefault)?.kind;
     if (preferred && status[preferred].isLoading) return;
     if (!emrDefault && noProviders && (status.codex.isLoading || status.claude.isLoading)) return;
-    if (assistants.isLoading || sessions.isLoading || llmProviders.isLoading) return;
+    if (assistants.isLoading || sessions.isLoading || sessionsUnavailable || llmProviders.isLoading) return;
 
     // Consume the intent atomically. Reading through getState() and clearing
     // there means StrictMode's double-invoked effect — or a remount — sees the
@@ -297,6 +299,7 @@ export function ChatPanel({
     sessionList,
     assistants.isLoading,
     sessions.isLoading,
+    sessionsUnavailable,
     llmProviders.isLoading,
     status.codex.isLoading,
     status.claude.isLoading,
@@ -315,7 +318,7 @@ export function ChatPanel({
   // it (so chats aggregate by connection), then auto-send.
   useEffect(() => {
     if (!pendingDbAnalyze) return;
-    if (assistants.isLoading || sessions.isLoading || llmProviders.isLoading) return;
+    if (assistants.isLoading || sessions.isLoading || sessionsUnavailable || llmProviders.isLoading) return;
 
     const data = useSessionStore.getState().pendingDbAnalyze;
     if (!data) return;
@@ -351,6 +354,7 @@ export function ChatPanel({
     pendingDbAnalyze,
     assistants.isLoading,
     sessions.isLoading,
+    sessionsUnavailable,
     llmProviders.isLoading,
     noProviders,
     createSession,
@@ -444,10 +448,17 @@ export function ChatPanel({
   const confirmDelete = () => {
     if (!deleteTarget) return;
     const mutation = deleteTarget.kind === "session" ? deleteSession : deleteAssistant;
+    const fallback = deleteTarget.kind === "session" && activeSession?.id === deleteTarget.id
+      ? runs.find((run) => run.id !== deleteTarget.id)?.id ?? null
+      : null;
     mutation.mutate(deleteTarget.id, {
       onSuccess: () => {
         toast.success(t("{name} deleted", { name: deleteTarget.name }));
-        setActiveSessionId(null);
+        setActiveSessionId((id) =>
+          id === deleteTarget.id || (deleteTarget.kind === "assistant" && activeAssistant?.id === deleteTarget.id)
+            ? fallback
+            : id
+        );
         setDeleteTarget(null);
       },
       onError: (error: Error) => toast.error(error.message || "Failed to delete")
@@ -669,6 +680,20 @@ export function ChatPanel({
     );
   }
 
+  if (sessionsUnavailable) {
+    return (
+      <div className="flex items-start gap-3 rounded-md border border-destructive/30 p-3">
+        <div role="alert" className="min-w-0 flex-1 space-y-1 text-sm">
+          <p className="font-medium text-destructive">{t("Could not load conversations.")}</p>
+          <p className="break-words text-muted-foreground">{formatAppError(sessions.error, "")}</p>
+        </div>
+        <Button type="button" size="sm" variant="outline" disabled={sessions.isFetching} onClick={() => void sessions.refetch()}>
+          {t("Retry")}
+        </Button>
+      </div>
+    );
+  }
+
   const busy =
     folders.isPending || streamingActive || conversation.sending || updateSession.isPending || createSession.isPending;
   const changeModel = (modelId: string) => {
@@ -722,7 +747,13 @@ export function ChatPanel({
               }
               onNewSession={startSession}
               onDeleteSession={(session: ChatSession) =>
-                setDeleteTarget({ kind: "session", id: session.id, name: session.title })
+                setDeleteTarget({
+                  kind: "session",
+                  id: session.id,
+                  name: session.job
+                    ? [jobGroupName(session.job.jobName, session.job.jobId), session.job.jobId].join(" · ")
+                    : session.title
+                })
               }
             />
           </div>
@@ -812,6 +843,7 @@ export function ChatPanel({
             nav={nav}
             session={activeSession}
             runs={runs}
+            modelOptions={modelOptions}
             onSelect={setActiveSessionId}
             disabled={noModels || conversation.sending || streamingActive || conversation.isLoading || !!editingMessage}
             onAnalyze={async (text) => {
@@ -938,7 +970,7 @@ export function ChatPanel({
                   (i >= 3 ? "[@media(max-height:740px)]:hidden" : "")
                 }
               >
-                <ConversationRow recent session={session} onClick={() => setActiveSessionId(session.id)} />
+                <ConversationRow session={session} onClick={() => setActiveSessionId(session.id)} />
               </div>
             ))}
           </div>

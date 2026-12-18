@@ -50,7 +50,8 @@ const dashboard: TranslationDictionary = {
   // Failure ranking.
   "Most frequent job failures": "作业失败排行",
   "Top {limit}": "前 {limit} 项",
-  "Failed runs": "失败次数",
+  "Failed / total": "失败 / 总运行",
+  "Click a job name for its run history or the failure count for failed runs.": "点击作业名称查看运行历史，点击失败数字查看失败记录。",
   "No failed jobs in this range.": "所选时间范围内没有失败作业。",
   "Could not load job history.": "无法加载作业历史。",
   "Retry": "重试",

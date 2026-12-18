@@ -97,12 +97,12 @@ describe("jobRunStats", () => {
 
     const window = { from: new Date(2026, 6, 28).getTime(), to: now.getTime() };
     expect(rankFailedJobs(jobs, window, now.getTime())).toMatchObject([
-      { name: "etl", count: 3 },
-      { name: "10", count: 1 },
-      { name: "reports-123", count: 1 }
+      { name: "etl", count: 3, total: 5 },
+      { name: "10", count: 1, total: 1 },
+      { name: "reports-123", count: 1, total: 1 }
     ]);
     expect(rankFailedJobs(jobs, { ...window, from: new Date(2026, 6, 25).getTime() }, now.getTime())[0])
-      .toMatchObject({ name: "etl", count: 4 });
+      .toMatchObject({ name: "etl", count: 4, total: 6 });
   });
 
   it("shows the latest retry outside the selected day without counting later failures", () => {
@@ -113,7 +113,7 @@ describe("jobRunStats", () => {
     const jobs = [retry, failed, { ...failed, id: "later", createdAt: new Date(window.to + 1000).toISOString() },
       { ...failed, id: "future", createdAt: new Date(window.to + 3000).toISOString() }];
     expect(rankFailedJobs(jobs, window, window.to + 2000)).toEqual([
-      { name: "etl", count: 1, lastFailure: window.to, latest: retry }
+      { name: "etl", count: 1, total: 1, lastFailure: window.to, latest: retry }
     ]);
   });
 
