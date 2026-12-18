@@ -7,8 +7,14 @@ import { defineConfig } from "vitest/config";
 const appVersion = JSON.parse(readFileSync("./package.json", "utf8")).version as string;
 process.env.VITE_APP_VERSION ??= appVersion;
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+export default defineConfig(async ({ command, mode, isPreview }) => ({
+  plugins: [
+    command === "serve" && mode === "development" && !isPreview
+      ? (await import("code-inspector-plugin")).codeInspectorPlugin({ bundler: "vite" })
+      : false,
+    react(),
+    tailwindcss()
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src")
@@ -29,4 +35,4 @@ export default defineConfig({
     setupFiles: "./vitest.setup.ts",
     css: true
   }
-});
+}));
