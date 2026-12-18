@@ -112,7 +112,7 @@ export function ChatPanel({
   const defaultLocal = status.codex.ready ? agentId("codex") : status.claude.ready ? agentId("claude") : null;
   const noProviders = modelOptions.length === 0;
   const [draftEngine, setDraftEngine] = useState<string | null>(null);
-  const [engineDraft, setEngineDraft] = useState<{ sessionId: string; modelId: string; workspaceIds?: string[] }>();
+  const [engineDraft, setEngineDraft] = useState<{ sessionId: string; modelId: string; workspaceIds?: string[] | null }>();
   const [preparingFirstMessage, setPreparingFirstMessage] = useState(false);
 
   /**
@@ -143,11 +143,11 @@ export function ChatPanel({
   const [draftFolders, setDraftFolders] = useState<{ key: string; ids: string[] }>();
   const draftIds = draftFolders?.key === selectionKey ? draftFolders.ids : undefined;
   const folders = useMutation({
-    mutationFn: async ({ session, ids, copy }: { session: string; ids: string[]; copy?: boolean }) => {
+    mutationFn: async ({ session, ids, copy }: { session: string; ids: string[] | null; copy?: boolean }) => {
       if (!account) throw new Error("Select an AWS account first.");
       // When switching engines, keep an explicit opt-out even if all previously
       // selected folders have since been disabled or removed.
-      if (copy && ids.length) {
+      if (copy && ids?.length) {
         const available = await tauriClient.workspaces(account.id, account.region);
         ids = ids.filter((id) => available.some((w) => w.config.enabled && w.id === id));
       }
@@ -630,7 +630,10 @@ export function ChatPanel({
       if (preparingFirstMessage || pendingNewSession) return;
       setPreparingFirstMessage(true);
       const source = pendingEngine ? activeSession : null;
-      const workspaceIds = source ? pendingEngine?.workspaceIds ?? source.workspaceIds : draftIds;
+      // null restores inheritance, undefined keeps the source chat's choice.
+      const workspaceIds = pendingEngine?.workspaceIds !== undefined
+        ? pendingEngine.workspaceIds
+        : source ? source.workspaceIds : draftIds;
       let sessionId: string | undefined;
       try {
         sessionId = await createSession.mutateAsync({
@@ -1081,7 +1084,7 @@ export function ChatPanel({
                   />
                 )
               )}
-              {account && (
+              {account && (activeSession || emrAssistant) && (
                 <WorkspacePicker
                   account={account}
                   key={selectionKey + (activeSession?.id ?? "")}
@@ -1092,7 +1095,7 @@ export function ChatPanel({
                   update={(ids) => {
                     if (pendingEngine) setEngineDraft({ ...pendingEngine, workspaceIds: ids });
                     else if (activeSession) folders.mutate({ session: activeSession.id, ids });
-                    else setDraftFolders({ key: selectionKey, ids });
+                    else setDraftFolders(ids ? { key: selectionKey, ids } : undefined);
                   }}
                   manage={onConfigureWorkspaces}
                 />

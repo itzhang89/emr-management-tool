@@ -164,6 +164,7 @@ pub fn run() {
             chat::agent::source::workspaces,
             chat::agent::source::change_workspace,
             chat::agent::source::select_workspaces,
+            chat::agent::source::set_assistant_workspace,
             chat::agent::source::workspace_preview,
             chat::agent::configure_claude_path,
             chat::agent::local_agent_status,

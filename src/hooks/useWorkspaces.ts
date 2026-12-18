@@ -19,8 +19,15 @@ export function useWorkspaces(account: WorkspaceAccount) {
     retry: false
   });
 }
-export function selectedWorkspaces(session: ChatSession | null, enabled: string[], draft?: string[]) {
-  const ids = draft ?? session?.workspaceIds;
-  if (ids) return enabled.filter((id) => ids.includes(id));
-  return session?.job && session.assistantId === "emr-failure-analysis" ? enabled : [];
+export function selectedWorkspaces(
+  session: ChatSession | null,
+  enabled: string[],
+  draft?: string[] | null,
+  defaults: string[] = []
+) {
+  const override = draft === undefined ? session?.workspaceIds : draft;
+  // Legacy conversations without an account must opt in before using its folders.
+  const unbound = session && !session.scopeAccount && !session.job && draft === undefined;
+  const ids = override ?? (unbound ? [] : defaults);
+  return enabled.filter((id) => ids.includes(id));
 }

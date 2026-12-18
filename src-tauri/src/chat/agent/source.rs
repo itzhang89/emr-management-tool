@@ -33,6 +33,7 @@ pub fn account_changed() {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    assistant_ids: Vec<String>,
     name: String,
     description: String,
     instructions: String,
@@ -47,6 +48,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            assistant_ids: vec![],
             name: "ETL".into(),
             description: String::new(),
             instructions: String::new(),
@@ -128,7 +130,8 @@ pub async fn change_workspace(
             .await
             .map_err(db)?;
     } else {
-        let cfg = config.ok_or_else(invalid)?;
+        let mut cfg = config.ok_or_else(invalid)?;
+        cfg.assistant_ids.clear();
         if cfg.name.trim().is_empty() || json!(cfg).to_string().len() > 4096 {
             return Err(invalid());
         }
@@ -158,7 +161,7 @@ pub async fn change_workspace(
         };
         check(&pool, &account, &region).await?;
         if action == "edit" {
-            sqlx::query("update ai_workspace set config=? where account=? and region=? and id=?")
+            sqlx::query("update ai_workspace set config=json_set(?,'$.assistantIds',json_extract(config,'$.assistantIds')) where account=? and region=? and id=?")
                 .bind(json!(cfg).to_string())
                 .bind(&account)
                 .bind(&region)
@@ -185,14 +188,69 @@ pub async fn change_workspace(
     list(&pool, &account, &region).await
 }
 #[tauri::command]
+pub async fn set_assistant_workspace(
+    account: String,
+    region: String,
+    assistant: String,
+    id: String,
+    selected: bool,
+) -> AppResult<Vec<Workspace>> {
+    let pool = repository::pool().await?;
+    set_default(&pool, &account, &region, &assistant, &id, selected).await?;
+    list(&pool, &account, &region).await
+}
+
+pub(crate) async fn set_default(
+    pool: &SqlitePool,
+    account: &str,
+    region: &str,
+    assistant: &str,
+    id: &str,
+    selected: bool,
+) -> AppResult<()> {
+    check(pool, account, region).await?;
+    let mut tx = pool.begin_with("begin immediate").await.map_err(db)?;
+    let raw: String = sqlx::query_scalar(
+        "select config from ai_workspace where id=? and account=? and region=?
+         and exists(select 1 from chat_assistants where id=?)
+         and exists(select 1 from aws_accounts where id=? and region=? and is_active=1)",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(region)
+    .bind(assistant)
+    .bind(account)
+    .bind(region)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?
+    .ok_or_else(invalid)?;
+    let mut config: Config = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    config.assistant_ids.retain(|s| s != assistant);
+    if selected {
+        if !config.enabled {
+            return Err(invalid());
+        }
+        config.assistant_ids.push(assistant.into());
+    }
+    sqlx::query("update ai_workspace set config=? where id=?")
+        .bind(json!(config).to_string())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)
+}
+
+#[tauri::command]
 pub async fn select_workspaces(
     account: String,
     region: String,
     session: String,
-    ids: Vec<String>,
+    ids: Option<Vec<String>>,
 ) -> AppResult<()> {
     let pool = repository::pool().await?;
-    select_for_session(&pool, &account, &region, &session, &ids).await
+    select_for_session(&pool, &account, &region, &session, ids.as_deref()).await
 }
 
 pub(crate) async fn select_for_session(
@@ -200,10 +258,11 @@ pub(crate) async fn select_for_session(
     account: &str,
     region: &str,
     session: &str,
-    ids: &[String],
+    ids: Option<&[String]>,
 ) -> AppResult<()> {
     let all = list(pool, account, region).await?;
     if ids
+        .unwrap_or_default()
         .iter()
         .any(|id| !all.iter().any(|w| w.id == *id && w.enabled()))
     {
@@ -268,9 +327,14 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(vec![]));
 impl Workspace {
     /// Both the folder and the assistant must permit a content operation.
     pub fn restricted(mut self, search: bool, read: bool) -> Self {
+        // Only the current assistant's access affects the in-flight scope.
+        self.config.assistant_ids.clear();
         self.config.search &= search;
         self.config.read &= read;
         self
+    }
+    pub fn assigned_to(&self, assistant: &str) -> bool {
+        self.config.assistant_ids.iter().any(|a| a == assistant)
     }
     pub fn enabled(&self) -> bool {
         self.config.enabled

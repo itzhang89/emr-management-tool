@@ -172,6 +172,11 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
             primary key(account_id,region))",
         "create table if not exists ai_workspace(id text primary key, account text not null, region text not null, root text not null, config text not null, unique(account,region,root))",
         "insert or ignore into ai_workspace select lower(hex(randomblob(16))),account_id,region,root,'{}' from diagnosis_source",
+        // Snapshot legacy automatic access once. New folders start unassigned.
+        "update ai_workspace set config=json_set(config,'$.assistantIds',
+            json(case when coalesce(json_extract(config,'$.enabled'),1)
+            then '[\"emr-failure-analysis\"]' else '[]' end))
+            where json_valid(config) and json_type(config,'$.assistantIds') is null",
         "delete from diagnosis_source where exists(select 1 from ai_workspace w where w.account=account_id and w.region=diagnosis_source.region and w.root=diagnosis_source.root)",
         "create table if not exists claude_paths (kind text primary key, path text not null)",
         "create table if not exists local_agent (id text primary key, path text not null, enabled integer not null)",
@@ -275,6 +280,17 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
     // Recreating an account must never restore an old local folder grant.
     // Retain the account binding on its history so other profiles can't see it.
     if table_definition(pool, "aws_accounts").await?.is_some() {
+        // A JSON null inherits the assistant settings, [] explicitly opts out.
+        sqlx::query(
+            "create trigger if not exists bind_chat_account after insert on chat_sessions
+             begin insert into ai_scope(session,account,region,selection)
+             select new.id,id,region,'null' from aws_accounts where is_active=1
+             and (new.job_context is null or (json_extract(new.job_context,'$.accountId')=id
+             and json_extract(new.job_context,'$.region')=region)); end",
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::storage(e.to_string()))?;
         sqlx::query(
             "create trigger if not exists revoke_ai_workspaces after delete on aws_accounts
              begin delete from ai_workspace where account=old.id; end",
@@ -785,7 +801,7 @@ pub(crate) async fn session_by_id(pool: &SqlitePool, id: &str) -> AppResult<Chat
 async fn session_rows(pool: &SqlitePool, id: Option<&str>) -> AppResult<Vec<ChatSession>> {
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "select s.*, (select count(*) from chat_messages m where m.session_id = s.id) as message_count,
-          a.account as scope_account,a.region as scope_region,a.selection,
+          a.account as scope_account,a.region as scope_region,nullif(a.selection,'null') as selection,
           r.created_at as analyzed_at, coalesce(e.requested,r.model_id) as last_model,e.engine,e.actual
          from chat_sessions s left join ai_scope a on a.session=s.id
          left join chat_messages r on r.id=(select id from chat_messages where session_id=s.id and role='assistant' order by seq desc limit 1)

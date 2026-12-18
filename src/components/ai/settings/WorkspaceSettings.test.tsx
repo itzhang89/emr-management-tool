@@ -9,6 +9,7 @@ import { selectedWorkspaces } from "@/hooks/useWorkspaces";
 import type { ChatSession } from "@/types/domain";
 import type { ReactNode } from "react";
 
+const assign = vi.fn();
 const list = vi.fn(),
   change = vi.fn(),
   preview = vi.fn();
@@ -18,6 +19,7 @@ const sql = {
   root: "s3://example/sql/",
   config: {
     name: "Queries",
+    assistantIds: ["emr-failure-analysis"],
     priority: 1,
     enabled: true,
     read: true,
@@ -31,6 +33,7 @@ const sql = {
 };
 vi.mock("@/services/tauriClient", () => ({
   tauriClient: {
+    setAssistantWorkspace: (...a: unknown[]) => assign(...a),
     workspaces: (...a: unknown[]) => list(...a),
     changeWorkspace: (...a: unknown[]) => change(...a),
     workspacePreview: (...a: unknown[]) => preview(...a)
@@ -78,7 +81,7 @@ it("does not remove a folder without confirmation", async () => {
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(change).not.toHaveBeenCalled();
 });
-it("defaults to enabled folders only for failure analysis, respecting explicit opt-out", async () => {
+it("inherits assigned folders for failure analysis, respecting explicit opt-out", async () => {
   const job = { assistantId: "emr-failure-analysis", job: { jobId: "run" } } as ChatSession;
   expect(selectedWorkspaces(null, ["source"])).toEqual([]);
   expect(selectedWorkspaces({ ...job, workspaceIds: [] }, ["source"])).toEqual([]);
@@ -118,4 +121,23 @@ it("shows a disabled assistant's permissions and does not offer a folder selecti
   await user.click(screen.getByRole("button", { name: "Workspaces" }));
   expect(screen.getByText("Workspace tools are disabled for this assistant.")).toBeInTheDocument();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+});
+
+it("sets a default folder for one assistant in the active account and region", async () => {
+  assign.mockResolvedValue([{ ...sql, config: { ...sql.config, assistantIds: ["custom"] } }]);
+  const user = show(<WorkspacePicker account={account} assistant="custom" disabled={false} />);
+  await user.click(await screen.findByRole("button", { name: "Workspaces" }));
+  await user.click(await screen.findByRole("checkbox"));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith("a", account.region, "custom", "source", true));
+  expect(await screen.findByRole("button", { name: "Workspaces 1" })).toBeInTheDocument();
+});
+
+it("restores live inheritance after an explicit chat opt-out", async () => {
+  const session = { assistantId: "emr-failure-analysis", scopeAccount: "a", workspaceIds: [] } as unknown as ChatSession;
+  const update = vi.fn();
+  const user = show(<WorkspacePicker account={account} session={session} disabled={false} update={update} />);
+  await user.click(await screen.findByRole("button", { name: "Workspaces" }));
+  expect(await screen.findByRole("checkbox")).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Restore defaults" }));
+  expect(update).toHaveBeenCalledWith(null);
 });

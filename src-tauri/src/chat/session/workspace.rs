@@ -14,6 +14,7 @@ pub struct Scope {
     region: String,
     session: String,
     roots: Vec<Workspace>,
+    assistant: String,
     selection: Option<Vec<String>>,
     pub specs: Vec<Value>,
     remaining: usize,
@@ -127,6 +128,7 @@ impl Scope {
             region: String::new(),
             session: session.into(),
             roots: vec![],
+            assistant: s.assistant_id,
             selection: s.workspace_ids,
             specs: vec![],
             remaining: MAX_ROUNDS,
@@ -148,10 +150,6 @@ impl Scope {
                 .is_some_and(|a| a != account || s.scope_region.as_deref() != Some(&region))
         {
             return Err(denied());
-        }
-        let auto = s.job.is_some() && s.assistant_id == "emr-failure-analysis";
-        if scope.selection.is_none() && !auto {
-            return Ok(scope);
         }
         scope.account = account;
         scope.region = region;
@@ -175,7 +173,7 @@ impl Scope {
                     && self
                         .selection
                         .as_ref()
-                        .is_none_or(|ids| ids.contains(&w.id))
+                        .map_or_else(|| w.assigned_to(&self.assistant), |ids| ids.contains(&w.id))
             })
             .map(|w| w.restricted(permits(NAMES[3]), permits(NAMES[4])))
             .collect())
@@ -185,7 +183,7 @@ impl Scope {
             return Ok(());
         }
         let (selected, permissions): (Option<String>, Option<String>) = sqlx::query_as(
-            "select sc.selection, a.enabled_tools from chat_sessions s
+            "select nullif(sc.selection,'null'), a.enabled_tools from chat_sessions s
                  join chat_assistants a on a.id=s.assistant_id
                  left join ai_scope sc on sc.session=s.id where s.id=?",
         )
@@ -678,8 +676,22 @@ mod tests {
         let id = chat::create_session_with_job(&pool, None, "emr-failure-analysis", None, None)
             .await
             .unwrap();
+        let inherited = Scope::new(&pool, &id, None).await.unwrap();
+        assert_eq!(inherited.roots.len(), 1);
+        source::set_default(
+            &pool,
+            "a",
+            "us-east-1",
+            "emr-failure-analysis",
+            &roots[0].id,
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(inherited.verify(&pool).await.is_err());
+        chat::migrate(&pool).await.unwrap();
         assert!(Scope::new(&pool, &id, None).await.unwrap().specs.is_empty());
-        source::select_for_session(&pool, "a", "us-east-1", &id, &[roots[0].id.clone()])
+        source::select_for_session(&pool, "a", "us-east-1", &id, Some(&[roots[0].id.clone()]))
             .await
             .unwrap();
         let restricted = Scope::new(&pool, &id, Some(&["read_workspace_file".into()]))
@@ -689,7 +701,7 @@ mod tests {
         let allowed = Scope::new(&pool, &id, None).await.unwrap();
         assert_eq!(allowed.specs.len(), 5);
         assert!(!allowed.prompt().contains("s3://"));
-        source::select_for_session(&pool, "a", "us-east-1", &id, &[])
+        source::select_for_session(&pool, "a", "us-east-1", &id, Some(&[]))
             .await
             .unwrap();
         assert!(allowed.verify(&pool).await.is_err());
@@ -698,7 +710,7 @@ mod tests {
             .unwrap();
         assert!(Scope::new(&pool, &id, None).await.is_err());
         assert!(
-            source::select_for_session(&pool, "b", "us-east-1", &id, &[])
+            source::select_for_session(&pool, "b", "us-east-1", &id, Some(&[]))
                 .await
                 .is_err()
         );
@@ -726,6 +738,39 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn assistant_defaults_follow_account_and_respect_session_opt_out() {
+        let pool = db().await;
+        let assistant = "etl-daily-patrol";
+        let id = chat::create_session(&pool, assistant, None, None)
+            .await
+            .unwrap();
+        let root = source::list(&pool, "a", "us-east-1")
+            .await
+            .unwrap()
+            .remove(0);
+        assert!(Scope::new(&pool, &id, None).await.unwrap().roots.is_empty());
+        assert!(
+            source::set_default(&pool, "b", "us-east-1", assistant, &root.id, true)
+                .await
+                .is_err()
+        );
+        source::set_default(&pool, "a", "us-east-1", assistant, &root.id, true)
+            .await
+            .unwrap();
+        let inherited = Scope::new(&pool, &id, None).await.unwrap();
+        assert_eq!(inherited.roots.len(), 1);
+        source::select_for_session(&pool, "a", "us-east-1", &id, Some(&[]))
+            .await
+            .unwrap();
+        assert!(inherited.verify(&pool).await.is_err());
+        chat::migrate(&pool).await.unwrap();
+        assert!(Scope::new(&pool, &id, None).await.unwrap().roots.is_empty());
+        source::select_for_session(&pool, "a", "us-east-1", &id, None)
+            .await
+            .unwrap();
+        assert_eq!(Scope::new(&pool, &id, None).await.unwrap().roots.len(), 1);
+    }
+    #[tokio::test]
     async fn workspace_access_stops_when_assistant_permissions_change() {
         let pool = db().await;
         let root = source::list(&pool, "a", "us-east-1")
@@ -735,7 +780,7 @@ mod tests {
         let id = chat::create_session(&pool, "emr-failure-analysis", None, None)
             .await
             .unwrap();
-        source::select_for_session(&pool, "a", "us-east-1", &id, &[root.id])
+        source::select_for_session(&pool, "a", "us-east-1", &id, Some(&[root.id]))
             .await
             .unwrap();
         let scope = Scope::new(&pool, &id, None).await.unwrap();

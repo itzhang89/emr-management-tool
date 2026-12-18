@@ -9,6 +9,7 @@ import { useModelOptions } from "@/components/ai/chat/ModelSelect";
 import { useDeleteChatAssistant } from "@/hooks/useChat";
 import { isImeComposing } from "@/lib/keyboardShortcut";
 import { Switch } from "@/components/ui/switch";
+import { WorkspacePicker } from "@/components/ai/chat/WorkspacePicker";
 import { assistantEnabled, useAiPreferences } from "@/services/aiPreferences";
 import { useCallback, useState } from "react";
 import { useT } from "@/i18n";
@@ -31,7 +32,7 @@ import { useChatAssistants } from "@/hooks/useChat";
 import type { ChatAssistant } from "@/types/domain";
 import { Button } from "@/components/ui/button";
 
-function AssistantSettings() {
+function AssistantSettings({ account, manage }: Pick<JobNavigation, "account"> & { manage: () => void }) {
   const { data = [], isLoading, isError, refetch } = useChatAssistants();
   const t = useT();
   const models = useModelOptions();
@@ -95,8 +96,8 @@ function AssistantSettings() {
       ) : (
         isLoading && <p className="p-3">{t("Loading…")}</p>
       )}
-      <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(92px,1fr)_minmax(92px,1fr)_74px_72px_132px] items-center overflow-x-auto">
-        {[t("Name"), t("Default model"), t("Reply language"), t("Tools"), t("Enabled"), t("Actions")].map((label) => (
+      <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(92px,1fr)_minmax(92px,1fr)_116px_74px_72px_132px] items-center overflow-x-auto">
+        {[t("Name"), t("Default model"), t("Reply language"), t("Workspaces"), t("Tools"), t("Enabled"), t("Actions")].map((label) => (
           <span className="self-stretch bg-muted/60 px-3 py-2 text-xs text-muted-foreground" key={label}>
             {label}
           </span>
@@ -144,6 +145,18 @@ function AssistantSettings() {
               </button>
               <span className="truncate px-3 font-mono text-xs" title={model}>{model}</span>
               <span className="truncate px-3" title={language}>{language}</span>
+              <div className="px-1">
+                {account ? (
+                  <WorkspacePicker
+                    key={JSON.stringify([account.id, account.region, a.id])}
+                    account={account}
+                    assistant={a.id}
+                    permissions={a.enabledTools}
+                    manage={manage}
+                    disabled={false}
+                  />
+                ) : <span title={t("Select an AWS account first.")}>—</span>}
+              </div>
               <span title={t("Tool permissions")} className="px-3 tabular-nums">{a.enabledTools?.length ?? t("All")}</span>
               <Switch
                 className="ml-3"
@@ -240,7 +253,7 @@ export function AiAssistantPage(nav: JobNavigation) {
       <LlmSettingsPanel onDirty={setDirty} preselectProviderId={provider} onPreselectHandled={clear} />
     ],
     ["agents", t("Local agents"), <LocalAgentSettings />],
-    ["assistants", t("Manage assistants"), <AssistantSettings />],
+    ["assistants", t("Manage assistants"), <AssistantSettings account={nav.account} manage={() => setSection("workspaces")} />],
     ["preferences", t("Reply preferences"), <ReplySettings />],
     ["workspaces", t("Workspaces"), <WorkspaceSettings />],
     ["redact", t("Redaction"), <RedactionPanel onDirty={setDirty} />],

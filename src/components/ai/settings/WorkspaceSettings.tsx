@@ -137,7 +137,7 @@ function Directories({ account }: { account: WorkspaceAccount }) {
         <footer className="flex items-start gap-2 border-t bg-muted/30 px-4 py-3 text-xs leading-5 text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-4 shrink-0" />
           {t(
-            "Read only. Failure analysis uses enabled folders automatically. Other conversations require a selection. File excerpts go to the selected model. Keep secrets outside these folders."
+            "Choose default folders in Manage assistants or select folders in a chat. Read-only excerpts may be sent to the model. Keep secrets outside these folders."
           )}
         </footer>
       </section>

@@ -125,6 +125,7 @@ export type InvokeFunction = <T>(command: string, args?: Record<string, unknown>
 export type UpdateProgressHandler = (percent: number) => void;
 
 export interface WorkspaceConfig {
+  assistantIds?: string[];
   name: string;
   description: string;
   instructions: string;
@@ -345,7 +346,9 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     workspaces: (account: string, region: string) => invoke<Workspace[]>("workspaces", { account, region }),
     changeWorkspace: (account: string, region: string, change: WorkspaceChange) =>
       invoke<Workspace[]>("change_workspace", { account, region, ...change }),
-    selectWorkspaces: (account: string, region: string, session: string, ids: string[]) =>
+    setAssistantWorkspace: (account: string, region: string, assistant: string, id: string, selected: boolean) =>
+      invoke<Workspace[]>("set_assistant_workspace", { account, region, assistant, id, selected }),
+    selectWorkspaces: (account: string, region: string, session: string, ids: string[] | null) =>
       invoke<void>("select_workspaces", { account, region, session, ids }),
     workspacePreview: (account: string, region: string, id: string, path: string, line: number) =>
       invoke<{ lines: string[]; startLine: number; partial: boolean }>("workspace_preview", { account, region, id, path, line }),
