@@ -7,6 +7,7 @@ import {
   Search,
   Activity,
   Database,
+  EllipsisVertical,
   GitCompare,
   ScanSearch,
   MessageSquarePlus,
@@ -16,12 +17,70 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { jobGroupName, jobThreadKey, threadRows } from "@/services/aiAnalyzeJob";
 import type { ChatAssistant, ChatSession } from "@/types/domain";
+
+function SidebarActions({
+  name,
+  onConfigure,
+  remove
+}: {
+  name: string;
+  onConfigure: () => void;
+  remove?: { label: string; run: () => void };
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="absolute right-0 size-7 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 data-[state=open]:opacity-100"
+          aria-label={t("More actions for {name}", { name })}
+          title={t("More actions")}
+        >
+          <EllipsisVertical className="size-4" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex w-40 flex-col p-1 [&_button]:h-8 [&_button]:justify-start">
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setOpen(false);
+            onConfigure();
+          }}
+        >
+          <Settings2 className="size-3.5" />
+          {t("Configure assistant")}
+        </Button>
+        {remove && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="text-destructive hover:text-destructive"
+            onClick={() => {
+              setOpen(false);
+              remove.run();
+            }}
+          >
+            <Trash2 className="size-3.5" />
+            {remove.label}
+          </Button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /**
  * Two levels: assistants (presets) with their conversations indented beneath.
@@ -147,7 +206,7 @@ export function AssistantSidebar({
             const open = Boolean(filter) || !(collapsed[assistant.id] ?? (index !== 0 && assistant.id !== activeId));
             return (
               <div key={assistant.id}>
-                <div className="group flex h-9 items-center">
+                <div className="group/row relative flex h-9 items-center gap-1 rounded-md pr-7">
                   <button
                     type="button"
                     title={name}
@@ -156,7 +215,7 @@ export function AssistantSidebar({
                       setFilter("");
                       setCollapsed((old) => ({ ...old, [assistant.id]: open }));
                     }}
-                    className="flex h-8 min-w-0 flex-1 items-center gap-1 text-[13px] font-semibold"
+                    className="flex h-8 min-w-0 items-center gap-1 rounded-md text-[13px] font-semibold"
                   >
                     <ChevronRight
                       className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
@@ -180,41 +239,14 @@ export function AssistantSidebar({
                     <TooltipContent>{t("New conversation")}</TooltipContent>
                   </Tooltip>
 
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                        aria-label={t("Configure {name}", { name })}
-                        onClick={() => onEditAssistant(assistant)}
-                      >
-                        <Settings2 className="size-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("Configure")}</TooltipContent>
-                  </Tooltip>
-
-                  {/* The built-in assistant has no delete action — the backend
-                    refuses, so offering the button would only produce an error. */}
-                  {!assistant.builtIn && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100"
-                          aria-label={t("Delete {name}", { name })}
-                          onClick={() => onDeleteAssistant(assistant)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>{t("Delete assistant")}</TooltipContent>
-                    </Tooltip>
-                  )}
+                  <SidebarActions
+                    name={name}
+                    onConfigure={() => onEditAssistant(assistant)}
+                    remove={assistant.builtIn ? undefined : {
+                      label: t("Delete assistant"),
+                      run: () => onDeleteAssistant(assistant)
+                    }}
+                  />
                 </div>
 
                 {!open ? null : own.length === 0 ? (
@@ -228,7 +260,7 @@ export function AssistantSidebar({
                         <div
                           key={jobThreadKey(session)}
                           className={cn(
-                            "group/session relative flex h-8 items-center rounded-md",
+                            "group/row relative flex h-8 items-center rounded-md",
                             active ? "bg-primary/10 font-medium text-primary" : "hover:bg-muted"
                           )}
                         >
@@ -241,25 +273,21 @@ export function AssistantSidebar({
                             onClick={() => onSelectSession(session.id)}
                           >
                             <span className="min-w-0 flex-1 truncate text-[13px]">{title}</span>
-                            <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground transition-opacity group-hover/session:opacity-0 group-has-[:focus-visible]/session:opacity-0">
+                            <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0">
                               {conversationTimeLabel(session, t("Yesterday"))}
                             </span>
                           </button>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="pointer-events-none absolute right-0 size-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/session:pointer-events-auto group-hover/session:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                                aria-label={t("Delete conversation {title}", { title })}
-                                onClick={() => onDeleteSession(session)}
-                              >
-                                <Trash2 className="size-3" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>{t("Delete conversation")}</TooltipContent>
-                          </Tooltip>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="pointer-events-none absolute right-0 size-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:pointer-events-auto"
+                            aria-label={t("Delete conversation {title}", { title })}
+                            title={t("Delete conversation")}
+                            onClick={() => onDeleteSession(session)}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
                         </div>
                       );
                     })}

@@ -322,6 +322,7 @@ const ai: TranslationDictionary = {
   Configure: "配置",
   "Configure Your AI Assistant": "配置你的 AI 助手",
   "Configure a provider": "配置提供商",
+  "Configure assistant": "助手设置",
   "Configure {name}": "配置 {name}",
   "Confirm and run": "确认并执行",
   Confirmed: "已确认",

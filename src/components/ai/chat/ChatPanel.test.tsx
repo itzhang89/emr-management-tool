@@ -406,22 +406,26 @@ describe("ChatPanel", () => {
   });
 
   it("offers no delete action for the built-in assistant", async () => {
+    const user = userEvent.setup();
     renderPanel();
-    await screen.findByText("EMR failure analysis");
+    const actions = await screen.findByRole("button", { name: "More actions for EMR failure analysis" });
+    actions.focus();
+    await user.keyboard("{Enter}");
 
-    // The backend refuses, so offering the button would only produce an error.
-    expect(
-      screen.queryByRole("button", { name: /delete EMR failure analysis/i })
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete assistant" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Configure assistant" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("warns that deleting a conversation removes stored log excerpts", async () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await user.click(
-      await screen.findByRole("button", { name: /delete conversation job-abc analysis/i })
-    );
+    await user.hover(await screen.findByRole("button", { name: "job-abc analysis" }));
+    expect(screen.queryByRole("button", { name: "More actions for job-abc analysis" })).not.toBeInTheDocument();
+    const deleteButton = screen.getByRole("button", { name: "Delete conversation job-abc analysis" });
+    deleteButton.focus();
+    await user.keyboard("{Enter}");
 
     expect(screen.getByRole("heading", { name: /delete conversation\?/i })).toBeInTheDocument();
     expect(screen.getByText(/log excerpts/i)).toBeInTheDocument();
@@ -469,7 +473,10 @@ describe("ChatPanel", () => {
     await user.click(options[1]);
     await waitFor(() => expect(listChatMessages).toHaveBeenCalledWith("earlier"));
 
-    await user.click(screen.getByRole("button", { name: "Delete conversation pipeline" }));
+    await user.hover(screen.getByRole("button", { name: "pipeline" }));
+    const deleteButton = screen.getByRole("button", { name: "Delete conversation pipeline" });
+    deleteButton.focus();
+    await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toHaveTextContent("pipeline · run-old");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.type(screen.getByRole("searchbox"), "deepseek");
