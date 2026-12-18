@@ -2074,6 +2074,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-store",
  "tauri-plugin-updater",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-socks",

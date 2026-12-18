@@ -159,6 +159,7 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
     drop_legacy_layouts(pool).await?;
 
     for statement in [
+        "create table if not exists local_agent (id text primary key, path text not null, enabled integer not null)",
         "create table if not exists chat_assistants (
             id text primary key,
             name text not null,

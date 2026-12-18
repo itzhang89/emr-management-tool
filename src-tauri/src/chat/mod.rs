@@ -1,4 +1,5 @@
 //! LLM provider configuration and the chat loop.
+pub mod agent;
 pub mod anthropic;
 pub mod gemini;
 pub mod model_series;
