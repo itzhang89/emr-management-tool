@@ -393,6 +393,33 @@ describe("ChatPanel", () => {
     expect(screen.getByText("second question")).toBeInTheDocument();
   });
 
+  it("hides unfinished assistants and their history without deleting any session", async () => {
+    listChatAssistants.mockResolvedValue([
+      assistant(),
+      assistant({ id: "etl-daily-patrol", name: "Patrol" }),
+      assistant({ id: "source-yb-reconcile", name: "Reconcile" }),
+      assistant({ id: "dbhub-1", name: "DB · yellowbrick" }),
+      assistant({ id: "dbhub-2", name: "DB · bigdata_etl" }),
+      assistant({ id: "dbhub-3", name: "DB · other" })
+    ]);
+    listChatSessions.mockResolvedValue([session({ assistantId: "etl-daily-patrol" })]);
+    renderPanel();
+    await screen.findByText("DB · other");
+    expect(screen.queryByText(/Patrol|Reconcile|yellowbrick|bigdata_etl|job-abc analysis/)).toBeNull();
+    expect(deleteChatSession).not.toHaveBeenCalled();
+  });
+
+  it("offers setup before creating an empty conversation without an engine", async () => {
+    listLlmProviders.mockResolvedValue([]);
+    const configure = renderPanel();
+    await userEvent.click(await screen.findByRole("button", { name: /new conversation with EMR failure analysis/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Agent settings")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByText("Configure a provider"));
+    expect(configure).toHaveBeenCalled();
+    expect(createChatSession).not.toHaveBeenCalled();
+  });
+
   it("starts a new conversation for an assistant", async () => {
     const user = userEvent.setup();
     createChatSession.mockResolvedValue("s2");
@@ -402,7 +429,7 @@ describe("ChatPanel", () => {
       await screen.findByRole("button", { name: /new conversation with EMR failure analysis/i })
     );
 
-    await waitFor(() => expect(createChatSession).toHaveBeenCalledWith({ assistantId: "a1" }));
+    await waitFor(() => expect(createChatSession).toHaveBeenCalledWith({ assistantId: "a1", modelId: "m1" }));
   });
 
   it("offers no delete action for the built-in assistant", async () => {
@@ -414,7 +441,14 @@ describe("ChatPanel", () => {
 
     expect(screen.queryByRole("button", { name: "Delete assistant" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Configure assistant" }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("combobox", { name: "Model" })).toHaveTextContent("None");
+    const language = dialog.getByRole("combobox", { name: "Reply language" });
+    expect(language).toHaveTextContent("Follow app");
+    await user.click(language);
+    expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([
+      "简体中文", "English", "Follow app", "Reply in the question's language", "Use instructions"
+    ]);
   });
 
   it("warns that deleting a conversation removes stored log excerpts", async () => {

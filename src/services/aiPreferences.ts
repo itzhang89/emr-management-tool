@@ -4,7 +4,7 @@ import { getEffectiveLocale } from "@/i18n/store";
 
 export type ReplyLanguage = "app" | "zh" | "en" | "question";
 interface Preferences {
-  language: ReplyLanguage;
+  enabledAssistants: Record<string, boolean>;
   overrides: Record<string, ReplyLanguage | undefined>;
   structured: boolean;
   detailed: boolean;
@@ -14,7 +14,7 @@ interface Preferences {
 export const useAiPreferences = create<Preferences>()(
   persist<Preferences>(
     () => ({
-      language: "app" as ReplyLanguage,
+      enabledAssistants: {},
       overrides: {},
       structured: true,
       detailed: false,
@@ -26,12 +26,18 @@ export const useAiPreferences = create<Preferences>()(
 );
 
 export function replyPreferences(assistantId?: string) {
-  const { language, overrides, detailed, preserveTerms } = useAiPreferences.getState();
-  const selected = (assistantId && overrides[assistantId]) || language;
+  const { overrides, detailed, preserveTerms } = useAiPreferences.getState();
+  const selected = (assistantId && overrides[assistantId]) || "app";
   return {
     structured: assistantId === "emr-failure-analysis" && useAiPreferences.getState().structured,
     language: selected === "app" ? getEffectiveLocale() : selected,
     detailed,
     preserveTerms
   };
+}
+
+export function assistantEnabled(id: string, name: string, settings: Record<string, boolean>) {
+  if (Object.hasOwn(settings, id)) return settings[id];
+  if (id === "etl-daily-patrol" || id === "source-yb-reconcile") return false;
+  return !(id.startsWith("dbhub-") && /^DB · (bigdata_etl|yellowbrick)$/i.test(name.trim()));
 }

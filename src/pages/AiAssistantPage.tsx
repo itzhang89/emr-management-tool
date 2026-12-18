@@ -8,8 +8,8 @@ import { Confirm } from "@/components/ai/Controls";
 import { useModelOptions } from "@/components/ai/chat/ModelSelect";
 import { useDeleteChatAssistant } from "@/hooks/useChat";
 import { isImeComposing } from "@/lib/keyboardShortcut";
-import { getEffectiveLocale } from "@/i18n/store";
-import { useAiPreferences } from "@/services/aiPreferences";
+import { Switch } from "@/components/ui/switch";
+import { assistantEnabled, useAiPreferences } from "@/services/aiPreferences";
 import { useCallback, useState } from "react";
 import { useT } from "@/i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -58,7 +58,8 @@ function AssistantSettings() {
       )
         return;
       if (e.target instanceof HTMLElement && e.target.closest("input,textarea,[contenteditable]")) return;
-      const index = data.findIndex((a) => a.id === selected);
+      const focused = document.activeElement?.closest("[data-assistant]")?.getAttribute("data-assistant");
+      const index = data.findIndex((a) => a.id === (focused ?? selected));
       if (e.key === "e" && index >= 0) {
         e.preventDefault();
         configure(data[index]);
@@ -72,6 +73,12 @@ function AssistantSettings() {
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
   });
+  const languages = {
+    app: t("Follow app"),
+    en: "English",
+    zh: "简体中文",
+    question: t("Reply in the question's language")
+  };
   const display = (a: ChatAssistant) => (a.builtIn ? t(a.name) : a.name);
   return (
     <div className="rounded-xl border bg-card text-[13px]">
@@ -88,14 +95,22 @@ function AssistantSettings() {
       ) : (
         isLoading && <p className="p-3">{t("Loading…")}</p>
       )}
-      <div className="grid grid-cols-[minmax(150px,1.6fr)_1.3fr_1fr_0.8fr_120px] items-center overflow-x-auto">
-        {[t("Name"), t("Default model"), t("Reply language"), t("Tool permissions"), t("Actions")].map((label) => (
+      <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(92px,1fr)_minmax(92px,1fr)_74px_72px_132px] items-center overflow-x-auto">
+        {[t("Name"), t("Default model"), t("Reply language"), t("Tools"), t("Enabled"), t("Actions")].map((label) => (
           <span className="self-stretch bg-muted/60 px-3 py-2 text-xs text-muted-foreground" key={label}>
             {label}
           </span>
         ))}
         {data.map((a) => {
-          const lang = prefs.overrides[a.id] ?? prefs.language;
+          const language = a.matchQuestionLanguage
+            ? languages[prefs.overrides[a.id] ?? "app"]
+            : t("Use instructions");
+          const agent = parseAgent(a.defaultModelId);
+          const model = agent ? agentNames[agent.kind]
+            : a.defaultModelId
+              ? models.find((m) => m.id === a.defaultModelId)?.modelId ?? t("Unavailable")
+              : t("None");
+          const enabled = assistantEnabled(a.id, a.name, prefs.enabledAssistants);
           return (
             <div
               key={a.id}
@@ -103,15 +118,18 @@ function AssistantSettings() {
               data-selected={a.id === selected}
               onClick={(e) => {
                 select(a.id);
-                if (!(e.target as HTMLElement).closest("button"))
+                if (e.currentTarget.contains(e.target as Node) && !(e.target as HTMLElement).closest("button"))
                   e.currentTarget.querySelector<HTMLButtonElement>("[data-assistant]")?.focus();
               }}
-              onDoubleClick={() => configure(a)}
+              onDoubleClick={(e) => {
+                if (!(e.target as HTMLElement).closest("button:not([data-assistant])")) configure(a);
+              }}
             >
               <button
                 title={display(a)}
-                className="truncate px-3 py-2.5 text-left font-medium"
-                data-assistant
+                className="truncate px-3 py-2.5 text-left font-medium data-[enabled=false]:text-muted-foreground"
+                data-enabled={enabled}
+                data-assistant={a.id}
                 onFocus={() => select(a.id)}
                 onKeyDown={(e) => {
                   if (e.metaKey || e.altKey || e.ctrlKey || isImeComposing(e)) return;
@@ -124,23 +142,17 @@ function AssistantSettings() {
                 {display(a)}
                 {a.builtIn && <span className="ml-2 text-xs font-normal text-muted-foreground">{t("Built-in")}</span>}
               </button>
-              <span className="truncate px-3 font-mono text-xs">
-                {a.defaultModelId
-                  ? parseAgent(a.defaultModelId)
-                    ? agentNames[parseAgent(a.defaultModelId)!.kind]
-                    : (models.find((m) => m.id === a.defaultModelId)?.modelId ?? t("Unavailable"))
-                  : t("Use default")}
-              </span>
-              <span className="truncate px-3">
-                {!a.matchQuestionLanguage
-                  ? t("Use instructions")
-                  : lang === "question"
-                    ? t("Reply in the question's language")
-                    : (lang === "app" ? getEffectiveLocale() : lang) === "zh"
-                      ? "简体中文"
-                      : "English"}
-              </span>
-              <span className="px-3">{a.enabledTools?.length ?? t("All")}</span>
+              <span className="truncate px-3 font-mono text-xs" title={model}>{model}</span>
+              <span className="truncate px-3" title={language}>{language}</span>
+              <span title={t("Tool permissions")} className="px-3 tabular-nums">{a.enabledTools?.length ?? t("All")}</span>
+              <Switch
+                className="ml-3"
+                aria-label={t("Enabled") + " · " + display(a)}
+                checked={enabled}
+                onCheckedChange={(value) => useAiPreferences.setState((p) => ({
+                  enabledAssistants: { ...p.enabledAssistants, [a.id]: value }
+                }))}
+              />
               <div className="flex justify-end pr-2" onDoubleClick={(e) => e.stopPropagation()}>
                 <Button variant="ghost" size="sm" onClick={() => configure(a)}>
                   {t("Configure")}

@@ -106,7 +106,7 @@ export function ModelSelect({
       <SelectContent>
         {grouped.map(([label, groupOptions]) => (
           <SelectGroup key={label}>
-            <SelectLabel className="text-xs">{label}</SelectLabel>
+            {label && <SelectLabel className="text-xs">{label}</SelectLabel>}
             {groupOptions.map((option) => (
               <SelectItem key={option.id} value={option.id} className="font-mono text-xs">
                 {option.modelId}

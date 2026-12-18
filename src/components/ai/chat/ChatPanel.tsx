@@ -36,7 +36,7 @@ import { EnginePicker, AgentControls } from "./EnginePicker";
 import { agentId, agentNames, parseAgent, useLocalAgents } from "@/hooks/useLocalAgent";
 import { useLlmProviders } from "@/hooks/useLlmConfig";
 import { isClearContextKey, isImeComposing } from "@/lib/keyboardShortcut";
-import { replyPreferences } from "@/services/aiPreferences";
+import { assistantEnabled, replyPreferences, useAiPreferences } from "@/services/aiPreferences";
 import { dbAnalysisPrompt, dbSessionTitle } from "@/services/aiAnalyzeDb";
 import { formatAppError } from "@/services/appErrorMessage";
 import { jobAnalysisPrompt, jobGroupName, EMR_ASSISTANT, findJobAnalysis, jobRuns } from "@/services/aiAnalyzeJob";
@@ -159,22 +159,28 @@ export function ChatPanel({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() =>
     account ? localStorage.getItem(selectionKey) : null
   );
+  const enabled = useAiPreferences((state) => state.enabledAssistants);
+  const assistantList = useMemo(
+    () => (assistants.data ?? []).filter((a) => assistantEnabled(a.id, a.name, enabled)),
+    [assistants.data, enabled]
+  );
   const sessionList = useMemo(
     () =>
       (sessions.data ?? []).filter(
         (s) =>
+          assistantList.some((a) => a.id === s.assistantId) &&
           (!s.scopeAccount || (s.scopeAccount === account?.id && s.scopeRegion === account.region)) &&
           (!s.job || (s.job.accountId === account?.id && s.job.region === account.region))
       ),
-    [sessions.data, account?.id, account?.region]
+    [sessions.data, assistantList, account?.id, account?.region]
   );
   useEffect(() => {
-    if (!account || !sessions.data) return;
+    if (!account || !sessions.data || !assistants.data) return;
     if (activeSessionId && sessionList.some((s) => s.id === activeSessionId))
       localStorage.setItem(selectionKey, activeSessionId);
     else localStorage.removeItem(selectionKey);
   }, [account, activeSessionId, selectionKey, sessions.data, sessionList]);
-  const assistantList = assistants.data ?? [];
+
 
   const activeSession = useMemo(
     () => sessionList.find((session) => session.id === activeSessionId) ?? null,
@@ -199,7 +205,12 @@ export function ChatPanel({
     ? pendingEngine?.modelId ?? storedModelId
     : draftEngine ?? emrDefault ?? defaultEngine;
   const local = parseAgent(effectiveModelId)?.kind;
-  const noModels = local ? !status[local].ready : noProviders;
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const available = (id: string | null | undefined) => {
+    const kind = parseAgent(id)?.kind;
+    return kind ? status[kind].ready : modelOptions.some((m) => m.id === id || m.modelId === id);
+  };
+  const noModels = !available(effectiveModelId);
 
   // The last model any conversation ran on, so an auto-created analysis session
   // can start on the model the user was just using. The sessions list is ordered
@@ -288,9 +299,8 @@ export function ChatPanel({
     const title = jobGroupName(data.jobName, data.jobId);
     const text = jobAnalysisPrompt(data, replyPreferences(assistantId).language);
     const modelId = emrDefault ?? findModelOption(modelOptions, lastUsedModelId)?.id ?? defaultEngine;
-    const engine = parseAgent(modelId)?.kind;
-    if (!modelId || (engine ? !status[engine].ready : noProviders)) {
-      toast.error(t(engine ? "Configure in Agent settings" : "Configure a provider"));
+    if (!available(modelId)) {
+      setSetupNeeded(true);
       return;
     }
     createSession
@@ -321,21 +331,22 @@ export function ChatPanel({
   // DBHub → AI: ensure a per-connection assistant, create a fresh session under
   // it (so chats aggregate by connection), then auto-send.
   useEffect(() => {
-    if (!pendingDbAnalyze) return;
+    if (!pendingDbAnalyze || status.codex.isLoading || status.claude.isLoading) return;
     if (assistants.isLoading || sessions.isLoading || sessionsUnavailable || llmProviders.isLoading) return;
 
     const data = useSessionStore.getState().pendingDbAnalyze;
     if (!data) return;
     useSessionStore.getState().setPendingDbAnalyze(undefined);
 
-    if (noProviders) {
-      toast.error("No model is configured yet. Configure one in Providers, then press Analyze again.");
+    const dbId = "dbhub-" + data.connectionId.trim();
+    const dbAssistant = assistants.data?.find((a) => a.id === dbId);
+    const name = "DB · " + data.connectionName.trim();
+    if (dbAssistant && !assistantEnabled(dbId, dbAssistant.name, enabled)) {
+      toast.error(t("Enable this assistant in Manage assistants first."));
       return;
     }
-
     const title = dbSessionTitle(data);
     const text = dbAnalysisPrompt(data);
-    const modelId = findModelOption(modelOptions, lastUsedModelId)?.id ?? defaultModelOption(modelOptions)?.id ?? null;
 
     void (async () => {
       try {
@@ -344,6 +355,17 @@ export function ChatPanel({
           connectionName: data.connectionName,
           toolName: data.toolName
         });
+        // Register a new connection in settings even if it starts disabled.
+        if (!assistantEnabled(assistantId, name, useAiPreferences.getState().enabledAssistants)) {
+          toast.error(t("Enable this assistant in Manage assistants first."));
+          return;
+        }
+        if (selectionKey !== currentSelectionKey.current) return;
+        const modelId = dbAssistant?.defaultModelId ?? lastUsedModelId ?? defaultEngine;
+        if (!available(modelId)) {
+          setSetupNeeded(true);
+          return;
+        }
         const sessionId = await createSession.mutateAsync({
           assistantId,
           title,
@@ -356,6 +378,8 @@ export function ChatPanel({
     })();
   }, [
     pendingDbAnalyze,
+    status.codex.isLoading,
+    status.claude.isLoading,
     assistants.isLoading,
     sessions.isLoading,
     sessionsUnavailable,
@@ -373,14 +397,15 @@ export function ChatPanel({
   useEffect(() => {
     if (!pendingNewSession) return;
     if (!sessionList.some((session) => session.id === pendingNewSession.sessionId)) {
-      if (sessions.data?.some((session) => session.id === pendingNewSession.sessionId)) setPendingNewSession(null);
+      const pending = sessions.data?.find((s) => s.id === pendingNewSession.sessionId);
+      if (pending && assistants.data?.some((a) => a.id === pending.assistantId)) setPendingNewSession(null);
       return;
     }
     const { sessionId, text } = pendingNewSession;
     setPendingNewSession(null);
     setActiveSessionId(sessionId);
     if (text) setQueuedAnalyze({ sessionId, text });
-  }, [pendingNewSession, sessionList, sessions.data]);
+  }, [pendingNewSession, sessionList, sessions.data, assistants.data]);
 
   const streamingActive = conversation.streaming !== null;
   // Fires the queued analysis once the target session is actually selected and
@@ -388,6 +413,10 @@ export function ChatPanel({
   useEffect(() => {
     if (!queuedAnalyze) return;
     const queued = queuedAnalyze;
+    if (!sessionList.some((s) => s.id === queued.sessionId)) {
+      setQueuedAnalyze(null);
+      return;
+    }
     if (activeSession?.id !== queued.sessionId) return;
     if (conversation.isLoading || conversation.sending || streamingActive) return;
     setQueuedAnalyze(null);
@@ -400,14 +429,14 @@ export function ChatPanel({
         toast.error(error instanceof Error ? error.message : "Failed to send the job for analysis");
       }
     })();
-  }, [queuedAnalyze, activeSession?.id, conversation.isLoading, conversation.sending, streamingActive]);
+  }, [queuedAnalyze, sessionList, activeSession?.id, conversation.isLoading, conversation.sending, streamingActive]);
 
   // Keep the selection on a session that still exists after a delete.
   useEffect(() => {
-    if (sessions.data && activeSessionId && !sessionList.some((session) => session.id === activeSessionId)) {
+    if (assistants.data && sessions.data && activeSessionId && !sessionList.some((session) => session.id === activeSessionId)) {
       setActiveSessionId(null);
     }
-  }, [sessionList, activeSessionId, sessions.data]);
+  }, [sessionList, activeSessionId, sessions.data, assistants.data]);
 
   // An in-progress edit belongs to one conversation; switching conversations
   // abandons it so the next conversation does not open mid-edit.
@@ -425,8 +454,13 @@ export function ChatPanel({
 
   const startSession = useCallback(
     (assistantId: string, selected?: string | null) => {
-      const configured = assistantList.find((a) => a.id === assistantId)?.defaultModelId;
-      const modelId = selected ?? configured ?? (noProviders ? defaultLocal : undefined);
+      const assistant = assistantList.find((a) => a.id === assistantId);
+      if (!assistant) return;
+      const modelId = selected ?? assistant.defaultModelId ?? draftEngine ?? defaultEngine;
+      if (!available(modelId)) {
+        setSetupNeeded(true);
+        return;
+      }
       createSession.mutate(
         { assistantId, ...(modelId ? { modelId } : {}) },
         {
@@ -446,7 +480,7 @@ export function ChatPanel({
         }
       );
     },
-    [createSession, assistantList, noProviders, defaultLocal, activeSession, account, draftIds, folders, deleteSession]
+    [createSession, assistantList, defaultEngine, draftEngine, modelOptions, status, activeSession, account, draftIds, folders, deleteSession]
   );
 
   const requestSessionDeletion = (session: ChatSession) => {
@@ -573,6 +607,7 @@ export function ChatPanel({
    * button being dead.
    */
   const handleComposerSend = async (text: string) => {
+    if (!activeSession && !emrAssistant) return;
     if (editingMessage) {
       const original = editingMessage.content?.trim() ?? "";
       const message = editingMessage;
@@ -748,6 +783,22 @@ export function ChatPanel({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden">
+      <Dialog open={setupNeeded} onOpenChange={setSetupNeeded}>
+        <DialogContent className="max-w-md">
+          <DialogTitle>{t("Choose a model or agent")}</DialogTitle>
+          <DialogDescription>
+            {t("Configure an available model or select a local agent before starting a conversation.")}
+          </DialogDescription>
+          <DialogFooter>
+            <Button size="sm" variant="outline" onClick={() => { setSetupNeeded(false); openAgents(); }}>
+              {t("Agent settings")}
+            </Button>
+            <Button size="sm" onClick={() => { setSetupNeeded(false); onConfigureModels(); }}>
+              {t("Configure a provider")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {sidebarVisible ? (
         <>
           <div
@@ -845,7 +896,7 @@ export function ChatPanel({
             className="size-8 shrink-0 text-primary"
             aria-label={t("Start a new chat")}
             title={t("Start a new chat")}
-            disabled={busy || noModels}
+            disabled={busy || (!activeSession && !emrAssistant)}
             onClick={() => startSession(activeSession?.assistantId ?? EMR_ASSISTANT, effectiveModelId)}
           >
             <Plus className="size-4" />
@@ -891,7 +942,11 @@ export function ChatPanel({
               onRegenerateWithModel={handleRegenerateWithModel}
               onSwitchVersion={handleSwitchVersion}
               emptyHint={
-                local && !status[local].ready ? (
+                !assistantList.length ? (
+                  <p className="text-sm text-muted-foreground">{t("Enable this assistant in Manage assistants first.")}</p>
+                ) : !activeSession && !emrAssistant && !noModels ? (
+                  <p className="text-sm text-muted-foreground">{t("Select an assistant to start a conversation.")}</p>
+                ) : local && !status[local].ready ? (
                   <Button variant="outline" size="sm" onClick={openAgents}>
                     {t("Configure in Agent settings")}
                   </Button>
@@ -1054,7 +1109,7 @@ export function ChatPanel({
                   : undefined
           }
           disabled={
-            (!activeSession && !local) ||
+            (!activeSession && (!local || !emrAssistant)) ||
             noModels ||
             folders.isPending ||
             createSession.isPending ||

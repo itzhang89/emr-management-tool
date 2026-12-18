@@ -3,7 +3,7 @@ import { AgentControls } from "./EnginePicker";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Copy, Maximize2, Minimize2 } from "lucide-react";
-import { useT, useLocale } from "@/i18n";
+import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -31,8 +31,7 @@ export function AssistantFormDialog(props: Props) {
   return props.open ? <Editor key={props.assistant?.id} {...props} /> : null;
 }
 function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
-  const t = useT(),
-    locale = useLocale();
+  const t = useT();
   const create = useCreateChatAssistant(),
     update = useUpdateChatAssistant();
   const pending = create.isPending || update.isPending;
@@ -47,7 +46,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
     prompt: a?.systemPrompt ?? "",
     accent: a?.accent ?? "blue",
     model: a?.defaultModelId ?? "",
-    language: a?.matchQuestionLanguage === false ? "instructions" : (a && prefs.overrides[a.id]) || "default",
+    language: a?.matchQuestionLanguage === false ? "instructions" : (a && prefs.overrides[a.id]) || "app",
     tools: a?.enabledTools ?? null
   }));
   const [v, set] = useState(initial);
@@ -57,7 +56,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
   const languages = {
     zh: "简体中文",
     en: "English",
-    app: t("Follow app ({locale})", { locale: locale === "zh" ? "简体中文" : "English" }),
+    app: t("Follow app"),
     question: t("Reply in the question's language")
   };
   async function save() {
@@ -84,7 +83,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
       useAiPreferences.setState((p) => ({
         overrides: {
           ...p.overrides,
-          [id]: v.language === "default" || v.language === "instructions" ? undefined : (v.language as ReplyLanguage)
+          [id]: v.language === "app" || v.language === "instructions" ? undefined : (v.language as ReplyLanguage)
         }
       }));
       toast.success(t("{name} saved", { name: v.name }));
@@ -146,14 +145,14 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                   {t("Default model")}
                   <ModelSelect
                     className="h-8 w-full"
-                    value={selected ? agentId(selected.kind) : v.model || "inherit"}
-                    onChange={(id) => set({ ...v, model: id === "inherit" ? "" : id })}
+                    value={selected ? agentId(selected.kind) : v.model || "none"}
+                    onChange={(id) => set({ ...v, model: id === "none" ? "" : id })}
                     options={[
                       {
-                        id: "inherit",
-                        providerName: t("Default"),
+                        id: "none",
+                        providerName: "",
                         series: "",
-                        modelId: t("Use the globally-default model"),
+                        modelId: t("None"),
                         isDefault: false
                       },
                       ...models,
@@ -187,7 +186,6 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                     label={t("Reply language")}
                     value={v.language}
                     options={{
-                      default: t("Use default") + " · " + languages[prefs.language],
                       ...languages,
                       instructions: t("Use instructions")
                     }}

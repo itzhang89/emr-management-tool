@@ -6,6 +6,13 @@ import type { TranslationDictionary } from "@/i18n/types";
  * Settings page. Keys are the exact English source text.
  */
 const ai: TranslationDictionary = {
+  "Follow app": "跟随应用",
+  "None": "无",
+  "Tools": "工具",
+  "Enable this assistant in Manage assistants first.": "请先在「助手管理」中启用对应助手。",
+  "Select an assistant to start a conversation.": "请选择助手并新建对话。",
+  "Choose a model or agent": "选择模型或本机 Agent",
+  "Configure an available model or select a local agent before starting a conversation.": "当前没有可用的对话模型。请配置模型，或在本机 Agent 设置中启用并选择 Agent。",
   "Workspaces": "工作区",
   "Select an AWS account first.": "请先选择 AWS 账户。",
   "Add folder": "添加目录",
