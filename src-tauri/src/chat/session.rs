@@ -7,6 +7,7 @@
 
 use super::protocol::{parse_tool_arguments, StreamEvent, ToolDefinition, Turn, Usage};
 use super::providers;
+mod codex;
 use crate::error::{AppError, AppResult};
 use crate::models::{ChatMessage, ChatRole, ChatToolCall, LlmProtocol};
 use serde::Serialize;
@@ -116,9 +117,13 @@ pub struct ResolvedTarget {
 /// read. Kept apart from [`ResolvedTarget`] so a turn whose API key turns out to
 /// be missing or refused still knows which model it would have used — the
 /// transcript then links that setup error to the provider's settings.
+enum Engine {
+    Api(LlmProtocol, String),
+    Codex(Option<crate::models::JobAnalysisContext>),
+}
+
 pub struct ResolvedModel {
-    pub protocol: LlmProtocol,
-    pub base_url: String,
+    engine: Engine,
     pub provider_id: String,
     pub model_id: String,
     pub system_prompt: Option<String>,
@@ -162,6 +167,25 @@ async fn resolve_for_reply(
         .or_else(|| session.model_id.clone())
         .or_else(|| assistant.default_model_id.clone());
 
+    if let Some(id) = wanted_model_id
+        .as_deref()
+        .filter(|id| id.starts_with(super::agent::PREFIX))
+    {
+        codex::selection(id)?;
+        super::agent::executable(pool).await?;
+        return Ok(ResolvedModel {
+            engine: Engine::Codex(session.job),
+            provider_id: "codex".into(),
+            model_id: id.into(),
+            system_prompt: reply_prompt(
+                assistant.system_prompt.as_deref(),
+                preferences,
+                assistant.match_question_language,
+            ),
+            enabled_tools: assistant.enabled_tools,
+        });
+    }
+
     // Walk the provider tree to find the model and the provider that offers it.
     let providers_tree = crate::db::llm::list_providers(pool).await?;
     let mut chosen: Option<Candidate> = None;
@@ -202,8 +226,7 @@ async fn resolve_for_reply(
     })?;
 
     Ok(ResolvedModel {
-        protocol: candidate.protocol,
-        base_url: candidate.base_url,
+        engine: Engine::Api(candidate.protocol, candidate.base_url),
         provider_id: candidate.provider_id,
         model_id: candidate.model_id,
         system_prompt: reply_prompt(
@@ -270,18 +293,29 @@ pub(crate) fn compose_system_prompt(
 /// Everything needed to talk to a provider for one session: the model chosen by
 /// [`resolve_model`] plus the API key (or the first healthy one) and custom
 /// headers to send with it.
-pub async fn resolve_target(
+async fn resolve_target(
     app: &AppHandle,
     pool: &SqlitePool,
     session_id: &str,
     model_override: Option<&str>,
 ) -> AppResult<ResolvedTarget> {
     let model = resolve_model(pool, session_id, model_override).await?;
+    api_target(app, pool, model).await
+}
+
+async fn api_target(
+    app: &AppHandle,
+    pool: &SqlitePool,
+    model: ResolvedModel,
+) -> AppResult<ResolvedTarget> {
+    let Engine::Api(protocol, base_url) = model.engine else {
+        return Err(AppError::validation("Expected an API model."));
+    };
     let credentials = providers::resolve_credentials(app, pool, &model.provider_id).await?;
 
     Ok(ResolvedTarget {
-        protocol: model.protocol,
-        base_url: model.base_url,
+        protocol,
+        base_url,
         provider_id: model.provider_id,
         api_key_id: credentials.key_id,
         api_key: credentials.api_key,
@@ -581,60 +615,39 @@ pub async fn answer_current_turn(
     )
     .await?;
 
-    // The model resolved, but its credentials may still be missing or refused.
-    // Fail the reserved row exactly like a mid-stream error — it carries the
-    // model id, so the UI can jump to the provider that needs fixing.
-    // Mutable because a refused API key is swapped for the next one mid-run.
-    let mut target = match providers::resolve_credentials(app, pool, &model.provider_id).await {
-        Ok(credentials) => ResolvedTarget {
-            protocol: model.protocol,
-            base_url: model.base_url,
-            provider_id: model.provider_id,
-            api_key_id: credentials.key_id,
-            api_key: credentials.api_key,
-            headers: credentials.headers,
-            model_id: model.model_id,
-            system_prompt: model.system_prompt,
-            enabled_tools: model.enabled_tools,
+    let mut partial = RoundsOutcome::default();
+    let outcome = match model.engine {
+        Engine::Codex(job) => codex::run(
+            app,
+            pool,
+            in_process,
+            session_id,
+            &assistant.id,
+            &model.model_id,
+            job,
+            model.system_prompt.as_deref(),
+            model.enabled_tools.as_deref(),
+            cancel,
+            &mut partial,
+        )
+        .await
+        .map(|()| std::mem::take(&mut partial)),
+        Engine::Api(..) => match api_target(app, pool, model).await {
+            Ok(mut target) => {
+                run_rounds(
+                    app,
+                    pool,
+                    in_process,
+                    session_id,
+                    &assistant.id,
+                    &mut target,
+                    cancel,
+                )
+                .await
+            }
+            Err(error) => Err(error),
         },
-        Err(error) => {
-            let duration_ms = started.elapsed().as_millis() as i64;
-            let message = error.to_string();
-            let details = error.details.clone();
-            let _ = crate::db::chat::finish_assistant_message(
-                pool,
-                &assistant.id,
-                None,
-                &[],
-                Some(duration_ms),
-                Some(&message),
-                details.as_ref(),
-            )
-            .await;
-            emit(
-                app,
-                EVENT_ERROR,
-                ErrorEvent {
-                    session_id: session_id.to_string(),
-                    message_id: assistant.id.clone(),
-                    message,
-                    details,
-                },
-            );
-            return Err(error);
-        }
     };
-
-    let outcome = run_rounds(
-        app,
-        pool,
-        in_process,
-        session_id,
-        &assistant.id,
-        &mut target,
-        cancel,
-    )
-    .await;
 
     let duration_ms = started.elapsed().as_millis() as i64;
 
@@ -675,8 +688,8 @@ pub async fn answer_current_turn(
             let _ = crate::db::chat::finish_assistant_message(
                 pool,
                 &assistant.id,
-                None,
-                &[],
+                partial.text.as_deref(),
+                &partial.tool_calls,
                 Some(duration_ms),
                 Some(&message),
                 details.as_ref(),
@@ -710,12 +723,10 @@ async fn name_session(
     model_override: Option<&str>,
     cancel: &tokio_util::sync::CancellationToken,
 ) {
-    let target = match resolve_target(app, pool, session_id, model_override).await {
-        Ok(target) => target,
-        // No model to name with yet is not worth failing the send over.
-        Err(_) => return,
+    let title = match resolve_target(app, pool, session_id, model_override).await {
+        Ok(target) => super::title::generate(&target, first_message, cancel).await,
+        Err(_) => super::title::fallback_title(first_message),
     };
-    let title = super::title::generate(&target, first_message, cancel).await;
     match crate::db::chat::rename_if_untitled(pool, session_id, &title).await {
         Ok(true) => emit(
             app,
@@ -734,6 +745,7 @@ async fn name_session(
     }
 }
 
+#[derive(Default)]
 struct RoundsOutcome {
     text: Option<String>,
     tool_calls: Vec<ChatToolCall>,
@@ -817,7 +829,7 @@ async fn run_rounds(
             session_id,
             message_id,
             &calls,
-            target,
+            (&target.provider_id, &target.model_id),
             cancel,
         )
         .await;
@@ -974,7 +986,7 @@ async fn run_tools(
     session_id: &str,
     message_id: &str,
     calls: &[PendingCall],
-    target: &ResolvedTarget,
+    target: (&str, &str),
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Vec<ChatToolCall> {
     let mut executed = Vec::with_capacity(calls.len());
@@ -1073,7 +1085,11 @@ async fn run_tools(
 /// that drove it. Written fire-and-forget through the shared MCP audit helper —
 /// the in-process `McpTools` server has auditing switched off, so nothing here
 /// is double-recorded. Tool-agnostic, so newly added tools are audited for free.
-fn audit_chat_call(target: &ResolvedTarget, call: &ChatToolCall, invocation_account: Option<String>) -> String {
+fn audit_chat_call(
+    target: (&str, &str),
+    call: &ChatToolCall,
+    invocation_account: Option<String>,
+) -> String {
     crate::mcp::audit::record(
         &call.tool,
         None,
@@ -1081,8 +1097,8 @@ fn audit_chat_call(target: &ResolvedTarget, call: &ChatToolCall, invocation_acco
         call.result.clone().unwrap_or(serde_json::Value::Null),
         call.error.clone(),
         call.duration_ms.unwrap_or(0),
-        Some(target.provider_id.clone()),
-        Some(target.model_id.clone()),
+        Some(target.0.to_string()),
+        Some(target.1.to_string()),
         invocation_account,
     )
 }
