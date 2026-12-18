@@ -94,35 +94,74 @@ pub async fn list_s3_objects(
     )
     .await?;
     let client = s3_client::client_for_bucket(&runtime, &request.bucket).await?;
-    let mut operation = client
-        .list_objects_v2()
-        .bucket(&request.bucket)
-        .delimiter("/")
-        .prefix(request.prefix.clone().unwrap_or_default());
-    if let Some(token) = request.continuation_token {
-        operation = operation.continuation_token(token);
-    }
+    list_directory(&request, |token| {
+        let operation = client
+            .list_objects_v2()
+            .bucket(&request.bucket)
+            .delimiter("/")
+            .prefix(request.prefix.as_deref().unwrap_or_default())
+            .set_continuation_token(token);
+        let account_id = runtime.account.id.clone();
+        async move {
+            operation
+                .send()
+                .await
+                .map_err(|error| AppError::aws_for_account_sdk("s3", account_id, error))
+        }
+    })
+    .await
+}
 
-    let response = operation
-        .send()
-        .await
-        .map_err(|error| AppError::aws_for_account_sdk("s3", runtime.account.id, error))?;
-    let mut objects: Vec<S3ObjectEntry> = response
-        .common_prefixes()
-        .iter()
-        .filter_map(|prefix| prefix.prefix())
-        .map(|prefix| object(&request.bucket, prefix.to_string(), 0, "folder", None, None))
-        .collect();
-    objects.extend(response.contents().iter().map(|object_summary| {
-        object(
-            &request.bucket,
-            object_summary.key().unwrap_or_default().to_string(),
-            object_summary.size().unwrap_or_default(),
-            "file",
-            object_summary.last_modified().map(|date| date.to_string()),
-            object_summary.e_tag().map(ToString::to_string),
-        )
-    }));
+async fn list_directory<F, Fut>(
+    request: &S3ListObjectsRequest,
+    mut fetch: F,
+) -> AppResult<Vec<S3ObjectEntry>>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<
+        Output = AppResult<aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Output>,
+    >,
+{
+    let mut token = request.continuation_token.clone();
+    let mut seen = HashSet::new();
+    let mut objects = Vec::new();
+    let mut files = Vec::new();
+    loop {
+        if !seen.insert(token.clone()) {
+            return Err(AppError::validation("S3 repeated a continuation token."));
+        }
+        let response = fetch(token).await?;
+        objects.extend(
+            response
+                .common_prefixes()
+                .iter()
+                .filter_map(|p| p.prefix())
+                .map(|prefix| object(&request.bucket, prefix.to_owned(), 0, "folder", None, None)),
+        );
+        files.extend(response.contents().iter().map(|file| {
+            object(
+                &request.bucket,
+                file.key().unwrap_or_default().to_owned(),
+                file.size().unwrap_or_default(),
+                "file",
+                file.last_modified().map(ToString::to_string),
+                file.e_tag().map(ToString::to_string),
+            )
+        }));
+        token = response
+            .next_continuation_token()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if token.is_none() {
+            if response.is_truncated() == Some(true) {
+                return Err(AppError::validation(
+                    "S3 returned an incomplete listing without a continuation token.",
+                ));
+            }
+            break;
+        }
+    }
+    objects.append(&mut files);
     Ok(objects)
 }
 
@@ -1077,8 +1116,17 @@ pub async fn create_s3_folder(
     {
         Ok(response) if !response.contents().is_empty() => return Err(already_exists()),
         Ok(_) => {}
-        Err(error) if error.raw_response().is_some_and(|r| r.status().as_u16() == 403) => {}
-        Err(error) => return Err(AppError::aws_for_account_sdk("s3", runtime.account.id, error)),
+        Err(error)
+            if error
+                .raw_response()
+                .is_some_and(|r| r.status().as_u16() == 403) => {}
+        Err(error) => {
+            return Err(AppError::aws_for_account_sdk(
+                "s3",
+                runtime.account.id,
+                error,
+            ))
+        }
     }
 
     client
@@ -1370,6 +1418,50 @@ fn parse_s3_job_log_object(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn directory_keeps_folders_first_across_pages() {
+        use aws_sdk_s3::{
+            operation::list_objects_v2::ListObjectsV2Output,
+            types::{CommonPrefix, Object},
+        };
+        let request = super::S3ListObjectsRequest {
+            account_id: None,
+            bucket: "test".into(),
+            prefix: None,
+            continuation_token: None,
+        };
+        let listing = super::list_directory(&request, |token| async move {
+            let page = ListObjectsV2Output::builder();
+            Ok(if let Some(token) = token {
+                assert_eq!(token, "next");
+                page.common_prefixes(CommonPrefix::builder().prefix("z/").build())
+                    .contents(Object::builder().key("z.py").build())
+                    .build()
+            } else {
+                page.set_contents(Some(
+                    (0..1000)
+                        .map(|i| Object::builder().key(format!("{i}.py")).build())
+                        .collect(),
+                ))
+                .is_truncated(true)
+                .next_continuation_token("next")
+                .build()
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(listing.len(), 1002);
+        assert_eq!(listing[0].key, "z/");
+        assert_eq!(listing[1001].key, "z.py");
+        assert!(super::list_directory(&request, |_| async {
+            Ok(ListObjectsV2Output::builder()
+                .next_continuation_token("loop")
+                .build())
+        })
+        .await
+        .is_err());
+    }
+
     use super::{
         count_prefix_children, decode_s3_log_content, iam_username, next_conflict_file_name,
         normalize_s3_prefix, parse_s3_job_log_object,

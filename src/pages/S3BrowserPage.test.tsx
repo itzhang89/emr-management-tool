@@ -227,12 +227,12 @@ describe("S3BrowserPage", () => {
     expect(onConsumeObjectIntent).toHaveBeenCalledWith(objectIntent);
   });
 
-  it("finds the linked entry file when it is beyond the initial folder page", async () => {
+  it.each(["zz-script.py", "application.properties"])("finds linked %s beyond the initial folder page", async (file) => {
     const objectIntent = {
       accountId: "acct-test",
       bucket: "logs-bucket",
       prefix: "logs/",
-      key: "logs/zz-script.py"
+      key: `logs/${file}`
     };
     useS3Objects.mockImplementation((bucket?: string, prefix?: string) => ({
       data:
@@ -243,7 +243,7 @@ describe("S3BrowserPage", () => {
       error: null
     }));
     renderS3BrowserPage({ objectIntent });
-    await waitFor(() => expect(useS3TextObject).toHaveBeenCalledWith("logs-bucket", "logs/zz-script.py"));
+    await waitFor(() => expect(useS3TextObject).toHaveBeenCalledWith("logs-bucket", `logs/${file}`));
   });
 
   it("selects an S3 path through the browse dialog", async () => {
