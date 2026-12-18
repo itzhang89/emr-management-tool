@@ -21,6 +21,7 @@ import { useT } from "@/i18n";
 import { AssistantFormDialog } from "@/components/ai/chat/AssistantFormDialog";
 import { AnalysisActions, type RuleIntent } from "./AnalysisActions";
 import { JobContext, type JobNavigation } from "./JobContext";
+import { JobConversationHistory } from "./JobConversationHistory";
 import { AssistantSidebar } from "@/components/ai/chat/AssistantSidebar";
 import { Composer } from "@/components/ai/chat/Composer";
 import { MessageList } from "@/components/ai/chat/MessageList";
@@ -448,6 +449,15 @@ export function ChatPanel({
     [createSession, assistantList, noProviders, defaultLocal, activeSession, account, draftIds, folders, deleteSession]
   );
 
+  const requestSessionDeletion = (session: ChatSession) => {
+    const job = session.job;
+    setDeleteTarget({
+      kind: "session",
+      id: session.id,
+      name: job ? [jobGroupName(job.jobName, job.jobId), job.jobId].join(" · ") : session.title
+    });
+  };
+
   const confirmDelete = () => {
     if (!deleteTarget) return;
     const mutation = deleteTarget.kind === "session" ? deleteSession : deleteAssistant;
@@ -731,6 +741,7 @@ export function ChatPanel({
     if (modelId === storedModelId) return;
     updateSession.mutate({ id: activeSession.id, modelId }, { onError: (error: Error) => toast.error(error.message) });
   };
+  const hasRunHistory = !!activeSession?.job && runs.length > 1;
   const draftModel = pendingEngine && findModelOption(modelOptions, pendingEngine.modelId);
   const targetName = local ? agentNames[local] : draftModel?.providerName ?? t("AI providers");
   const openAgents = () => (onConfigureAgents ? onConfigureAgents() : onConfigureModels());
@@ -754,15 +765,7 @@ export function ChatPanel({
                 setDeleteTarget({ kind: "assistant", id: assistant.id, name: assistant.name })
               }
               onNewSession={startSession}
-              onDeleteSession={(session: ChatSession) =>
-                setDeleteTarget({
-                  kind: "session",
-                  id: session.id,
-                  name: session.job
-                    ? [jobGroupName(session.job.jobName, session.job.jobId), session.job.jobId].join(" · ")
-                    : session.title
-                })
-              }
+              onDeleteSession={requestSessionDeletion}
             />
           </div>
           <div
@@ -854,9 +857,9 @@ export function ChatPanel({
             nav={nav}
             session={activeSession}
             runs={runs}
-            modelOptions={modelOptions}
             onSelect={setActiveSessionId}
             disabled={noModels || busy || conversation.isLoading || !!editingMessage}
+            onDelete={requestSessionDeletion}
             onAnalyze={async (text) => {
               if (pendingEngine) return handleComposerSend(text);
               try {
@@ -868,78 +871,88 @@ export function ChatPanel({
             }}
           />
         )}
-        {/* The transcript owns its own scrolling — see MessageList. */}
-        <WorkspaceS3Navigation.Provider value={nav.onOpenS3}>
-          <MessageList
-            job={activeSession?.job}
-            sessionId={activeSession?.id ?? null}
-            messages={conversation.messages}
-            assistant={activeAssistant}
-            streaming={conversation.streaming}
-            isLoading={conversation.isLoading}
-            modelOptions={modelOptions}
-            editingMessageId={editingMessage?.id ?? null}
-            onCopy={handleCopy}
-            onEdit={handleEditRequest}
-            onConfigureProvider={local ? openAgents : () => void handleConfigureProvider()}
-            onDelete={setMessageDeleteTarget}
-            onRegenerate={handleRegenerate}
-            onRegenerateWithModel={handleRegenerateWithModel}
-            onSwitchVersion={handleSwitchVersion}
-            emptyHint={
-              local && !status[local].ready ? (
-                <Button variant="outline" size="sm" onClick={openAgents}>
-                  {t("Configure in Agent settings")}
-                </Button>
-              ) : noModels ? (
-                <div className="space-y-3 text-sm">
-                  <div className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
-                    <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
-                    <p>
-                      {t(
-                        "No model is configured yet. Chat sends your messages and tool results — including log excerpts — to the provider you configure. Until now this app sent nothing anywhere except AWS."
-                      )}
-                    </p>
-                  </div>
-                  <Button type="button" size="sm" variant="outline" className="mr-2" onClick={openAgents}>
-                    {t("Agent settings")}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          {/* The transcript owns its own scrolling — see MessageList. */}
+          <WorkspaceS3Navigation.Provider value={nav.onOpenS3}>
+            <MessageList
+              job={activeSession?.job}
+              sessionId={activeSession?.id ?? null}
+              messages={conversation.messages}
+              assistant={activeAssistant}
+              streaming={conversation.streaming}
+              isLoading={conversation.isLoading}
+              modelOptions={modelOptions}
+              editingMessageId={editingMessage?.id ?? null}
+              onCopy={handleCopy}
+              onEdit={handleEditRequest}
+              onConfigureProvider={local ? openAgents : () => void handleConfigureProvider()}
+              onDelete={setMessageDeleteTarget}
+              onRegenerate={handleRegenerate}
+              onRegenerateWithModel={handleRegenerateWithModel}
+              onSwitchVersion={handleSwitchVersion}
+              emptyHint={
+                local && !status[local].ready ? (
+                  <Button variant="outline" size="sm" onClick={openAgents}>
+                    {t("Configure in Agent settings")}
                   </Button>
-                  <Button type="button" size="sm" onClick={() => onConfigureModels()}>
-                    {t("Configure a provider")}
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-1 text-sm text-muted-foreground">
-                  {!local && !activeSession && assistantList.some((a) => a.id === EMR_ASSISTANT) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="mb-2"
-                      disabled={createSession.isPending}
-                      onClick={() => startSession(EMR_ASSISTANT, effectiveModelId)}
-                    >
-                      {t("Start EMR analysis")}
-                    </Button>
-                  )}
-                  {activeSession?.job ? (
-                    <p>{t("Use Job actions → Analyze again to start a new diagnosis.")}</p>
-                  ) : activeSession && activeSession.assistantId !== EMR_ASSISTANT ? (
-                    <p>{t("Ask the assistant…")}</p>
-                  ) : (
-                    <>
-                      <p>{t("Paste a job id and ask why it failed.")}</p>
-                      <p className="text-xs">
-                        {local
-                          ? t("Read-only EMR diagnosis · logs and matching rules")
-                          : t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
+                ) : noModels ? (
+                  <div className="space-y-3 text-sm">
+                    <div className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs dark:bg-amber-950/30">
+                      <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                      <p>
+                        {t(
+                          "No model is configured yet. Chat sends your messages and tool results — including log excerpts — to the provider you configure. Until now this app sent nothing anywhere except AWS."
+                        )}
                       </p>
-                    </>
-                  )}
-                </div>
-              )
-            }
-          />
-        </WorkspaceS3Navigation.Provider>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" className="mr-2" onClick={openAgents}>
+                      {t("Agent settings")}
+                    </Button>
+                    <Button type="button" size="sm" onClick={() => onConfigureModels()}>
+                      {t("Configure a provider")}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-1 text-sm text-muted-foreground">
+                    {!local && !activeSession && assistantList.some((a) => a.id === EMR_ASSISTANT) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="mb-2"
+                        disabled={createSession.isPending}
+                        onClick={() => startSession(EMR_ASSISTANT, effectiveModelId)}
+                      >
+                        {t("Start EMR analysis")}
+                      </Button>
+                    )}
+                    {activeSession?.job ? (
+                      <p>{t("Use Job actions → Analyze again to start a new diagnosis.")}</p>
+                    ) : activeSession && activeSession.assistantId !== EMR_ASSISTANT ? (
+                      <p>{t("Ask the assistant…")}</p>
+                    ) : (
+                      <>
+                        <p>{t("Paste a job id and ask why it failed.")}</p>
+                        <p className="text-xs">
+                          {local
+                            ? t("Read-only EMR diagnosis · logs and matching rules")
+                            : t("Check the job, inspect logs and review the evidence. Reruns follow approved rules.")}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )
+              }
+            />
+          </WorkspaceS3Navigation.Provider>
+          {hasRunHistory && (
+            <JobConversationHistory
+              activeId={activeSession.id}
+              runs={runs}
+              modelOptions={modelOptions}
+              onSelect={setActiveSessionId}
+            />
+          )}
+        </div>
 
         {visible &&
           activeSession?.job &&

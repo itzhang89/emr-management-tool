@@ -1,16 +1,12 @@
 import { useRef, useState } from "react";
-import { format, isValid } from "date-fns";
-import { Copy, Ellipsis, FileText, PanelRightOpen, Play, RefreshCw } from "lucide-react";
+import { Copy, Ellipsis, FileText, PanelRightOpen, Play, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { JobDetailsDrawer } from "@/components/emr/JobDetailsDrawer";
 import { JobStateLabel } from "@/components/emr/JobStateLabel";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { engineLabel } from "./ConversationRow";
-import type { ModelOption } from "./ModelSelect";
 import { useT } from "@/i18n";
-import { conversationTime, jobAnalysisPrompt } from "@/services/aiAnalyzeJob";
+import { jobAnalysisPrompt } from "@/services/aiAnalyzeJob";
 import { replyPreferences } from "@/services/aiPreferences";
 import { emrService } from "@/services/emrService";
 import { liveDescribeToStartJobPayload } from "@/services/startJobPayload";
@@ -24,26 +20,21 @@ export interface JobNavigation {
   onOpenS3?: (uri: string) => void;
 }
 
-function timestamp(value: string, pattern = "MM/dd HH:mm") {
-  const date = new Date(value);
-  return isValid(date) ? format(date, pattern) : "—";
-}
-
 export function JobContext({
   session,
   runs,
-  modelOptions,
   onSelect,
   nav,
   disabled,
+  onDelete,
   onAnalyze
 }: {
   session: ChatSession;
   runs: ChatSession[];
-  modelOptions: ModelOption[];
   onSelect: (id: string) => void;
   nav: JobNavigation;
   disabled: boolean;
+  onDelete: (session: ChatSession) => void;
   onAnalyze: (text: string) => void;
 }) {
   const t = useT();
@@ -95,43 +86,11 @@ export function JobContext({
     <>
       <div className="flex shrink-0 items-center gap-2 border-b bg-muted/25 px-3 py-1.5 text-xs">
         <JobStateLabel state="FAILED" />
-        <span
-          className="min-w-0 flex-1 truncate text-muted-foreground"
-          title={[context.jobName, account, context.region, context.jobId].join(" · ")}
-        >
-          {account}
-        </span>
-        <Select value={session.id} onValueChange={onSelect}>
-          <SelectTrigger aria-label={t("Analyzed runs")} className="h-7 w-auto shrink-0 gap-1 px-2 text-xs tabular-nums">
-            <SelectValue>{timestamp(conversationTime(session))}</SelectValue>
-          </SelectTrigger>
-          <SelectContent
-            align="end"
-            className="workspace-scroll max-h-[min(18rem,var(--radix-select-content-available-height))] w-[min(34rem,var(--radix-select-content-available-width))] overflow-y-auto"
-          >
-            {runs.map((run) => {
-              const time = conversationTime(run);
-              const label = timestamp(time, "MM/dd HH:mm:ss");
-              const model = engineLabel(run, t("Default model"), modelOptions) || t("No model recorded");
-              const id = run.job!.jobId;
-              return (
-                <SelectItem
-                  key={run.id}
-                  value={run.id}
-                  textValue={[label, model, id].join(" · ")}
-                  title={[time, model, id].join(" · ")}
-                  className="[&>span:last-child]:min-w-0 [&>span:last-child]:flex-1"
-                >
-                  <span className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 text-xs">
-                    <span className="whitespace-nowrap tabular-nums text-muted-foreground">{label}</span>
-                    <span className="truncate font-medium">{model}</span>
-                    <span className="font-mono text-muted-foreground">{id}</span>
-                  </span>
-                </SelectItem>
-              );
-            })}
-          </SelectContent>
-        </Select>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground">
+          <span className="truncate" title={account}>{account}</span>
+          <span aria-hidden="true">·</span>
+          <code className="shrink-0 font-mono" title={context.jobId}>{context.jobId}</code>
+        </div>
         <Button size="sm" className="h-7 gap-1 px-2 text-xs" variant="ghost" onClick={() => nav.onOpenLogs?.(job)}>
           <FileText className="size-3.5" />
           {t("Logs")}
@@ -182,6 +141,19 @@ export function JobContext({
             >
               <Copy className="size-3.5" />
               {t("Copy ID")}
+            </Button>
+            <div className="my-1 border-t" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={() => {
+                setMore(false);
+                onDelete(session);
+              }}
+            >
+              <Trash2 className="size-3.5" />
+              {t("Delete conversation")}
             </Button>
           </PopoverContent>
         </Popover>

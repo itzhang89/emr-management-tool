@@ -8,9 +8,17 @@ import { useT } from "@/i18n";
 import { conversationTime } from "@/services/aiAnalyzeJob";
 import type { ChatSession } from "@/types/domain";
 
-export function engineLabel(s: ChatSession, defaultModel: string, modelOptions: ModelOption[] = []) {
+export function engineLabel(
+  s: ChatSession,
+  defaultModel: string,
+  modelOptions: ModelOption[] = [],
+  compact = false
+) {
   const local = parseAgent(s.lastModel || s.modelId);
-  if (local) return agentNames[local.kind] + " / " + (s.actual || local.model || defaultModel);
+  if (local) {
+    const name = compact && local.kind === "codex" ? "Codex" : agentNames[local.kind];
+    return name + " / " + (s.actual || local.model || defaultModel);
+  }
   if (!s.lastModel && !s.actual) {
     const model = findModelOption(modelOptions, s.modelId);
     return model ? model.providerName + " / " + model.modelId : "";

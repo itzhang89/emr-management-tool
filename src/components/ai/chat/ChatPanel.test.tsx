@@ -2,7 +2,7 @@ import { useSessionStore } from "@/stores/sessionStore";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ChatPanel } from "./ChatPanel";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ChatAssistant, ChatMessage, ChatSession, LlmProvider } from "@/types/domain";
@@ -263,7 +263,7 @@ describe("ChatPanel", () => {
     useSessionStore.getState().setPendingAiAnalyze(job);
     renderPanel(vi.fn(),{id:job.accountId,region:job.region});
     expect(await screen.findByText("Stored analysis")).toBeInTheDocument();
-    expect(screen.getByRole("combobox",{name:"Analyzed runs"})).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Analyzed runs" })).not.toBeInTheDocument();
     expect(chatSend).not.toHaveBeenCalled();
     expect(clearChatContext).not.toHaveBeenCalled();
   });
@@ -435,22 +435,32 @@ describe("ChatPanel", () => {
   });
 
   it("groups jobs by name and shows each scoped conversation with its recorded model in the time picker", async () => {
+    vi.setSystemTime(new Date("2026-12-16T16:00:00"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const user = userEvent.setup();
     const job = {
       accountId: "prod", region: "eu-west-1", jobId: "run-new", virtualClusterId: "vc",
-      jobName: "pipeline_20261202", createdAt: "2026-12-02"
+      jobName: "pipeline_20261202", createdAt: "2026-12-02", accountName: "Production", virtualClusterName: "Analytics"
     };
     const latest = session({
-      id: "latest", job, analyzedAt: "2026-12-02T10:00:00",
+      id: "latest", job, analyzedAt: "2026-12-16T10:00:00",
       modelId: "agent:codex::", lastModel: "agent:claude:sonnet:", actual: "deepseek-demo"
     });
     const earlier = session({
       id: "earlier", job: { ...job, jobId: "run-old", jobName: "pipeline_20261201", createdAt: "2026-12-01" },
-      analyzedAt: "2026-12-01T12:30:00", lastModel: "gpt-test", engine: "API test"
+      analyzedAt: "2026-12-15T12:30:00", lastModel: "gpt-test", engine: "API test"
     });
     listChatSessions.mockResolvedValue([
       latest,
       earlier,
+      session({
+        id: "this-year", job: { ...job, jobId: "run-this-year" },
+        analyzedAt: "2026-12-05T14:32:00", lastModel: "agent:codex:gpt-5.4:", actual: "GPT-5.4"
+      }),
+      session({
+        id: "last-year", job: { ...job, jobId: "run-last-year" },
+        analyzedAt: "2025-12-16T14:32:00", lastModel: "gpt-test", engine: "API test"
+      }),
       session({ id: "other", title: "Account B", job: { ...job, accountId: "b" } }),
       session({ id: "plain", title: "Manual chat" })
     ]);
@@ -464,14 +474,28 @@ describe("ChatPanel", () => {
     expect(screen.queryByText("Account B")).not.toBeInTheDocument();
     await user.click(group);
 
-    await user.click(screen.getByRole("combobox", { name: "Analyzed runs" }));
-    const list = screen.getByRole("listbox");
-    const options = within(list).getAllByRole("option");
-    expect(options).toHaveLength(2);
-    expect(options[0]).toHaveTextContent(/12\/02 10:00:00.*Claude Code \/ deepseek-demo.*run-new/);
-    expect(options[1]).toHaveTextContent(/12\/01 12:30:00.*API test \/ gpt-test.*run-old/);
-    await user.click(options[1]);
+    expect(screen.getByText("Production · Analytics")).toBeInTheDocument();
+    expect(screen.getByText("run-new")).toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "Analyzed runs" });
+    await user.click(picker);
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "10:00 Claude Code / deepseek-demo",
+      "Yesterday 12:30 API test / gpt-test",
+      "12/05 14:32 Codex / GPT-5.4",
+      "2025/12/16 API test / gpt-test"
+    ]);
+    expect(options.map((option) => option.title)).toEqual(["run-new", "run-old", "run-this-year", "run-last-year"]);
+    await waitFor(() => expect(options[0]).toHaveFocus());
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(screen.getByText("run-new")).toBeInTheDocument();
+    await waitFor(() => expect(picker).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByRole("option")[0]).toHaveFocus());
+    await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(listChatMessages).toHaveBeenCalledWith("earlier"));
+    expect(screen.getByText("run-old")).toBeInTheDocument();
 
     await user.hover(screen.getByRole("button", { name: "pipeline" }));
     const deleteButton = screen.getByRole("button", { name: "Delete conversation pipeline" });
@@ -479,6 +503,12 @@ describe("ChatPanel", () => {
     await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toHaveTextContent("pipeline · run-old");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Job actions" }));
+    await user.click(screen.getByRole("button", { name: "Delete conversation" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("pipeline · run-old");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(deleteChatSession).toHaveBeenCalledExactlyOnceWith("earlier"));
+    expect(await screen.findByText("run-new")).toBeInTheDocument();
     await user.type(screen.getByRole("searchbox"), "deepseek");
     expect(screen.getByRole("button", { name: "pipeline" })).toBeInTheDocument();
     expect(screen.queryByText("Manual chat")).not.toBeInTheDocument();
