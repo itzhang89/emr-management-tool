@@ -3,6 +3,7 @@ import { Bot, Check, ChevronDown, Settings2, Terminal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { agentId, agents, agentNames, parseAgent, useLocalAgents, useLocalAgent } from "@/hooks/useLocalAgent";
 import { Choice } from "../Controls";
 
@@ -39,23 +40,24 @@ export function EnginePicker({
           variant="ghost"
           disabled={disabled}
           aria-label={t("Engine") + " · " + title}
-          className="h-8 shrink-0 gap-1.5 rounded-lg bg-muted/60 px-2 text-[13px] font-medium data-[state=open]:bg-primary/10"
+          title={title}
+          className="h-8 w-36 shrink-0 justify-start gap-1.5 rounded-lg bg-muted/60 px-2 text-left text-[13px] font-medium data-[state=open]:bg-primary/10"
         >
-          {local ? <Terminal className="size-4" /> : <Bot className="size-4" />}
-          {title}
-          <ChevronDown className="size-3.5 text-muted-foreground" />
+          {local ? <Terminal className="size-4 shrink-0" /> : <Bot className="size-4 shrink-0" />}
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-64 rounded-xl p-1.5 text-[13px]" align="start">
+      <PopoverContent className="w-64 max-w-[var(--radix-popover-content-available-width)] rounded-xl p-1.5 text-[13px]" align="start">
         <Button
           variant="ghost"
           disabled={!apiId}
           onClick={() => apiId && select(apiId)}
           className="w-full justify-start px-2 font-normal"
         >
-          <Bot className="size-4" />
-          {t("AI providers")}
-          {!local && <Check className="ml-auto size-4 text-primary" />}
+          <Bot className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-left">{t("AI providers")}</span>
+          <Check aria-hidden="true" className={cn("size-4 shrink-0 text-primary", local && "invisible")} />
         </Button>
         <div className="mt-1 border-t px-2 pb-1 pt-2 text-xs text-muted-foreground">{t("Local agents")}</div>
         {agents.map((kind) => {
@@ -75,7 +77,7 @@ export function EnginePicker({
                   {ready ? data?.path : t("Configure in Agent settings")}
                 </span>
               </span>
-              {local === kind && <Check className="size-4 text-primary" />}
+              <Check aria-hidden="true" className={cn("size-4 shrink-0 text-primary", local !== kind && "invisible")} />
             </Button>
           );
         })}

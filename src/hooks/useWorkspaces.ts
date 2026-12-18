@@ -20,7 +20,7 @@ export function useWorkspaces(account: WorkspaceAccount) {
   });
 }
 export function selectedWorkspaces(session: ChatSession | null, enabled: string[], draft?: string[]) {
-  const ids = session ? session.workspaceIds : draft;
+  const ids = draft ?? session?.workspaceIds;
   if (ids) return enabled.filter((id) => ids.includes(id));
   return session?.job && session.assistantId === "emr-failure-analysis" ? enabled : [];
 }

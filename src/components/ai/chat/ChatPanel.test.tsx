@@ -484,10 +484,14 @@ describe("ChatPanel", () => {
     expect(screen.queryByText("Manual chat")).not.toBeInTheDocument();
   });
 
-  it("preserves an empty scope when switching engines after a folder was disabled", async () => {
+  it("creates a conversation only on send and preserves the source workspace selection", async () => {
     const user = userEvent.setup();
     const account = { id: "qa", region: "eu-central-1" };
-    const current = session({ messageCount: 1, workspaceIds: ["disabled"] });
+    const job = {
+      accountId: account.id, region: account.region, jobId: "run-1",
+      virtualClusterId: "vc", jobName: "etl", createdAt: "2026-12-16"
+    };
+    const current = session({ job, messageCount: 1, workspaceIds: ["disabled"] });
     listChatSessions.mockResolvedValue([current]);
     listChatMessages.mockResolvedValue([message()]);
     listWorkspaces.mockResolvedValue([
@@ -496,16 +500,87 @@ describe("ChatPanel", () => {
     ]);
     localAgentStatus.mockResolvedValue({ enabled: true, authenticated: true, models: [] });
     createChatSession.mockImplementationOnce(async () => {
-      listChatSessions.mockResolvedValue([current, session({ id: "next", modelId: "agent:codex::" })]);
+      listChatSessions.mockResolvedValue([current, session({ id: "next", job, modelId: "agent:codex::" })]);
       return "next";
     });
     renderPanel(vi.fn(), account);
-    await user.click(await screen.findByRole("button", { name: current.title }));
+    await user.click(await screen.findByRole("button", { name: "etl" }));
     await screen.findByText("why did it fail?");
+    chatSend.mockResolvedValue("msg-assistant");
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await user.type(composer, "Investigate again");
     await user.click(screen.getByRole("button", { name: "Engine · AI providers" }));
     await user.click(await screen.findByRole("button", { name: /Codex CLI/ }));
-    await waitFor(() => expect(selectWorkspaces).toHaveBeenCalledWith(account.id, account.region, "next", []));
+    expect(screen.getByText("Sending will start a new conversation with Codex CLI.")).toBeInTheDocument();
+    expect(composer).toHaveValue("Investigate again");
+    expect(createChatSession).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Engine · Codex CLI" }));
+    await user.click(screen.getByRole("button", { name: "AI providers" }));
+    expect(screen.queryByText("Sending will start a new conversation with Codex CLI.")).not.toBeInTheDocument();
+    expect(updateChatSession).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Engine · AI providers" }));
+    await user.click(await screen.findByRole("button", { name: /Codex CLI/ }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(chatSend).toHaveBeenCalledWith("next", "Investigate again"));
+    expect(createChatSession).toHaveBeenCalledExactlyOnceWith({
+      assistantId: current.assistantId, title: current.title, job, modelId: "agent:codex::"
+    });
+    expect(selectWorkspaces).toHaveBeenCalledWith(account.id, account.region, "next", []);
+    expect(deleteChatSession).not.toHaveBeenCalled();
+  });
+
+  it("restores the draft and removes the new conversation if workspace setup fails", async () => {
+    const user = userEvent.setup();
+    const account = { id: "qa", region: "eu-central-1" };
+    const source = session({ messageCount: 1, workspaceIds: [] });
+    listChatSessions.mockResolvedValue([source]);
+    listChatMessages.mockResolvedValue([message()]);
+    localAgentStatus.mockResolvedValue({ enabled: true, authenticated: true, models: [] });
+    createChatSession.mockResolvedValueOnce("unfinished");
+    selectWorkspaces.mockRejectedValueOnce(new Error("Workspace setup failed"));
+    deleteChatSession.mockResolvedValueOnce(undefined);
+    renderPanel(vi.fn(), account);
+
+    await user.click(await screen.findByRole("button", { name: source.title }));
+    await screen.findByText("why did it fail?");
+    await user.click(screen.getByRole("button", { name: "Engine · AI providers" }));
+    await user.click(screen.getByRole("button", { name: /Codex CLI/ }));
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await user.type(composer, "Retry diagnosis{Enter}");
+
+    await waitFor(() => expect(deleteChatSession).toHaveBeenCalledExactlyOnceWith("unfinished"));
+    expect(composer).toHaveValue("Retry diagnosis");
+    expect(screen.getByText("why did it fail?")).toBeInTheDocument();
     expect(chatSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps a model change within one provider in the existing conversation", async () => {
+    const user = userEvent.setup();
+    const source = provider();
+    listLlmProviders.mockResolvedValue([
+      { ...source, models: [...source.models, { ...source.models[0], id: "m2", modelId: "same-provider-model" }] },
+      { ...source, id: "p2", name: "Other provider", models: [{ ...source.models[0], id: "m3", modelId: "other-provider-model" }] }
+    ]);
+    const current = session({ modelId: "m1", messageCount: 1 });
+    listChatSessions.mockResolvedValue([current]);
+    listChatMessages.mockResolvedValue([message()]);
+    updateChatSession.mockResolvedValue(undefined);
+    renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: current.title }));
+    await screen.findByText("why did it fail?");
+    await user.click(screen.getByRole("combobox", { name: "Model" }));
+    await user.click(screen.getByRole("option", { name: "other-provider-model" }));
+    expect(screen.getByText("Sending will start a new conversation with Other provider.")).toBeInTheDocument();
+    expect(createChatSession).not.toHaveBeenCalled();
+    expect(updateChatSession).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: "Model" }));
+    await user.click(screen.getByRole("option", { name: "same-provider-model" }));
+    expect(updateChatSession).toHaveBeenCalledExactlyOnceWith({ id: current.id, modelId: "m2" });
+    expect(createChatSession).not.toHaveBeenCalled();
   });
 
   it("filters assistants and conversations together", async () => {

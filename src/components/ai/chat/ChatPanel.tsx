@@ -111,6 +111,8 @@ export function ChatPanel({
   const defaultLocal = status.codex.ready ? agentId("codex") : status.claude.ready ? agentId("claude") : null;
   const noProviders = modelOptions.length === 0;
   const [draftEngine, setDraftEngine] = useState<string | null>(null);
+  const [engineDraft, setEngineDraft] = useState<{ sessionId: string; modelId: string; workspaceIds?: string[] }>();
+  const [preparingFirstMessage, setPreparingFirstMessage] = useState(false);
 
   /**
    * Which provider a model reference belongs to, accepting either a model row id
@@ -134,6 +136,8 @@ export function ChatPanel({
   const [sidebarVisible, setSidebarVisible] = useState(() => localStorage.getItem("ai-sidebar-hidden") !== "yes");
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const selectionKey = JSON.stringify(["ai-last", account?.id, account?.region]);
+  const currentSelectionKey = useRef(selectionKey);
+  currentSelectionKey.current = selectionKey;
   const client = useQueryClient();
   const [draftFolders, setDraftFolders] = useState<{ key: string; ids: string[] }>();
   const draftIds = draftFolders?.key === selectionKey ? draftFolders.ids : undefined;
@@ -188,9 +192,11 @@ export function ChatPanel({
   const emrDefault = emrAssistant?.defaultModelId;
   const defaultApi = defaultModelOption(modelOptions)?.id;
   const defaultEngine = defaultApi ?? defaultLocal;
+  const storedModelId = resolveEffectiveModelId(activeSession, activeAssistant, modelOptions);
+  const pendingEngine = engineDraft?.sessionId === activeSession?.id ? engineDraft : undefined;
   const effectiveModelId = activeSession
-    ? resolveEffectiveModelId(activeSession, activeAssistant, modelOptions)
-    : (draftEngine ?? emrDefault ?? defaultEngine);
+    ? pendingEngine?.modelId ?? storedModelId
+    : draftEngine ?? emrDefault ?? defaultEngine;
   const local = parseAgent(effectiveModelId)?.kind;
   const noModels = local ? !status[local].ready : noProviders;
 
@@ -209,10 +215,7 @@ export function ChatPanel({
 
   // The provider half of the effective model, so the settings link can open the
   // right provider's row when no explicit provider was requested.
-  const effectiveProviderId = useMemo(
-    () => providerForModelRef(resolveEffectiveModelId(activeSession, activeAssistant, modelOptions)),
-    [activeSession, activeAssistant, modelOptions, providerForModelRef]
-  );
+  const effectiveProviderId = providerForModelRef(effectiveModelId);
 
   const [assistantDialog, setAssistantDialog] = useState<{
     open: boolean;
@@ -560,26 +563,6 @@ export function ChatPanel({
    * button being dead.
    */
   const handleComposerSend = async (text: string) => {
-    if (!activeSession && local && effectiveModelId) {
-      try {
-        const sessionId = await createSession.mutateAsync({ assistantId: EMR_ASSISTANT, modelId: effectiveModelId });
-        if (account && draftIds) {
-          try {
-            await folders.mutateAsync({ session: sessionId, ids: draftIds });
-            setDraftFolders(undefined);
-          } catch {
-            await deleteSession.mutateAsync(sessionId);
-            setComposerText(text);
-            return;
-          }
-        }
-        setPendingNewSession({ sessionId, text });
-      } catch (error) {
-        setComposerText(text);
-        toast.error(String(error));
-      }
-      return;
-    }
     if (editingMessage) {
       const original = editingMessage.content?.trim() ?? "";
       const message = editingMessage;
@@ -595,6 +578,45 @@ export function ChatPanel({
         }
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Failed to update the message");
+      }
+      return;
+    }
+    if ((pendingEngine || (!activeSession && local)) && effectiveModelId) {
+      if (preparingFirstMessage || pendingNewSession) return;
+      setPreparingFirstMessage(true);
+      const source = pendingEngine ? activeSession : null;
+      const workspaceIds = source ? pendingEngine?.workspaceIds ?? source.workspaceIds : draftIds;
+      let sessionId: string | undefined;
+      try {
+        sessionId = await createSession.mutateAsync({
+          assistantId: source?.assistantId ?? EMR_ASSISTANT,
+          ...(source ? { title: source.title, job: source.job ?? undefined } : {}),
+          modelId: effectiveModelId
+        });
+        if (currentSelectionKey.current !== selectionKey) throw new Error(t("AWS account changed."));
+        if (account && workspaceIds) {
+          await folders.mutateAsync({ session: sessionId, ids: workspaceIds, copy: !!source });
+          if (currentSelectionKey.current !== selectionKey) throw new Error(t("AWS account changed."));
+        }
+        if (source) setEngineDraft(undefined);
+        else setDraftFolders(undefined);
+        setPendingNewSession({ sessionId, text });
+      } catch (error) {
+        if (sessionId) {
+          try {
+            await deleteSession.mutateAsync(sessionId);
+          } catch {
+            toast.error(t("Could not remove the unfinished conversation."));
+          }
+        }
+        if (currentSelectionKey.current === selectionKey && activeSessionRef.current?.id === activeSession?.id) {
+          setComposerText(text);
+        } else if (source) {
+          drafts.current.set(source.id, text);
+        }
+        toast.error(formatAppError(error, t("Failed to start a conversation")));
+      } finally {
+        setPreparingFirstMessage(false);
       }
       return;
     }
@@ -695,36 +717,22 @@ export function ChatPanel({
   }
 
   const busy =
-    folders.isPending || streamingActive || conversation.sending || updateSession.isPending || createSession.isPending;
+    folders.isPending || streamingActive || conversation.sending || updateSession.isPending ||
+    createSession.isPending || preparingFirstMessage || !!pendingNewSession || !!queuedAnalyze;
   const changeModel = (modelId: string) => {
     if (!activeSession) return setDraftEngine(modelId);
-    if (parseAgent(modelId)?.kind !== local && conversation.messages.length) {
-      createSession.mutate(
-        {
-          assistantId: activeSession.assistantId,
-          job: activeSession.job ?? undefined,
-          title: activeSession.title,
-          modelId
-        },
-        {
-          onSuccess: async (sessionId) => {
-            if (account && activeSession.workspaceIds) {
-              try {
-                await folders.mutateAsync({ session: sessionId, ids: activeSession.workspaceIds, copy: true });
-              } catch {
-                await deleteSession.mutateAsync(sessionId);
-                return;
-              }
-            }
-            setPendingNewSession({ sessionId, text: "" });
-          },
-          onError: (error: Error) => toast.error(error.message)
-        }
-      );
+    const currentEngine = parseAgent(storedModelId)?.kind ?? providerForModelRef(storedModelId) ?? storedModelId;
+    const nextEngine = parseAgent(modelId)?.kind ?? providerForModelRef(modelId) ?? modelId;
+    if (currentEngine !== nextEngine && (activeSession.messageCount || conversation.messages.length)) {
+      setEngineDraft({ sessionId: activeSession.id, modelId, workspaceIds: pendingEngine?.workspaceIds });
       return;
     }
+    setEngineDraft(undefined);
+    if (modelId === storedModelId) return;
     updateSession.mutate({ id: activeSession.id, modelId }, { onError: (error: Error) => toast.error(error.message) });
   };
+  const draftModel = pendingEngine && findModelOption(modelOptions, pendingEngine.modelId);
+  const targetName = local ? agentNames[local] : draftModel?.providerName ?? t("AI providers");
   const openAgents = () => (onConfigureAgents ? onConfigureAgents() : onConfigureModels());
 
   return (
@@ -806,9 +814,12 @@ export function ChatPanel({
 
           <EnginePicker
             value={effectiveModelId}
-            apiId={defaultApi}
-            disabled={busy || conversation.isLoading}
-            onChange={changeModel}
+            apiId={storedModelId && !parseAgent(storedModelId) ? storedModelId : defaultApi}
+            disabled={busy || conversation.isLoading || !!editingMessage}
+            onChange={(id) => {
+              const kind = parseAgent(id)?.kind;
+              changeModel(kind && kind === parseAgent(storedModelId)?.kind && storedModelId ? storedModelId : id);
+            }}
             onSettings={openAgents}
           />
           {activeSession ? (
@@ -845,8 +856,9 @@ export function ChatPanel({
             runs={runs}
             modelOptions={modelOptions}
             onSelect={setActiveSessionId}
-            disabled={noModels || conversation.sending || streamingActive || conversation.isLoading || !!editingMessage}
+            disabled={noModels || busy || conversation.isLoading || !!editingMessage}
             onAnalyze={async (text) => {
+              if (pendingEngine) return handleComposerSend(text);
               try {
                 await conversation.clearContext();
                 await conversation.send(text);
@@ -935,8 +947,7 @@ export function ChatPanel({
           !noModels &&
           !composerText &&
           !editingMessage &&
-          !streamingActive &&
-          !conversation.sending && (
+          !busy && (
             <AnalysisActions
               key={activeSession.id}
               session={activeSession}
@@ -975,12 +986,17 @@ export function ChatPanel({
             ))}
           </div>
         )}
+        {pendingEngine && !editingMessage && (
+          <p role="status" className="mx-4 mb-1 text-xs text-muted-foreground">
+            {t("Sending will start a new conversation with {name}.", { name: targetName })}
+          </p>
+        )}
         <Composer
           controls={
             <>
               {local ? (
                 status[local].ready ? (
-                  <AgentControls value={effectiveModelId} disabled={busy} onChange={changeModel} />
+                  <AgentControls value={effectiveModelId} disabled={busy || !!editingMessage} onChange={changeModel} />
                 ) : (
                   <Button variant="ghost" size="sm" onClick={openAgents}>
                     {t("Agent settings")}
@@ -991,7 +1007,7 @@ export function ChatPanel({
                   <ModelSelect
                     options={modelOptions}
                     value={effectiveModelId}
-                    disabled={busy}
+                    disabled={busy || !!editingMessage}
                     onChange={changeModel}
                     className="h-7 w-auto max-w-52 gap-2 border-transparent bg-transparent px-2 text-xs shadow-none hover:bg-muted"
                   />
@@ -1003,13 +1019,13 @@ export function ChatPanel({
                   key={selectionKey + (activeSession?.id ?? "")}
                   session={activeSession}
                   disabled={busy}
-                  draft={draftIds}
+                  draft={activeSession ? pendingEngine?.workspaceIds : draftIds}
                   permissions={(activeAssistant ?? emrAssistant)?.enabledTools}
-                  update={(ids) =>
-                    activeSession
-                      ? folders.mutate({ session: activeSession.id, ids })
-                      : setDraftFolders({ key: selectionKey, ids })
-                  }
+                  update={(ids) => {
+                    if (pendingEngine) setEngineDraft({ ...pendingEngine, workspaceIds: ids });
+                    else if (activeSession) folders.mutate({ session: activeSession.id, ids });
+                    else setDraftFolders({ key: selectionKey, ids });
+                  }}
                   manage={onConfigureWorkspaces}
                 />
               )}
@@ -1030,7 +1046,9 @@ export function ChatPanel({
             folders.isPending ||
             createSession.isPending ||
             updateSession.isPending ||
-            !!pendingNewSession
+            preparingFirstMessage ||
+            !!pendingNewSession ||
+            !!queuedAnalyze
           }
           streaming={conversation.sending || conversation.streaming !== null}
           value={composerText}
