@@ -473,27 +473,7 @@ pub async fn stream_response(
         request = request.header(name, value);
     }
 
-    // The request is raced against the token: establishing the stream can hang for
-    // as long as the provider holds the socket, and a stop pressed during that
-    // wait has to be observed here rather than after the first byte.
-    let response = super::protocol::until_cancelled(cancel, request.json(body).send())
-        .await
-        .ok_or_else(super::protocol::cancelled)?
-        .map_err(|error| {
-            let details = super::protocol::request_details(
-                "POST",
-                &url,
-                Some(body),
-                None,
-                None,
-                "transport",
-                None,
-                None,
-                Some(crate::error::source_chain(&error)),
-            );
-            AppError::internal(super::openai::describe_transport_failure(&url, &error))
-                .with_details(details)
-        })?;
+    let response = super::protocol::send_stream_request(request, &url, body, cancel).await?;
 
     let status = response.status();
     if !status.is_success() {

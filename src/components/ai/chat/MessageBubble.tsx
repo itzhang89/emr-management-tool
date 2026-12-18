@@ -262,7 +262,7 @@ export function AssistantMessage({
           <div className="rounded-md bg-destructive/10 p-2 text-xs text-destructive">
             <div className="flex items-start gap-2">
               <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-              <span className="break-words">{error}</span>
+              <span className="break-words">{t(error)}</span>
             </div>
             <ErrorDetails details={errorDetails} />
             {onConfigureProvider && (

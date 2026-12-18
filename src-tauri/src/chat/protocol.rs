@@ -41,6 +41,91 @@ pub fn streaming_client() -> Result<reqwest::Client, AppError> {
         .map_err(|error| AppError::internal(error.to_string()))
 }
 
+/// Retry one socket reset before the provider sends response headers. A POST
+/// can already have reached the provider at this point, so keep the retry
+/// bounded and never replay a response body or an in-progress tool loop.
+pub(super) async fn send_stream_request(
+    request: reqwest::RequestBuilder,
+    url: &str,
+    body: &serde_json::Value,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<reqwest::Response, AppError> {
+    let request = request.json(body);
+    let retry = request.try_clone();
+    let mut result = until_cancelled(cancel, request.send())
+        .await
+        .ok_or_else(cancelled)?;
+
+    if let (Err(error), Some(retry)) = (&result, retry) {
+        if is_connection_reset(error) {
+            result = until_cancelled(cancel, async {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                retry.send().await
+            })
+            .await
+            .ok_or_else(cancelled)?;
+        }
+    }
+
+    result.map_err(|error| {
+        let details = request_details(
+            "POST",
+            url,
+            Some(body),
+            None,
+            None,
+            "transport",
+            None,
+            None,
+            Some(crate::error::source_chain(&error)),
+        );
+        AppError::internal(describe_transport_failure(url, &error)).with_details(details)
+    })
+}
+
+fn is_connection_reset(error: &reqwest::Error) -> bool {
+    if !error.is_request() || error.is_timeout() {
+        return false;
+    }
+    let mut cause: &dyn std::error::Error = error;
+    while let Some(source) = cause.source() {
+        if source
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionReset)
+        {
+            return true;
+        }
+        cause = source;
+    }
+    false
+}
+
+/// Turns a failure to reach the endpoint at all into one readable line.
+///
+/// `reqwest`'s own `Display` already echoes the URL ("error sending request for
+/// url (https://...)"), so naming the URL again produces the same address twice
+/// in one sentence. This keeps the URL once and appends only the underlying
+/// cause, which is the part that says *why* — DNS, TLS, refused connection.
+pub(super) fn describe_transport_failure(url: &str, error: &reqwest::Error) -> String {
+    if is_connection_reset(error) {
+        return "The connection to the AI provider was reset. Check your network or proxy and try again.".to_string();
+    }
+    // Walk to the innermost source: the outer layers restate the request, the
+    // root says what actually went wrong.
+    let mut cause: &dyn std::error::Error = error;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    let detail = cause.to_string();
+
+    // A root cause that just repeats the wrapper adds nothing.
+    if detail.is_empty() || detail.contains(url) {
+        format!("Could not reach {url}.")
+    } else {
+        format!("Could not reach {url}: {detail}")
+    }
+}
+
 /// Runs `future` unless the token fires first, in which case it is dropped.
 ///
 /// Every await on the send path goes through this. Checking the token only
@@ -418,6 +503,46 @@ mod tests {
     fn the_streaming_client_builds_with_a_timeout_policy() {
         // A client with no timeouts is what let a quiet socket hang forever.
         assert!(streaming_client().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_reset_before_response_headers_is_retried_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/chat/completions", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            first.read_exact(&mut [0; 1]).await.unwrap();
+            first.set_zero_linger().unwrap();
+            drop(first);
+
+            let (mut second, _) = listener.accept().await.unwrap();
+            second.read_exact(&mut [0; 1]).await.unwrap();
+            second
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            // Keep the socket open until the client's response has been read.
+            let _ = second.read_to_end(&mut Vec::new()).await;
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let response = tokio::time::timeout(
+            Duration::from_secs(5),
+            send_stream_request(
+                client.post(&url),
+                &url,
+                &serde_json::json!({"stream": true}),
+                &cancel,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        server.abort();
     }
 
     #[test]

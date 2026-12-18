@@ -513,6 +513,7 @@ const ai: TranslationDictionary = {
   "Nothing to clear yet.": "暂无可清除的内容。",
   "Only chat models appear in Chat's model picker.":
     "只有对话模型会出现在「对话」的模型选择器中。",
+  "The connection to the AI provider was reset. Check your network or proxy and try again.": "与 AI 提供商的连接被重置。请检查网络或代理后重试。",
   "Open provider settings": "打开提供商设置",
   "Paste a job id and ask why it failed.": "粘贴作业 ID，询问它失败的原因。",
   "Pattern (regular expression)": "模式（正则表达式）",
