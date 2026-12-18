@@ -124,6 +124,15 @@ import type {
 export type InvokeFunction = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 export type UpdateProgressHandler = (percent: number) => void;
 
+export interface LocalAgentStatus {
+  path: string | null;
+  enabled: boolean;
+  version: string | null;
+  authenticated: boolean;
+  models: { id: string; efforts: string[] }[];
+  error: string | null;
+}
+
 export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
   const call = <T>(command: string, request?: unknown) =>
     invoke<T>(command, request === undefined ? undefined : { request: request as Record<string, unknown> });
@@ -305,6 +314,9 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     updateRemediationRunbook: (id: string, request: RemediationRunbookInput) =>
       call<RemediationRunbook>("update_remediation_runbook", { id, request }),
     deleteRemediationRunbook: (id: string) => call<void>("delete_remediation_runbook", { id }),
+    localAgentStatus: (probe = false) => invoke<LocalAgentStatus>("local_agent_status", { probe }),
+    configureLocalAgent: (enabled: boolean, pick = false, reset = false) =>
+      invoke<LocalAgentStatus>("configure_local_agent", { enabled, pick, reset }),
     listLlmProviders: () => call<LlmProvider[]>("list_llm_providers"),
     createLlmProvider: (request: CreateLlmProviderRequest) => call<string>("create_llm_provider", request),
     updateLlmProvider: (request: UpdateLlmProviderRequest) => call<void>("update_llm_provider", request),

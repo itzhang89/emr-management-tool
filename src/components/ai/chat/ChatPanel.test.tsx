@@ -15,6 +15,7 @@ const createChatSession = vi.fn();
 const updateChatSession = vi.fn();
 const deleteChatSession = vi.fn();
 const deleteChatAssistant = vi.fn();
+const localAgentStatus = vi.fn();
 const chatSend = vi.fn();
 const chatCancel = vi.fn();
 const regenerateChatMessage = vi.fn();
@@ -23,6 +24,7 @@ const clearChatContext = vi.fn();
 
 vi.mock("@/services/tauriClient", () => ({
   tauriClient: {
+    localAgentStatus: () => localAgentStatus(),
     listChatAssistants: () => listChatAssistants(),
     listChatSessions: () => listChatSessions(),
     listChatMessages: (id: string) => listChatMessages(id),
@@ -173,11 +175,40 @@ function renderPanel(onConfigureModels = vi.fn(), account?:{id:string; region:st
 describe("ChatPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localAgentStatus.mockResolvedValue({enabled:false});
     streamHandlers = null;
     listChatAssistants.mockResolvedValue([assistant()]);
     listChatSessions.mockResolvedValue([session()]);
     listChatMessages.mockResolvedValue([]);
     listLlmProviders.mockResolvedValue([provider()]);
+  });
+
+  it("uses the EMR assistant's Codex default without a provider key", async () => {
+    const job = {accountId:"prod", region:"us-east-1", jobId:"job-123", virtualClusterId:"vc", jobName:"etl", createdAt:"2026-12-01"};
+    const modelId = "agent:codex:test:medium";
+    listLlmProviders.mockResolvedValue([]);
+    localAgentStatus.mockResolvedValue({enabled:true,authenticated:true,models:[{id:"test",efforts:["medium"]}]});
+    listChatAssistants.mockResolvedValue([assistant({id:"emr-failure-analysis",defaultModelId:modelId})]);
+    listChatSessions.mockResolvedValue([]);
+    createChatSession.mockImplementationOnce(async () => {
+      listChatSessions.mockResolvedValue([session({job,assistantId:"emr-failure-analysis",modelId})]);
+      return "s1";
+    });
+    useSessionStore.getState().setPendingAiAnalyze(job);
+    renderPanel(vi.fn(),{id:job.accountId,region:job.region});
+    await waitFor(() => expect(chatSend).toHaveBeenCalledWith("s1",expect.stringContaining("job-123")));
+    expect(createChatSession).toHaveBeenCalledWith(expect.objectContaining({job,modelId}));
+    expect(screen.getByRole("combobox",{name:"Reasoning effort"})).toHaveTextContent("medium");
+    expect(screen.getByRole("button",{name:/Engine · Codex CLI/})).toBeInTheDocument();
+  });
+
+  it("does not silently switch a disabled Codex conversation to an API model", async () => {
+    listChatSessions.mockResolvedValue([session({ modelId: "agent:codex::" })]);
+    renderPanel();
+    await userEvent.click(await screen.findByRole("button", { name: "job-abc analysis" }));
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Agent settings" })).toBeEnabled();
+    expect(chatSend).not.toHaveBeenCalled();
   });
 
   it("opens a stored run from history without another send or context reset",async()=>{

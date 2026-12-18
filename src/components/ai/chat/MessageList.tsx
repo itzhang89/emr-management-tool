@@ -127,7 +127,7 @@ export function MessageList({
           {t("Loading conversation...")}
         </p>
       ) : messages.length === 0 && !streaming ? (
-        <div className="p-4">{emptyHint}</div>
+        <div className="grid min-h-full place-items-center p-4 text-center">{emptyHint}</div>
       ) : (
         <div className="space-y-4 p-4">
           {messages.map((message) => {

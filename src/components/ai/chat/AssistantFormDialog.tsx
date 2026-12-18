@@ -1,3 +1,5 @@
+import { codexId, parseCodex, useLocalAgent } from "@/hooks/useLocalAgent";
+import { CodexControls } from "./EnginePicker";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Copy, Maximize2, Minimize2 } from "lucide-react";
@@ -35,6 +37,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
     update = useUpdateChatAssistant();
   const pending = create.isPending || update.isPending;
   const models = useModelOptions();
+  const agent = useLocalAgent();
   const prefs = useAiPreferences();
   const { requestLeave, dialog } = useDiscardChanges();
   const [expanded, expand] = useState(false),
@@ -142,7 +145,7 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                   {t("Default model")}
                   <ModelSelect
                     className="h-8 w-full"
-                    value={v.model || "inherit"}
+                    value={parseCodex(v.model) ? codexId() : v.model || "inherit"}
                     onChange={(id) => set({ ...v, model: id === "inherit" ? "" : id })}
                     options={[
                       {
@@ -153,7 +156,18 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                         isDefault: false
                       },
                       ...models,
-                      ...(v.model && !models.some((m) => m.id === v.model)
+                      ...(agent.ready || parseCodex(v.model)
+                        ? [
+                            {
+                              id: codexId(),
+                              providerName: t("Local agents"),
+                              series: "",
+                              modelId: agent.ready ? "Codex CLI" : "Codex CLI · " + t("Unavailable"),
+                              isDefault: false
+                            }
+                          ]
+                        : []),
+                      ...(v.model && !parseCodex(v.model) && !models.some((m) => m.id === v.model)
                         ? [
                             {
                               id: v.model,
@@ -166,8 +180,9 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                         : [])
                     ]}
                   />
+                  {parseCodex(v.model) && <CodexControls value={v.model} onChange={(model) => set({ ...v, model })} />}
                 </div>
-                <div className="grid gap-1">
+                <div className="grid content-start gap-1">
                   {t("Reply language")}
                   <Choice
                     label={t("Reply language")}
@@ -228,7 +243,8 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
               />
             </div>
           </TabsContent>
-          <TabsContent className="mt-0 min-h-0 flex-1" value="tools">
+          <TabsContent className="mt-0 flex min-h-0 flex-1 flex-col" value="tools">
+            {parseCodex(v.model) && <p className="mb-2 text-xs text-muted-foreground">{t("Codex uses only Analyze job failure and Match rules when allowed. Other permissions apply to API models.")}</p>}
             <ToolPermissions value={v.tools} onChange={(tools) => set({ ...v, tools })} />
           </TabsContent>
         </Tabs>

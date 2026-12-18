@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Eraser, Send, Square, X } from "lucide-react";
+import { Eraser, ArrowUp, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -17,6 +17,7 @@ import { formatModShortcut, isImeComposing } from "@/lib/keyboardShortcut";
  * the banner explains what Enter does and how to back out, and Esc cancels.
  */
 export function Composer({
+  controls,
   placeholder,
   disabled,
   streaming,
@@ -28,6 +29,7 @@ export function Composer({
   onClearContext,
   onCancelEdit
 }: {
+  controls?: React.ReactNode;
   placeholder?: string;
   disabled: boolean;
   streaming: boolean;
@@ -58,7 +60,7 @@ export function Composer({
   };
 
   return (
-    <div className="mx-3 mb-3 shrink-0 rounded-xl border bg-background p-1 focus-within:border-primary/60">
+    <div className="mx-3 mb-3 shrink-0 rounded-xl border bg-background p-2 focus-within:border-primary/60">
       {editing && (
         <div className="flex items-center justify-between gap-2 rounded-md bg-accent/60 px-2 py-1 text-xs text-muted-foreground">
           <span>{t("Editing a message — Enter re-answers · Esc cancels")}</span>
@@ -96,14 +98,23 @@ export function Composer({
         }
         disabled={disabled}
         aria-label={t("Message")}
-        className="workspace-scroll min-h-10 max-h-[180px] resize-none border-0 bg-transparent py-2 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 [field-sizing:content]"
+        className="workspace-scroll min-h-14 max-h-[180px] resize-none border-0 bg-transparent py-2 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 [field-sizing:content]"
       />
-      <div className="flex items-center justify-between gap-2 text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
+        {controls}
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" onClick={onClearContext} disabled={disabled || streaming}>
-              <Eraser className="mr-1.5 size-3.5" />
-              {t("Clear context")}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title={t("Clear context")}
+              aria-label={t("Clear context")}
+              onClick={onClearContext}
+              disabled={disabled || streaming}
+            >
+              <Eraser className="size-3.5" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>
@@ -113,16 +124,22 @@ export function Composer({
           </TooltipContent>
         </Tooltip>
 
-        <span className="ml-auto text-xs">{streaming ? "Esc" : "Shift + Enter · " + t("New line")}</span>
+        <span className="ml-auto px-1 text-[11px]">{streaming ? "Esc" : "Shift + Enter · " + t("New line")}</span>
         {streaming ? (
           <Button type="button" variant="outline" size="sm" onClick={onCancel}>
             <Square className="mr-1.5 size-3.5" />
             {t("Stop")}
           </Button>
         ) : (
-          <Button type="button" size="sm" onClick={submit} disabled={disabled || !trimmed}>
-            <Send className="mr-1.5 size-3.5" />
-            {t("Send")}
+          <Button
+            type="button"
+            size="icon"
+            className="size-8 rounded-full"
+            aria-label={t("Send")}
+            onClick={submit}
+            disabled={disabled || !trimmed}
+          >
+            <ArrowUp className="size-4" />
           </Button>
         )}
       </div>

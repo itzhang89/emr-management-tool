@@ -1,3 +1,4 @@
+import { parseCodex } from "@/hooks/useLocalAgent";
 import { Fragment, useEffect } from "react";
 import { StoredConversations } from "@/components/ai/settings/StoredConversations";
 import { useDiscardChanges } from "@/components/layout/DiscardChanges";
@@ -22,6 +23,7 @@ import { RedactionPanel } from "@/components/ai/server/RedactionPanel";
 import { RunbooksPanel } from "@/components/ai/runbooks/RunbooksPanel";
 
 import { Settings2 } from "lucide-react";
+import { LocalAgentSettings } from "@/components/ai/settings/LocalAgentSettings";
 import { ReplySettings } from "@/components/ai/settings/ReplySettings";
 import { AssistantFormDialog } from "@/components/ai/chat/AssistantFormDialog";
 import { useChatAssistants } from "@/hooks/useChat";
@@ -123,7 +125,9 @@ function AssistantSettings() {
               </button>
               <span className="truncate px-3 font-mono text-xs">
                 {a.defaultModelId
-                  ? (models.find((m) => m.id === a.defaultModelId)?.modelId ?? t("Unavailable"))
+                  ? parseCodex(a.defaultModelId)
+                    ? "Codex CLI"
+                    : (models.find((m) => m.id === a.defaultModelId)?.modelId ?? t("Unavailable"))
                   : t("Use default")}
               </span>
               <span className="truncate px-3">
@@ -222,6 +226,7 @@ export function AiAssistantPage(nav: JobNavigation) {
       t("Providers"),
       <LlmSettingsPanel onDirty={setDirty} preselectProviderId={provider} onPreselectHandled={clear} />
     ],
+    ["agents", t("Local agents"), <LocalAgentSettings />],
     ["assistants", t("Manage assistants"), <AssistantSettings />],
     ["preferences", t("Reply preferences"), <ReplySettings />],
     ["redact", t("Redaction"), <RedactionPanel onDirty={setDirty} />],
@@ -272,6 +277,10 @@ export function AiAssistantPage(nav: JobNavigation) {
             setTab("runbooks");
           }}
           visible={tab === "chat"}
+          onConfigureAgents={() => {
+            setSection("agents");
+            setTab("settings");
+          }}
           onConfigureModels={(id) => {
             setProvider(id ?? null);
             setSection("providers");
