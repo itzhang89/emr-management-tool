@@ -37,6 +37,7 @@ type MessageListProps = Partial<{
   messages: ChatMessage[];
   streaming: ReturnType<typeof emptyStreamingTurn> | null;
   isLoading: boolean;
+  keyboardActive: boolean;
   emptyHint: React.ReactNode;
   modelOptions: Parameters<typeof MessageList>[0]["modelOptions"];
   editingMessageId: string | null;
@@ -213,6 +214,33 @@ describe("MessageList", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("scrolls the active transcript by line or page, and leaves text inputs alone", () => {
+    const rows = [message()];
+    const { rerender } = render(list({ messages: rows }));
+    const viewport = transcript();
+    makeScrollable(viewport);
+    viewport.scrollTop = 700;
+
+    fireEvent.keyDown(document.body, { key: "ArrowUp" });
+    expect(viewport.scrollTop).toBe(660);
+    fireEvent.keyDown(document.body, { key: "PageUp" });
+    expect(viewport.scrollTop).toBe(400);
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    expect(viewport.scrollTop).toBe(440);
+    fireEvent.keyDown(document.body, { key: "PageDown" });
+    expect(viewport.scrollTop).toBe(700);
+
+    const input = document.createElement("textarea");
+    viewport.append(input);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(viewport.scrollTop).toBe(700);
+    input.remove();
+
+    rerender(list({ messages: rows, keyboardActive: false }));
+    fireEvent.keyDown(document.body, { key: "PageUp" });
+    expect(viewport.scrollTop).toBe(700);
   });
 
   it("accepts per-message actions and passes them through", async () => {

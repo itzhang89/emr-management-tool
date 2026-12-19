@@ -1,5 +1,5 @@
 import { agentNames, parseAgent } from "@/hooks/useLocalAgent";
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useLayoutEffect } from "react";
 import { StoredConversations } from "@/components/ai/settings/StoredConversations";
 import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { Copy, Trash2 } from "lucide-react";
@@ -7,11 +7,11 @@ import { toast } from "sonner";
 import { Confirm } from "@/components/ai/Controls";
 import { useModelOptions } from "@/components/ai/chat/ModelSelect";
 import { useDeleteChatAssistant } from "@/hooks/useChat";
-import { isImeComposing } from "@/lib/keyboardShortcut";
+import { historyShortcutBlocked, isImeComposing } from "@/lib/keyboardShortcut";
 import { Switch } from "@/components/ui/switch";
 import { WorkspacePicker } from "@/components/ai/chat/WorkspacePicker";
 import { assistantEnabled, useAiPreferences } from "@/services/aiPreferences";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { RuleIntent } from "@/components/ai/chat/AnalysisActions";
@@ -224,28 +224,46 @@ export function AiAssistantPage(nav: JobNavigation) {
   const [section, setSection] = useState("providers");
   const [provider, setProvider] = useState<string | null>(null);
   const clear = useCallback(() => setProvider(null), []);
-  const switchPage = (next: string) =>
+  const pageRef = useRef<HTMLDivElement>(null);
+  const focusPrimaryTab = useRef(false);
+  const switchPage = useCallback((next: string, focusTab = false) =>
     requestLeave(dirty, () => {
+      focusPrimaryTab.current = focusTab;
       setRule(undefined);
       setTab(next);
-    });
+    }), [dirty, requestLeave]);
+
+  useLayoutEffect(() => {
+    if (!focusPrimaryTab.current) return;
+    focusPrimaryTab.current = false;
+    pageRef.current?.querySelector<HTMLButtonElement>('[data-ai-primary-tab][aria-selected="true"]')
+      ?.focus({ preventScroll: true });
+  }, [tab]);
+
   useEffect(() => {
+    if (tab !== "chat" && tab !== "runbooks") return;
     const cycle = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isImeComposing(e)) return;
-      if (document.querySelector('[role="dialog"],[role="listbox"],[role="menu"]')) return;
-      // Preserve ordinary focus traversal inside forms and the application shell.
-      if (
-        e.target !== document.body &&
-        !(e.target instanceof HTMLElement && e.target.matches("[data-rule],[data-assistant],[data-ai-row]"))
-      )
-        return;
+      if (e.key !== "Tab" || e.metaKey || e.ctrlKey || e.altKey || historyShortcutBlocked(e)) return;
+      const target = e.target;
+      if (target !== document.body) {
+        if (!(target instanceof Element) || !pageRef.current?.contains(target)) return;
+        const primaryTab = target.closest("[data-ai-primary-tab]");
+        const ruleRow = target.closest("[data-rule]");
+        // The top-level shortcut runs from the reading area and rule list.
+        // Keep focus traversal inside forms, toolbars and nested tab lists.
+        if (!primaryTab && !ruleRow && target.closest(
+          'input, textarea, select, [contenteditable], button, a[href], [role="tablist"], [role="combobox"]'
+        )) return;
+      }
       e.preventDefault();
-      const tabs = ["chat", "runbooks", "settings"];
-      switchPage(tabs[(tabs.indexOf(tab) + (e.shiftKey ? 2 : 1)) % 3]);
+      if (!e.repeat) {
+        const focusTab = target instanceof Element && Boolean(target.closest("[data-ai-primary-tab]"));
+        switchPage(tab === "chat" ? "runbooks" : "chat", focusTab);
+      }
     };
     window.addEventListener("keydown", cycle);
     return () => window.removeEventListener("keydown", cycle);
-  });
+  }, [tab, switchPage]);
   const panels = [
     [
       "providers",
@@ -263,6 +281,7 @@ export function AiAssistantPage(nav: JobNavigation) {
   ] as const;
   return (
     <Tabs
+      ref={pageRef}
       value={tab}
       onValueChange={switchPage}
       className="flex h-[calc(100vh-3rem)] min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
@@ -273,16 +292,27 @@ export function AiAssistantPage(nav: JobNavigation) {
         <TabsList className="h-9 flex-1 justify-start bg-transparent p-0">
           <TabsTrigger
             value="chat"
+            data-ai-primary-tab="chat"
+            aria-keyshortcuts="Tab Shift+Tab"
             className="rounded-l-md bg-muted data-[state=active]:bg-primary/10 data-[state=active]:text-primary"
           >
             {t("Chat")}
           </TabsTrigger>
           <TabsTrigger
             value="runbooks"
+            data-ai-primary-tab="runbooks"
+            aria-keyshortcuts="Tab Shift+Tab"
             className="rounded-r-md bg-muted data-[state=active]:bg-primary/10 data-[state=active]:text-primary"
           >
             {t("Runbooks")}
           </TabsTrigger>
+          {tab !== "settings" && (
+            <span className="ml-3 hidden text-xs text-muted-foreground lg:inline">
+              {tab === "chat"
+                ? t("↑↓ Scroll · PgUp / PgDn Page · Tab / Shift+Tab Switch")
+                : t("Tab / Shift+Tab Switch")}
+            </span>
+          )}
           <TabsTrigger
             value="settings"
             className="ml-auto gap-1.5 rounded-md border data-[state=active]:bg-primary/10 data-[state=active]:text-primary"

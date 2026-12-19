@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, LoaderCircle } from "lucide-react";
 import {
   AssistantMessage,
@@ -8,6 +8,7 @@ import {
 } from "@/components/ai/chat/MessageBubble";
 import { toolStepFromEvent, toolStepFromStored } from "@/components/ai/chat/ToolCallStep";
 import { Button } from "@/components/ui/button";
+import { historyShortcutBlocked } from "@/lib/keyboardShortcut";
 import { useT } from "@/i18n";
 import { smoothTranscriptWheel } from "./transcriptWheel";
 import type { StreamingTurn } from "@/services/chatStream";
@@ -21,6 +22,7 @@ type MessageListProps = {
   assistant?: ChatAssistant;
   streaming: StreamingTurn | null;
   isLoading: boolean;
+  keyboardActive?: boolean;
   emptyHint: React.ReactNode;
   /** The models the "@" answer action offers. */
   modelOptions: ModelActionOption[];
@@ -53,6 +55,7 @@ export function MessageList({
   assistant,
   streaming,
   isLoading,
+  keyboardActive = true,
   emptyHint,
   modelOptions,
   editingMessageId,
@@ -136,6 +139,40 @@ export function MessageList({
     });
   }, [sessionId]);
 
+  useEffect(() => {
+    if (!keyboardActive || isLoading || !hasContent) return;
+    const viewport = scrollRef.current;
+    if (!viewport) return;
+    const scope = viewport.closest("[data-chat-keyboard-scope]") ?? viewport;
+    const panel = scope.closest('[role="tabpanel"]');
+
+    const scrollWithKey = (event: KeyboardEvent) => {
+      if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(event.key)) return;
+      if (historyShortcutBlocked(event) || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof Element && target !== document.body) {
+        if (target !== panel && !scope.contains(target) && !target.matches('[data-ai-primary-tab="chat"]')) return;
+        if (target.closest('input, textarea, select, [contenteditable], [role="combobox"], [role="slider"]')) return;
+      }
+
+      const bottom = viewport.scrollHeight - viewport.clientHeight;
+      if (bottom <= 0) return;
+      event.preventDefault();
+      const line = 40;
+      const distance = event.key.startsWith("Page") ? Math.max(line, viewport.clientHeight - line) : line;
+      const direction = event.key.endsWith("Up") ? -1 : 1;
+      const next = Math.min(bottom, Math.max(0, viewport.scrollTop + direction * distance));
+      const atBottom = bottom - next <= 1;
+      following.current = atBottom;
+      setShowLatest(!atBottom);
+      viewport.scrollTop = next;
+      lastScrollTop.current = viewport.scrollTop;
+    };
+
+    document.addEventListener("keydown", scrollWithKey);
+    return () => document.removeEventListener("keydown", scrollWithKey);
+  }, [keyboardActive, isLoading, hasContent]);
+
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
     const atBottom = scrollHeight - scrollTop - clientHeight <= 1;
@@ -158,6 +195,7 @@ export function MessageList({
         ref={scrollRef}
         onScroll={handleScroll}
         data-testid="chat-transcript"
+        aria-keyshortcuts="ArrowUp ArrowDown PageUp PageDown"
         className="workspace-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
         {isLoading ? (
@@ -239,7 +277,7 @@ const MessageHistory = memo(function MessageHistory({
   onRegenerate,
   onRegenerateWithModel,
   onSwitchVersion
-}: Omit<MessageListProps, "sessionId" | "streaming" | "isLoading" | "emptyHint"> & {
+}: Omit<MessageListProps, "sessionId" | "streaming" | "isLoading" | "keyboardActive" | "emptyHint"> & {
   inFlightId?: string | null;
   hasStreamingTurn: boolean;
 }) {

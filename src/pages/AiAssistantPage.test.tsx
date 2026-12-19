@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
@@ -30,6 +30,7 @@ vi.mock("@/components/ai/server/RedactionPanel", () => ({
 vi.mock("@/components/ai/chat/ChatPanel", () => ({
   ChatPanel: ({ onConfigureModels }: { onConfigureModels: (providerId?: string) => void }) => (
     <div data-testid="chat-panel">
+      <textarea aria-label="Draft message" />
       <button type="button" onClick={() => onConfigureModels()}>
         Configure a provider
       </button>
@@ -56,6 +57,19 @@ describe("AiAssistantPage", () => {
     renderPage();
     expect(screen.getAllByRole("tab")).toHaveLength(3);
     expect(screen.queryByRole("tab",{name:"Providers"})).toBeNull();
+    expect(screen.getByRole("tab", { name: "Chat", selected: true })).toBeInTheDocument();
+  });
+
+  it("cycles only Chat and Runbooks with Tab and Shift+Tab", () => {
+    renderPage();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(screen.getByRole("tab", { name: "Runbooks", selected: true })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+    const chat = screen.getByRole("tab", { name: "Chat", selected: true });
+    fireEvent.keyDown(chat, { key: "Tab", shiftKey: true });
+    expect(screen.getByRole("tab", { name: "Runbooks", selected: true })).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Draft message" }), { key: "Tab" });
     expect(screen.getByRole("tab", { name: "Chat", selected: true })).toBeInTheDocument();
   });
 

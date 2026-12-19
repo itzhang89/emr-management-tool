@@ -790,7 +790,7 @@ export function ChatPanel({
   const openAgents = () => (onConfigureAgents ? onConfigureAgents() : onConfigureModels());
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden">
+    <div data-chat-keyboard-scope className="flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden">
       <Dialog open={setupNeeded} onOpenChange={setSetupNeeded}>
         <DialogContent className="max-w-md">
           <DialogTitle>{t("Choose a model or agent")}</DialogTitle>
@@ -940,6 +940,7 @@ export function ChatPanel({
               assistant={activeAssistant}
               streaming={conversation.streaming}
               isLoading={conversation.isLoading}
+              keyboardActive={visible}
               modelOptions={modelOptions}
               editingMessageId={editingMessage?.id ?? null}
               onCopy={handleCopy}
