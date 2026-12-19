@@ -97,6 +97,7 @@ pub fn job_id_from_prefix(prefix: &str) -> Option<String> {
         .collect::<Vec<_>>();
     parts
         .windows(2)
+        .rev()
         .find_map(|window| (window[0] == "jobs").then(|| window[1].to_string()))
 }
 
@@ -106,6 +107,14 @@ mod tests {
 
     const JOB: &str = "0000000381t77o3g8f5";
     const VC: &str = "virtual-cluster-1";
+
+    #[test]
+    fn extracts_job_id_after_a_custom_prefix_named_jobs() {
+        assert_eq!(
+            job_id_from_prefix("archive/jobs/vc/jobs/job-123/").as_deref(),
+            Some("job-123")
+        );
+    }
 
     #[test]
     fn parses_container_driver_and_executor_paths() {

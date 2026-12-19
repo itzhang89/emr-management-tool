@@ -1,8 +1,8 @@
 //! EMR on EKS job run id validation.
 //!
 //! Ported from `mcp/src/tools/emrJobId.ts`. The MCP tool refuses anything that
-//! is not a plausible EMR job id rather than spending a cross-account search on
-//! it — a truncated or hallucinated id must come back to the caller as a
+//! is not a plausible EMR job id before making AWS requests. A truncated
+//! or hallucinated id must come back to the caller as a
 //! correction request, not as "job not found".
 
 /// `"spark-<id>"` and a bare `"<id>"` address the same job. The prefix strip is

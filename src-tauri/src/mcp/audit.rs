@@ -11,7 +11,7 @@
 //! A failed audit write can never break the tool call — the write is spawned and
 //! only ever logged.
 
-use crate::{db::repository, models::McpAuditEntry};
+use crate::models::McpAuditEntry;
 
 /// Capture the invocation context before the tool awaits remote work.
 pub async fn active_account_id(pool: &sqlx::SqlitePool) -> Option<String> {
@@ -56,12 +56,11 @@ pub fn record(
                 return;
             }
         };
-        let account_id = tool_account_id(&pool, &tool, &args, &result)
-            .await
-            .or(invocation_account);
+        // A later job-history lookup could point at a different account.
+        // Keep the account captured before the invocation started.
         let entry = McpAuditEntry {
             id,
-            account_id,
+            account_id: invocation_account,
             timestamp: started_at.to_rfc3339(),
             status: if error.is_some() { "error" } else { "success" }.to_string(),
             tool,
@@ -81,49 +80,6 @@ pub fn record(
         }
     });
     audit_id
-}
-
-/// Cross-account EMR calls belong to the resolved job account when it is known.
-async fn tool_account_id(
-    pool: &sqlx::SqlitePool,
-    tool: &str,
-    args: &serde_json::Value,
-    result: &serde_json::Value,
-) -> Option<String> {
-    let resolved = match tool {
-        "find_job" => result.get("accountId").and_then(serde_json::Value::as_str),
-        "analyze_job_failure" => result
-            .pointer("/account/id")
-            .and_then(serde_json::Value::as_str),
-        _ => None,
-    };
-    if let Some(account_id) = resolved.filter(|id| !id.is_empty()) {
-        return Some(account_id.to_owned());
-    }
-    if tool == "analyze_job_failure" {
-        if let Some(account_id) = args.get("accountId").and_then(serde_json::Value::as_str) {
-            if repository::get_aws_account(pool, account_id)
-                .await
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                return Some(account_id.to_owned());
-            }
-        }
-    }
-    if matches!(
-        tool,
-        "list_job_log_objects" | "get_job_log_text" | "match_runbooks" | "propose_rerun_job"
-    ) {
-        let job_id = args.get("jobId").and_then(serde_json::Value::as_str)?;
-        return repository::get_job_history(pool, &super::job_id::normalize(job_id))
-            .await
-            .ok()
-            .flatten()
-            .and_then(|job| job.account_id);
-    }
-    None
 }
 
 /// Remove every `rawLogs` key from a JSON tree — the audit row keeps the

@@ -139,6 +139,27 @@ mod tests {
             names.contains(&"analyze_job_failure"),
             "analyze_job_failure advertised: {names:?}"
         );
+        // Validate the actual advertised rmcp schema, not just the Rust DTOs.
+        for name in [
+            "analyze_job_failure",
+            "find_job",
+            "list_job_log_objects",
+            "get_job_log_text",
+        ] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool.name.as_ref() == name)
+                .unwrap();
+            let inputs = &tool.input_schema["properties"];
+            assert!(inputs.get("jobId").is_some(), "{name}");
+            for hidden in ["accountId", "virtualClusterId", "s3Key", "bucket"] {
+                assert!(inputs.get(hidden).is_none(), "{name} exposes {hidden}");
+            }
+            if name == "get_job_log_text" {
+                assert!(inputs.get("logId").is_some());
+                assert!(inputs.get("keyword").is_some());
+            }
+        }
         assert!(names.contains(&"list_accounts"), "{names:?}");
         assert!(names.contains(&"find_job"), "{names:?}");
         assert!(names.contains(&"list_job_log_objects"), "{names:?}");

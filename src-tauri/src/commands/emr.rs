@@ -308,6 +308,35 @@ fn job_action_ids(request: &JobRunRequest) -> AppResult<(String, String)> {
     Ok((id.to_owned(), cluster_id))
 }
 
+/// Diagnosis needs the live driver even when history contains a terminal
+/// summary. Share the log destination cache with the desktop log viewer.
+pub(crate) async fn fetch_job_for_diagnosis(
+    client: &aws_sdk_emrcontainers::Client,
+    pool: &sqlx::SqlitePool,
+    account: &AwsAccount,
+    id: &str,
+    cluster_id: &str,
+) -> AppResult<JobRunSummary> {
+    let job = fetch_described_job(client, id, cluster_id, &account.id, None).await?;
+    cache_terminal_job_log_configuration(
+        pool,
+        account,
+        cluster_id,
+        id,
+        &job,
+        &job_log_configuration(&job),
+    )
+    .await;
+    let mut summary = map_job_run(&job, Some(account.id.clone()), Some(account.region.clone()));
+    // map_job_run has a UI fallback to "now". Never report that as an
+    // observed AWS timestamp when a description has no creation time.
+    if job.created_at().is_none() {
+        summary.created_at.clear();
+        summary.duration_seconds = None;
+    }
+    Ok(summary)
+}
+
 async fn fetch_job_for_action(
     app: &AppHandle,
     pool: &sqlx::SqlitePool,

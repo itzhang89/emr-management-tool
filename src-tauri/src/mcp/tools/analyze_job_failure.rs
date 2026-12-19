@@ -4,9 +4,7 @@
 //!
 //!  0. Validate the job id. A malformed id is returned to the caller as a
 //!     correction request — never searched for.
-//!  1. Locate the job. With a `virtual_cluster_id` describe it directly (fast
-//!     path within one account/cluster); otherwise search across the configured
-//!     accounts, active account first, local history before AWS.
+//!  1. Resolve the job in the active account and fetch its live description.
 //!  2. If COMPLETED, short-circuit: the job ran normally — no log digging.
 //!  3. Otherwise fetch the job's logs — S3 preferred, CloudWatch fallback —
 //!     resolving the destination exactly like the desktop Logs page does.
@@ -21,14 +19,15 @@ use std::future::Future;
 
 use serde::Serialize;
 
+use super::etl;
 use crate::error::AppResult;
-use crate::mcp::{analysis, job_id, log_destinations, noise, sanitize};
+use crate::mcp::{analysis, job_id, log_destinations, noise};
 
-const RAW_LOG_TAIL_LINES: usize = 800;
-const RAW_LOG_MAX_CHARS: usize = 200_000;
-const CONTROLLER_TAIL_LINES: usize = 200;
+const RAW_LOG_TAIL_LINES: usize = 300;
+const RAW_LOG_MAX_CHARS: usize = 16_000;
+const CONTROLLER_TAIL_LINES: usize = 100;
 const MAX_S3_OBJECTS_PER_TIER: usize = 5;
-/// CloudWatch events fetched in the single call that serves both tiers.
+/// Retained CloudWatch events per tier across paginated responses.
 const CLOUDWATCH_EVENT_LIMIT: i32 = 5000;
 
 // --- Data source ----------------------------------------------------------
@@ -50,17 +49,29 @@ pub struct JobRef {
     pub failure_reason: Option<String>,
     pub state_details: Option<String>,
     pub release_label: Option<String>,
+    pub driver: Option<serde_json::Value>,
+    pub application: Option<serde_json::Value>,
     pub log_destinations: log_destinations::JobLogDestinations,
 }
 
-/// A job located by id, plus which account it was found in.
+/// Routing information stays in Rust across lookup and log reads.
+#[derive(Debug, Clone)]
+pub struct JobScope {
+    pub account_id: String,
+    pub region: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct FoundJob {
     pub job: JobRef,
-    pub account_id: Option<String>,
-    pub account_name: Option<String>,
-    pub region: Option<String>,
-    pub found_in_other_account: bool,
+    pub scope: JobScope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobLookup {
+    Summary,
+    Logs,
+    Diagnosis,
 }
 
 /// One S3 log object, already classified by the app's path rules.
@@ -71,7 +82,43 @@ pub struct LogObject {
     pub log_type: String,
 }
 
+/// Only inspect the filename. A bucket prefix, cluster or pod may also
+/// contain the words stdout or stderr.
+fn stream_of(path: &str) -> &'static str {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if name.contains("stderr") {
+        "stderr"
+    } else if name.contains("stdout") {
+        "stdout"
+    } else {
+        "other"
+    }
+}
+
+pub(super) fn normalize_log(text: String) -> String {
+    if !text
+        .lines()
+        .any(|line| line.trim_start().starts_with(['{', '"']))
+    {
+        return text;
+    }
+    text.lines()
+        .map(|line| {
+            if line.trim_start().starts_with(['{', '"']) {
+                crate::commands::logs::log_event_text(line)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl LogObject {
+    pub(super) fn stream(&self) -> &'static str {
+        stream_of(&self.s3_key)
+    }
+
     /// Controller (pod-level) objects. The classification is trusted first; the
     /// key is checked as a fallback for objects the classifier could not place.
     fn is_controller(&self) -> bool {
@@ -86,36 +133,66 @@ pub struct LogEvent {
     pub stream_name: String,
 }
 
-pub trait JobDataSource {
-    /// Locate a job across every configured account, active account first.
-    fn find_job(&self, job_id: &str) -> impl Future<Output = AppResult<FoundJob>> + Send;
+/// CloudWatch uses the same pod paths as the S3 archive. Select streams
+/// before fetching events when DescribeLogStreams is permitted.
+pub struct LogSelection<'a> {
+    pub job_id: &'a str,
+    pub log_type: &'a str,
+    pub stream: &'a str,
+}
 
-    /// Describe a job within a known cluster.
-    fn describe_job(
+impl LogSelection<'_> {
+    fn kind(&self, name: &str) -> String {
+        if let Some(parsed) = crate::emr_log_path::parse_emr_log_path(name, self.job_id) {
+            return parsed.log_type;
+        }
+        // Older/custom groups may only provide a short pod/stream label.
+        let mut parts = name.rsplit('/');
+        let last = parts.next().unwrap_or_default();
+        let pod = if last.contains("driver") || last.contains("exec") {
+            last
+        } else {
+            parts.next().unwrap_or(last)
+        };
+        crate::emr_log_path::classify_pod(pod, self.job_id)
+    }
+
+    pub(crate) fn selected_kind(&self, name: &str) -> Option<String> {
+        let kind = self.kind(name);
+        let controller = kind == "controller" && self.log_type != "controller";
+        let requested =
+            kind == self.log_type && (self.stream == "auto" || self.stream == stream_of(name));
+        (controller || requested).then_some(kind)
+    }
+}
+
+pub trait JobDataSource {
+    /// Resolve only in the active account and region. Diagnosis always
+    /// fetches the current driver, even for a cached terminal job.
+    fn find_job(
         &self,
-        account_id: Option<&str>,
         job_id: &str,
-        virtual_cluster_id: &str,
-    ) -> impl Future<Output = AppResult<JobRef>> + Send;
+        lookup: JobLookup,
+    ) -> impl Future<Output = AppResult<FoundJob>> + Send;
 
     fn list_s3_objects(
         &self,
-        account_id: Option<&str>,
+        scope: &JobScope,
         bucket: &str,
         prefix: &str,
     ) -> impl Future<Output = AppResult<Vec<LogObject>>> + Send;
 
     fn get_s3_object(
         &self,
-        account_id: Option<&str>,
+        scope: &JobScope,
         bucket: &str,
         key: &str,
     ) -> impl Future<Output = AppResult<String>> + Send;
 
     fn get_logs(
         &self,
-        account_id: Option<&str>,
-        job_id: &str,
+        scope: &JobScope,
+        selection: &LogSelection<'_>,
         log_group_name: &str,
         stream_name_prefix: &str,
         limit: i32,
@@ -131,44 +208,59 @@ pub struct AnalyzeJobFailureArgs {
     /// (e.g. "0000000381t77o3g8f5"), optionally "spark-" prefixed. Never
     /// truncate or invent it.
     pub job_id: String,
-    /// EMR virtual cluster ID (optional — auto-resolved if omitted).
-    #[serde(default)]
-    pub virtual_cluster_id: Option<String>,
-    /// Account ID (optional — defaults to active account, then other accounts).
-    #[serde(default)]
-    pub account_id: Option<String>,
     /// Log type to analyze: "driver" (default), "executor" or "controller".
     #[serde(default)]
     pub log_type: Option<String>,
-    /// Stream name filter (default: "stderr").
+    /// Optional explicit stderr or stdout. By default inspect stderr and look for a missing ETL summary in stdout.
     #[serde(default)]
     pub stream: Option<String>,
 }
 
 // --- Report shape ---------------------------------------------------------
-// Serialized as the tool's JSON text output, key-for-key identical to the TS
-// version so existing agent prompts keep working.
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountScope {
-    pub id: Option<String>,
-    pub name: Option<String>,
-    pub region: Option<String>,
-}
-
+// Only the explicitly selected job fields can cross the model boundary.
+// The original JobRef retains its cluster and destinations for log tools.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobReport {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    pub state: Option<String>,
-    pub failure_reason: String,
-    pub state_details: String,
-    pub virtual_cluster_id: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_details: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidate_causes: Vec<analysis::CandidateCause>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub release_label: Option<String>,
+}
+
+impl From<&JobRef> for JobReport {
+    fn from(job: &JobRef) -> Self {
+        let clean = |text: &str| etl::clean(text, &job.virtual_cluster_id);
+        Self {
+            id: job.id.clone(),
+            name: job.name.as_deref().map(clean),
+            state: job.state.clone(),
+            failure_reason: job.failure_reason.as_deref().map(clean),
+            state_details: job.state_details.as_deref().map(clean),
+            candidate_causes: sanitize_causes(
+                analysis::match_causes(job.state_details.as_slice()),
+                &job.virtual_cluster_id,
+            ),
+            created_at: job.created_at.clone(),
+            started_at: job.started_at.clone(),
+            finished_at: job.finished_at.clone(),
+            release_label: job.release_label.as_deref().map(clean),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -180,6 +272,7 @@ pub struct ControllerEvidence {
     pub deepest_caused_by: Option<String>,
     pub candidate_causes: Vec<analysis::CandidateCause>,
     pub raw_logs: String,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,8 +304,8 @@ pub struct ReportMeta {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FailureReport {
-    pub found_in_other_account: bool,
-    pub account: AccountScope,
+    #[serde(flatten)]
+    pub diagnosis: etl::Diagnosis,
     pub job: JobReport,
     pub summary: String,
     /// Pod-level evidence, reported ahead of the application logs: check this
@@ -228,22 +321,8 @@ pub struct FailureReport {
 #[serde(rename_all = "camelCase")]
 pub struct CompletionReport {
     pub ok: bool,
-    pub found_in_other_account: bool,
-    pub account: AccountScope,
     pub summary: String,
-    pub job: CompletionJob,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompletionJob {
-    pub id: String,
-    pub name: Option<String>,
-    pub state: Option<String>,
-    pub virtual_cluster_id: String,
-    pub released_label: Option<String>,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
+    pub job: JobReport,
 }
 
 /// A malformed job id is a caller mistake, not a lookup failure.
@@ -258,68 +337,23 @@ pub struct InvalidJobIdReport {
     pub next_step: String,
 }
 
-/// What the tool returns: one of three report shapes, serialized as JSON text.
+/// Diagnosis results and explicit lookup/validation errors.
 /// `FailureReport` is boxed to keep the enum from ballooning past 700 bytes.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum AnalyzeJobFailureReport {
     InvalidJobId(InvalidJobIdReport),
+    Unavailable { ok: bool, error: String },
     Completed(CompletionReport),
     Failure(Box<FailureReport>),
 }
 
 impl AnalyzeJobFailureReport {
-    pub fn to_json_text(&self) -> String {
-        serde_json::to_string_pretty(self)
-            .unwrap_or_else(|e| format!("{{\"error\":\"failed to serialize report: {e}\"}}"))
-    }
-
-    pub fn internal_failure(job_id: &str, message: &str) -> Self {
-        AnalyzeJobFailureReport::Failure(Box::new(FailureReport {
-            found_in_other_account: false,
-            account: AccountScope {
-                id: None,
-                name: None,
-                region: None,
-            },
-            job: JobReport {
-                id: job_id.to_string(),
-                name: None,
-                state: None,
-                failure_reason: String::new(),
-                state_details: String::new(),
-                virtual_cluster_id: String::new(),
-                created_at: None,
-                finished_at: None,
-                release_label: None,
-            },
-            summary: format!("internal error: {message}"),
-            controller_evidence: ControllerEvidence {
-                log_source: "none".to_string(),
-                error_tail: Vec::new(),
-                tracebacks: Vec::new(),
-                deepest_caused_by: None,
-                candidate_causes: Vec::new(),
-                raw_logs: String::new(),
-            },
-            evidence: Evidence {
-                log_source: "none".to_string(),
-                error_tail: Vec::new(),
-                tracebacks: Vec::new(),
-                deepest_caused_by: None,
-                step_ids: Vec::new(),
-                candidate_causes: Vec::new(),
-                raw_logs: String::new(),
-                truncated: false,
-            },
-            meta: ReportMeta {
-                total_log_lines: 0,
-                noise_filtered_lines: 0,
-                raw_log_tail_lines: 0,
-                controller_log_lines: 0,
-                analysis_generated: chrono::Utc::now().to_rfc3339(),
-            },
-        }))
+    pub fn unavailable(message: &str) -> Self {
+        Self::Unavailable {
+            ok: false,
+            error: message.to_owned(),
+        }
     }
 }
 
@@ -330,8 +364,7 @@ pub async fn run<S: JobDataSource>(
     args: &AnalyzeJobFailureArgs,
 ) -> AppResult<AnalyzeJobFailureReport> {
     // --- 0. Reject malformed ids up front --------------------------------
-    // Searching every configured account for a truncated id wastes AWS calls
-    // and reports a misleading "not found"; ask the caller to fix the input.
+    // Reject incomplete identifiers before querying AWS.
     if !job_id::is_likely_emr_job_run_id(&args.job_id) {
         return Ok(AnalyzeJobFailureReport::InvalidJobId(InvalidJobIdReport {
             ok: false,
@@ -343,69 +376,48 @@ pub async fn run<S: JobDataSource>(
         }));
     }
     let job_id_value = job_id::normalize(&args.job_id);
+    let log_type = args
+        .log_type
+        .as_deref()
+        .unwrap_or("driver")
+        .to_ascii_lowercase();
+    let stream = args
+        .stream
+        .as_deref()
+        .unwrap_or("auto")
+        .to_ascii_lowercase();
+    if !matches!(log_type.as_str(), "driver" | "executor" | "controller")
+        || !matches!(stream.as_str(), "auto" | "stderr" | "stdout")
+    {
+        return Err(crate::error::AppError::validation(
+            "Invalid logType or stream.",
+        ));
+    }
 
     // --- 1. Locate the job ------------------------------------------------
-    let mut account_id = args.account_id.clone();
-    let mut account_name: Option<String> = None;
-    let mut region: Option<String> = None;
-    let mut found_in_other_account = false;
-
-    let job = if let Some(virtual_cluster_id) = args.virtual_cluster_id.as_deref() {
-        // Fast path: the caller pinned the cluster. Describe within that scope.
-        source
-            .describe_job(account_id.as_deref(), &job_id_value, virtual_cluster_id)
-            .await?
-    } else {
-        // Cross-account search: local job history first, then AWS, active
-        // account first — the same lookup order as the desktop Job History.
-        let found = source.find_job(&job_id_value).await?;
-        account_id = found.account_id;
-        account_name = found.account_name;
-        region = found.region;
-        found_in_other_account = found.found_in_other_account;
-        found.job
-    };
-
-    let virtual_cluster_id = args
-        .virtual_cluster_id
-        .clone()
-        .unwrap_or_else(|| job.virtual_cluster_id.clone());
-
-    let account = AccountScope {
-        id: account_id.clone(),
-        name: account_name.clone(),
-        region: region.clone(),
-    };
+    let found = source.find_job(&job_id_value, JobLookup::Diagnosis).await?;
+    let job = found.job;
+    let report = JobReport::from(&job);
+    let cluster = &job.virtual_cluster_id;
 
     // --- 2. Normal completion short-circuit -------------------------------
     let state = job.state.to_uppercase();
     if state == "COMPLETED" || state == "SUCCEEDED" {
         return Ok(AnalyzeJobFailureReport::Completed(CompletionReport {
             ok: true,
-            found_in_other_account,
-            account,
             summary: "Job completed successfully — no failure to analyze.".to_string(),
-            job: CompletionJob {
-                id: job.id.clone(),
-                name: job.name.clone(),
-                state: Some(job.state.clone()).filter(|s| !s.is_empty()),
-                virtual_cluster_id,
-                released_label: job.release_label.clone(),
-                started_at: job.started_at.clone(),
-                finished_at: job.finished_at.clone(),
-            },
+            job: report,
         }));
     }
 
     // --- 3. Gather log evidence (S3 first, then CloudWatch) ---------------
     let evidence = gather_log_evidence(
         source,
-        account_id.as_deref(),
+        &found.scope,
         &job_id_value,
-        &virtual_cluster_id,
         &job,
-        args.log_type.as_deref().unwrap_or("driver"),
-        args.stream.as_deref().unwrap_or("stderr"),
+        &log_type,
+        &stream,
     )
     .await;
 
@@ -419,8 +431,9 @@ pub async fn run<S: JobDataSource>(
     let filtered = noise::filter(&evidence.log_text);
     let application_analysis = analysis::extract_error_sections(&filtered.text);
 
-    let candidate_causes = sanitize_causes(application_analysis.candidate_causes);
-    let controller_candidate_causes = sanitize_causes(controller_analysis.candidate_causes);
+    let candidate_causes = sanitize_causes(application_analysis.candidate_causes, cluster);
+    let controller_candidate_causes =
+        sanitize_causes(controller_analysis.candidate_causes, cluster);
 
     // The caller must always be able to analyze the failure even when the
     // heuristic extractor finds nothing: hand back the (noise-filtered,
@@ -430,90 +443,128 @@ pub async fn run<S: JobDataSource>(
         .split('\n')
         .filter(|line| !line.trim().is_empty() && !noise::is_generic_noise_info(line))
         .collect();
-    let raw_log_tail = tail_lines(&relevant_lines, RAW_LOG_TAIL_LINES);
-    let mut raw_logs = sanitize::sanitize(&raw_log_tail);
-    if raw_logs.chars().count() > RAW_LOG_MAX_CHARS {
-        let kept: String = raw_logs
-            .chars()
-            .skip(raw_logs.chars().count() - RAW_LOG_MAX_CHARS)
-            .collect();
-        raw_logs = format!("{kept}\n[truncated]");
-    }
+    let mut truncated = relevant_lines.len() > RAW_LOG_TAIL_LINES
+        || filtered.text.contains("[earlier log lines omitted]");
+    let raw_logs = etl::clean_tail(
+        &tail_lines(&relevant_lines, RAW_LOG_TAIL_LINES),
+        cluster,
+        RAW_LOG_MAX_CHARS,
+        &mut truncated,
+    );
+    let raw_log_tail_lines = raw_logs.lines().count();
 
     let controller_relevant_lines: Vec<&str> = controller_filtered
         .text
         .split('\n')
         .filter(|line| !line.trim().is_empty() && !noise::is_generic_noise_info(line))
         .collect();
-    let controller_raw_logs = sanitize::sanitize(&tail_lines(
-        &controller_relevant_lines,
-        CONTROLLER_TAIL_LINES,
-    ));
+    let mut controller_truncated = controller_relevant_lines.len() > CONTROLLER_TAIL_LINES
+        || controller_filtered
+            .text
+            .contains("[earlier log lines omitted]");
+    let controller_raw_logs = etl::clean_tail(
+        &tail_lines(&controller_relevant_lines, CONTROLLER_TAIL_LINES),
+        cluster,
+        4_000,
+        &mut controller_truncated,
+    );
 
+    let diagnosis = etl::diagnose(
+        &job,
+        if log_type == "driver" {
+            &filtered.text
+        } else {
+            ""
+        },
+        &evidence.status,
+    );
+    let failures = diagnosis.failed_names();
     let has_controller_evidence = !controller_analysis.error_tail.is_empty()
         || !controller_analysis.tracebacks.is_empty()
         || !controller_candidate_causes.is_empty();
     let has_evidence = !application_analysis.error_tail.is_empty()
         || !application_analysis.tracebacks.is_empty()
-        || has_controller_evidence;
+        || has_controller_evidence
+        || !failures.is_empty();
 
-    let failure_reason = job.failure_reason.clone().unwrap_or_default();
-    let state_details = job.state_details.clone().unwrap_or_default();
-
-    let summary = summarize_failure(
+    let mut summary = summarize_failure(
         &state,
-        &failure_reason,
-        &state_details,
+        report.failure_reason.as_deref().unwrap_or_default(),
+        report.state_details.as_deref().unwrap_or_default(),
         &candidate_causes,
         &controller_candidate_causes,
         &evidence.source,
         has_evidence,
     );
 
+    if !failures.is_empty() {
+        let names = failures.join(", ");
+        summary.push_str("\nETLLogger FAILURE: ");
+        summary.extend(names.chars().take(1024));
+        if names.chars().count() > 1024 {
+            summary.push('…');
+        }
+    }
+
     Ok(AnalyzeJobFailureReport::Failure(Box::new(FailureReport {
-        found_in_other_account,
-        account,
-        job: JobReport {
-            id: job.id.clone(),
-            name: job.name.clone(),
-            state: Some(job.state.clone()).filter(|s| !s.is_empty()),
-            failure_reason: sanitize::sanitize(&failure_reason),
-            state_details: sanitize::sanitize(&state_details),
-            virtual_cluster_id,
-            created_at: job.created_at.clone(),
-            finished_at: job.finished_at.clone(),
-            release_label: job.release_label.clone(),
-        },
+        diagnosis,
+        job: report,
         summary,
         controller_evidence: ControllerEvidence {
             log_source: evidence.controller_source.clone(),
-            error_tail: sanitize_lines(controller_analysis.error_tail),
-            tracebacks: sanitize_lines(controller_analysis.tracebacks),
+            error_tail: sanitize_lines(
+                controller_analysis.error_tail,
+                cluster,
+                2_000,
+                &mut controller_truncated,
+            ),
+            tracebacks: sanitize_lines(
+                controller_analysis.tracebacks,
+                cluster,
+                2_000,
+                &mut controller_truncated,
+            ),
             deepest_caused_by: controller_analysis
                 .deepest_caused_by
                 .as_deref()
-                .map(sanitize::sanitize),
+                .map(|text| etl::clean_tail(text, cluster, 1_000, &mut controller_truncated)),
             candidate_causes: controller_candidate_causes,
             raw_logs: controller_raw_logs,
+            truncated: controller_truncated,
         },
         evidence: Evidence {
             log_source: evidence.source.clone(),
-            error_tail: sanitize_lines(application_analysis.error_tail),
-            tracebacks: sanitize_lines(application_analysis.tracebacks),
+            error_tail: sanitize_lines(
+                application_analysis.error_tail,
+                cluster,
+                3_000,
+                &mut truncated,
+            ),
+            tracebacks: sanitize_lines(
+                application_analysis.tracebacks,
+                cluster,
+                5_000,
+                &mut truncated,
+            ),
             deepest_caused_by: application_analysis
                 .deepest_caused_by
                 .as_deref()
-                .map(sanitize::sanitize),
-            step_ids: application_analysis.step_ids,
+                .map(|text| etl::clean_tail(text, cluster, 1_000, &mut truncated)),
+            step_ids: if log_type == "driver" {
+                let ids = application_analysis.step_ids;
+                truncated |= ids.len() > 64;
+                ids[ids.len().saturating_sub(64)..].to_vec()
+            } else {
+                vec![]
+            },
             candidate_causes,
-            truncated: relevant_lines.len() > RAW_LOG_TAIL_LINES
-                || raw_logs.ends_with("[truncated]"),
+            truncated,
             raw_logs,
         },
         meta: ReportMeta {
-            total_log_lines: filtered.text.split('\n').count(),
+            total_log_lines: evidence.log_text.lines().count(),
             noise_filtered_lines: filtered.hidden_count,
-            raw_log_tail_lines: relevant_lines.len().min(RAW_LOG_TAIL_LINES),
+            raw_log_tail_lines,
             controller_log_lines: controller_relevant_lines.len(),
             analysis_generated: chrono::Utc::now().to_rfc3339(),
         },
@@ -525,15 +576,37 @@ fn tail_lines(lines: &[&str], count: usize) -> String {
     lines[start..].join("\n")
 }
 
-fn sanitize_lines(lines: Vec<String>) -> Vec<String> {
-    lines.iter().map(|line| sanitize::sanitize(line)).collect()
+fn sanitize_lines(
+    lines: Vec<String>,
+    cluster: &str,
+    mut remaining: usize,
+    truncated: &mut bool,
+) -> Vec<String> {
+    let mut output = Vec::new();
+    for line in lines.into_iter().rev() {
+        if remaining == 0 {
+            *truncated = true;
+            break;
+        }
+        let text = etl::clean_tail(&line, cluster, remaining, truncated);
+        remaining = remaining.saturating_sub(text.chars().count() + 1);
+        output.push(text);
+    }
+    output.reverse();
+    output
 }
 
-fn sanitize_causes(causes: Vec<analysis::CandidateCause>) -> Vec<analysis::CandidateCause> {
+fn sanitize_causes(
+    causes: Vec<analysis::CandidateCause>,
+    cluster: &str,
+) -> Vec<analysis::CandidateCause> {
     causes
         .into_iter()
         .map(|cause| analysis::CandidateCause {
-            evidence: sanitize::sanitize(&cause.evidence),
+            evidence: etl::clean(&cause.evidence, cluster)
+                .chars()
+                .take(200)
+                .collect(),
             ..cause
         })
         .collect()
@@ -569,7 +642,7 @@ fn summarize_failure(
         ));
     }
     if source == "none" {
-        parts.push("No application log source was found (neither S3 nor CloudWatch).".to_string());
+        parts.push("No application log text was retrieved. Check monitoringConfiguration for lookup results.".to_string());
     } else if !has_evidence {
         parts.push("No structured error evidence was extracted automatically; analyze controllerEvidence.rawLogs and evidence.rawLogs directly.".to_string());
     }
@@ -592,6 +665,7 @@ fn describe_causes(causes: &[analysis::CandidateCause]) -> String {
 // --- Log gathering -------------------------------------------------------
 
 struct LogEvidence {
+    status: serde_json::Value,
     log_text: String,
     /// "s3" | "cloudwatch" | "none"
     source: String,
@@ -608,8 +682,18 @@ struct SourcedText {
 
 #[derive(Default)]
 struct SplitEvidence {
+    status: Option<&'static str>,
     controller: Option<SourcedText>,
     application: Option<SourcedText>,
+}
+
+async fn within_log_budget(future: impl Future<Output = SplitEvidence>) -> SplitEvidence {
+    tokio::time::timeout(std::time::Duration::from_secs(30), future)
+        .await
+        .unwrap_or_else(|_| SplitEvidence {
+            status: Some("timeout"),
+            ..Default::default()
+        })
 }
 
 /// Fetch the job's logs, S3 preferred then CloudWatch. Destination resolution
@@ -624,32 +708,13 @@ struct SplitEvidence {
 ///    in case the S3 archive is empty.
 async fn gather_log_evidence<S: JobDataSource>(
     source: &S,
-    account_id: Option<&str>,
+    scope: &JobScope,
     job_id_value: &str,
-    virtual_cluster_id: &str,
     job: &JobRef,
     log_type: &str,
     stream: &str,
 ) -> LogEvidence {
     let mut destinations = job.log_destinations.clone();
-    if destinations.is_empty() {
-        let described = if !virtual_cluster_id.is_empty() {
-            source
-                .describe_job(account_id, job_id_value, virtual_cluster_id)
-                .await
-                .ok()
-        } else {
-            source
-                .find_job(job_id_value)
-                .await
-                .ok()
-                .map(|found| found.job)
-        };
-        if let Some(job) = described {
-            destinations = job.log_destinations;
-        }
-    }
-
     // Mirror the Logs page: configured destinations win, otherwise fall back to
     // the conventional CloudWatch group naming.
     if destinations.is_empty() {
@@ -664,11 +729,22 @@ async fn gather_log_evidence<S: JobDataSource>(
     let mut split = SplitEvidence::default();
 
     if let Some(s3) = &destinations.s3 {
-        split = fetch_s3_evidence(source, account_id, s3, stream, log_type).await;
+        split = within_log_budget(fetch_s3_evidence(source, scope, s3, stream, log_type)).await;
     }
 
-    // CloudWatch fills whichever tier S3 did not provide.
-    if split.controller.is_none() || split.application.is_none() {
+    let mut status = serde_json::json!({
+        "s3":{"configured":job.log_destinations.s3.is_some(),"status":split.status.unwrap_or("notConfigured")},
+        "cloudWatch":{"configured":job.log_destinations.cloud_watch.is_some(),"status":"notQueried"}
+    });
+    // A configured CloudWatch stream may contain a missing ETL summary.
+    let missing_summary = stream == "auto"
+        && log_type == "driver"
+        && job.log_destinations.cloud_watch.is_some()
+        && split
+            .application
+            .as_ref()
+            .is_some_and(|app| !etl::complete_summary(&app.text));
+    if split.application.is_none() || missing_summary {
         let cloud_watch = destinations.cloud_watch.clone().or_else(|| {
             // S3-only jobs whose archive is empty/missing still often wrote to
             // the conventional group, so probe it as a last resort.
@@ -679,45 +755,47 @@ async fn gather_log_evidence<S: JobDataSource>(
         });
 
         if let Some(cloud_watch) = cloud_watch {
-            let from_cloud_watch = fetch_cloud_watch_evidence(
+            let from_cloud_watch = within_log_budget(fetch_cloud_watch_evidence(
                 source,
-                account_id,
+                scope,
                 job_id_value,
                 &cloud_watch,
                 log_type,
                 stream,
-            )
+            ))
             .await;
+            status["cloudWatch"]["status"] = serde_json::json!(from_cloud_watch.status);
             if split.controller.is_none() {
                 split.controller = from_cloud_watch.controller;
             }
             if split.application.is_none() {
                 split.application = from_cloud_watch.application;
+            } else if missing_summary {
+                if let (Some(app), Some(cw)) =
+                    (&mut split.application, from_cloud_watch.application)
+                {
+                    if etl::complete_summary(&cw.text) {
+                        app.text.push_str("\n[CloudWatch driver]\n");
+                        app.text.push_str(&cw.text);
+                        app.source = "s3+cloudwatch".to_owned();
+                    }
+                }
             }
         }
     }
 
+    let empty = || SourcedText {
+        text: String::new(),
+        source: "none".to_owned(),
+    };
+    let app = split.application.unwrap_or_else(empty);
+    let controller = split.controller.unwrap_or_else(empty);
     LogEvidence {
-        log_text: split
-            .application
-            .as_ref()
-            .map(|t| t.text.clone())
-            .unwrap_or_default(),
-        source: split
-            .application
-            .as_ref()
-            .map(|t| t.source.clone())
-            .unwrap_or_else(|| "none".to_string()),
-        controller_log_text: split
-            .controller
-            .as_ref()
-            .map(|t| t.text.clone())
-            .unwrap_or_default(),
-        controller_source: split
-            .controller
-            .as_ref()
-            .map(|t| t.source.clone())
-            .unwrap_or_else(|| "none".to_string()),
+        status,
+        log_text: app.text,
+        source: app.source,
+        controller_log_text: controller.text,
+        controller_source: controller.source,
     }
 }
 
@@ -725,42 +803,74 @@ async fn gather_log_evidence<S: JobDataSource>(
 /// tiers separately.
 async fn fetch_s3_evidence<S: JobDataSource>(
     source: &S,
-    account_id: Option<&str>,
+    scope: &JobScope,
     s3: &log_destinations::S3Destination,
     desired_stream: &str,
     application_type: &str,
 ) -> SplitEvidence {
-    let Ok(objects) = source
-        .list_s3_objects(account_id, &s3.bucket, &s3.prefix)
-        .await
-    else {
-        // Fall through to CloudWatch.
-        return SplitEvidence::default();
+    let objects = match source.list_s3_objects(scope, &s3.bucket, &s3.prefix).await {
+        Ok(objects) => objects,
+        Err(error) => return log_failure(error),
     };
-
-    let controller_objects: Vec<&LogObject> =
-        objects.iter().filter(|o| o.is_controller()).collect();
-    let application_objects: Vec<&LogObject> =
-        if application_type.eq_ignore_ascii_case("controller") {
-            controller_objects.clone()
-        } else {
-            objects.iter().filter(|o| !o.is_controller()).collect()
-        };
-
-    // Controller logs are small and there is only ever one stream worth reading,
-    // so no stream filter is applied there.
-    let controller_text =
-        read_s3_objects(source, account_id, &s3.bucket, &controller_objects, None).await;
-    let application_text = read_s3_objects(
+    let controller_objects: Vec<_> = objects.iter().filter(|o| o.is_controller()).collect();
+    let application_objects: Vec<_> = objects
+        .iter()
+        .filter(|o| o.log_type.eq_ignore_ascii_case(application_type))
+        .collect();
+    let mut error = None;
+    let controller_text = read_s3_objects(
         source,
-        account_id,
+        scope,
         &s3.bucket,
-        &application_objects,
-        Some(desired_stream),
+        &controller_objects,
+        (application_type == "controller" && desired_stream != "auto").then_some(desired_stream),
+        &mut error,
     )
     .await;
-
+    let automatic = desired_stream == "auto";
+    let mut application_text = if application_type == "controller" {
+        controller_text.clone()
+    } else {
+        read_s3_objects(
+            source,
+            scope,
+            &s3.bucket,
+            &application_objects,
+            Some(if automatic { "stderr" } else { desired_stream }),
+            &mut error,
+        )
+        .await
+    };
+    if automatic && application_type == "driver" && !etl::complete_summary(&application_text) {
+        let stdout = read_s3_objects(
+            source,
+            scope,
+            &s3.bucket,
+            &application_objects,
+            Some("stdout"),
+            &mut error,
+        )
+        .await;
+        if !stdout.is_empty() {
+            application_text = if application_text.is_empty() {
+                stdout
+            } else if etl::complete_summary(&stdout) {
+                format!("{application_text}\n[driver stdout]\n{stdout}")
+            } else {
+                // Keep stderr last if stdout consists only of routine output.
+                format!("[driver stdout]\n{stdout}\n[driver stderr]\n{application_text}")
+            };
+        }
+    }
+    let status = error.unwrap_or(if objects.is_empty() {
+        "notFound"
+    } else if application_text.is_empty() {
+        "empty"
+    } else {
+        "available"
+    });
     SplitEvidence {
+        status: Some(status),
         controller: (!controller_text.is_empty()).then(|| SourcedText {
             text: controller_text,
             source: "s3".to_string(),
@@ -772,39 +882,52 @@ async fn fetch_s3_evidence<S: JobDataSource>(
     }
 }
 
+fn log_error(error: &crate::error::AppError) -> &'static str {
+    let reason = format!("{} {}", error.code, error.message).to_ascii_lowercase();
+    if reason.contains("accessdenied")
+        || reason.contains("access denied")
+        || reason.contains("not authorized")
+    {
+        "accessDenied"
+    } else if reason.contains("notfound") || reason.contains("nosuchkey") {
+        "notFound"
+    } else if reason.contains("timeout") || reason.contains("timed out") {
+        "timeout"
+    } else {
+        "readFailed"
+    }
+}
+
+fn log_failure(error: crate::error::AppError) -> SplitEvidence {
+    SplitEvidence {
+        status: Some(log_error(&error)),
+        ..Default::default()
+    }
+}
+
 async fn read_s3_objects<S: JobDataSource>(
     source: &S,
-    account_id: Option<&str>,
+    scope: &JobScope,
     bucket: &str,
     objects: &[&LogObject],
     desired_stream: Option<&str>,
+    error: &mut Option<&'static str>,
 ) -> String {
-    let mut candidates: Vec<&&LogObject> = objects.iter().collect();
-    if let Some(stream) = desired_stream {
-        let lowered = stream.to_lowercase();
-        let matching: Vec<&&LogObject> = candidates
-            .iter()
-            .copied()
-            .filter(|o| o.s3_key.to_lowercase().contains(&lowered))
-            .collect();
-        if !matching.is_empty() {
-            candidates = matching;
-        }
-    }
-
-    let mut messages: Vec<String> = Vec::new();
-    for object in candidates.into_iter().take(MAX_S3_OBJECTS_PER_TIER) {
-        // An unreadable object is skipped rather than failing the whole tier.
-        if let Ok(content) = source
-            .get_s3_object(account_id, bucket, &object.s3_key)
-            .await
-        {
-            messages.extend(
-                content
-                    .split('\n')
-                    .filter(|line| !line.is_empty())
-                    .map(ToString::to_string),
-            );
+    // Listings are newest first. Concatenate only the selected recent
+    // fragments in chronological order so the final ETLLogger snapshot wins.
+    let mut candidates: Vec<_> = objects
+        .iter()
+        .copied()
+        .filter(|object| desired_stream.is_none_or(|stream| object.stream() == stream))
+        .take(MAX_S3_OBJECTS_PER_TIER)
+        .collect();
+    candidates.reverse();
+    let mut messages = Vec::new();
+    for object in candidates {
+        match source.get_s3_object(scope, bucket, &object.s3_key).await {
+            Err(e) => *error = Some(log_error(&e)),
+            Ok(content) if !content.trim().is_empty() => messages.push(normalize_log(content)),
+            Ok(_) => {}
         }
     }
     messages.join("\n")
@@ -815,74 +938,61 @@ async fn read_s3_objects<S: JobDataSource>(
 /// control pod) is the controller tier.
 async fn fetch_cloud_watch_evidence<S: JobDataSource>(
     source: &S,
-    account_id: Option<&str>,
+    scope: &JobScope,
     job_id_value: &str,
     destination: &log_destinations::CloudWatchDestination,
     log_type: &str,
     stream: &str,
 ) -> SplitEvidence {
-    let Ok(events) = source
+    let selection = LogSelection {
+        job_id: job_id_value,
+        log_type,
+        stream,
+    };
+    let events = match source
         .get_logs(
-            account_id,
-            job_id_value,
+            scope,
+            &selection,
             &destination.log_group_name,
             destination.stream_name_prefix.as_deref().unwrap_or(""),
             CLOUDWATCH_EVENT_LIMIT,
         )
         .await
-    else {
-        return SplitEvidence::default();
+    {
+        Ok(events) => events,
+        Err(error) => return log_failure(error),
     };
 
-    let is_driver = |name: &str| name.to_lowercase().contains("driver");
-    let is_executor = |name: &str| name.to_lowercase().contains("exec");
-
-    let controller_events: Vec<&LogEvent> = events
-        .iter()
-        .filter(|e| !is_driver(&e.stream_name) && !is_executor(&e.stream_name))
-        .collect();
-
-    let want = log_type.to_lowercase();
-    let mut application_events: Vec<&LogEvent> = match want.as_str() {
-        "driver" => events
-            .iter()
-            .filter(|e| is_driver(&e.stream_name))
-            .collect(),
-        "executor" => events
-            .iter()
-            .filter(|e| is_executor(&e.stream_name))
-            .collect(),
-        "controller" => controller_events.clone(),
-        _ => events.iter().collect(),
-    };
-
-    if !stream.is_empty() {
-        let lowered = stream.to_lowercase();
-        let stream_filtered: Vec<&LogEvent> = application_events
-            .iter()
-            .copied()
-            .filter(|e| e.stream_name.to_lowercase().contains(&lowered))
-            .collect();
-        if !stream_filtered.is_empty() {
-            application_events = stream_filtered;
+    let mut controller_events = Vec::new();
+    let mut application_events = Vec::new();
+    for event in events {
+        let Some(kind) = selection.selected_kind(&event.stream_name) else {
+            continue;
+        };
+        let message = normalize_log(event.message);
+        if message.trim().is_empty() {
+            continue;
+        }
+        if kind == "controller" {
+            controller_events.push(message.clone());
+        }
+        if kind == log_type {
+            application_events.push(message);
         }
     }
 
-    let join = |events: &[&LogEvent]| {
-        events
-            .iter()
-            .map(|e| e.message.clone())
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
     SplitEvidence {
+        status: Some(if application_events.is_empty() {
+            "empty"
+        } else {
+            "available"
+        }),
         controller: (!controller_events.is_empty()).then(|| SourcedText {
-            text: join(&controller_events),
+            text: controller_events.join("\n"),
             source: "cloudwatch".to_string(),
         }),
         application: (!application_events.is_empty()).then(|| SourcedText {
-            text: join(&application_events),
+            text: application_events.join("\n"),
             source: "cloudwatch".to_string(),
         }),
     }
@@ -899,7 +1009,7 @@ mod tests {
     #[derive(Default)]
     struct Calls {
         found_ids: Vec<String>,
-        described: Vec<String>,
+        lookups: Vec<JobLookup>,
         listed_s3: Vec<(String, String)>,
         read_keys: Vec<String>,
         cloud_watch: Vec<(String, String)>,
@@ -910,10 +1020,6 @@ mod tests {
     struct Fake {
         calls: Mutex<Calls>,
         job: JobRef,
-        account_id: Option<String>,
-        account_name: Option<String>,
-        region: Option<String>,
-        found_in_other_account: bool,
         s3_objects: Vec<LogObject>,
         /// Key substring → content. First match wins.
         s3_contents: Vec<(String, String)>,
@@ -928,10 +1034,6 @@ mod tests {
             Self {
                 calls: Mutex::new(Calls::default()),
                 job,
-                account_id: Some("acct-1".to_string()),
-                account_name: None,
-                region: Some("us-east-1".to_string()),
-                found_in_other_account: false,
                 s3_objects: Vec::new(),
                 s3_contents: Vec::new(),
                 cloud_watch_events: Vec::new(),
@@ -967,7 +1069,8 @@ mod tests {
     }
 
     impl JobDataSource for Fake {
-        async fn find_job(&self, job_id: &str) -> AppResult<FoundJob> {
+        async fn find_job(&self, job_id: &str, lookup: JobLookup) -> AppResult<FoundJob> {
+            self.calls().lookups.push(lookup);
             self.calls().found_ids.push(job_id.to_string());
             if self.find_fails {
                 return Err(AppError::validation("must not search"));
@@ -977,29 +1080,16 @@ mod tests {
                     id: job_id.to_string(),
                     ..self.job.clone()
                 },
-                account_id: self.account_id.clone(),
-                account_name: self.account_name.clone(),
-                region: self.region.clone(),
-                found_in_other_account: self.found_in_other_account,
-            })
-        }
-
-        async fn describe_job(
-            &self,
-            _account_id: Option<&str>,
-            job_id: &str,
-            _virtual_cluster_id: &str,
-        ) -> AppResult<JobRef> {
-            self.calls().described.push(job_id.to_string());
-            Ok(JobRef {
-                id: job_id.to_string(),
-                ..self.job.clone()
+                scope: JobScope {
+                    account_id: "acct-1".into(),
+                    region: "us-east-1".into(),
+                },
             })
         }
 
         async fn list_s3_objects(
             &self,
-            _account_id: Option<&str>,
+            _scope: &JobScope,
             bucket: &str,
             prefix: &str,
         ) -> AppResult<Vec<LogObject>> {
@@ -1011,7 +1101,7 @@ mod tests {
 
         async fn get_s3_object(
             &self,
-            _account_id: Option<&str>,
+            _scope: &JobScope,
             _bucket: &str,
             key: &str,
         ) -> AppResult<String> {
@@ -1026,8 +1116,8 @@ mod tests {
 
         async fn get_logs(
             &self,
-            _account_id: Option<&str>,
-            _job_id: &str,
+            _scope: &JobScope,
+            _selection: &LogSelection<'_>,
             log_group_name: &str,
             stream_name_prefix: &str,
             _limit: i32,
@@ -1047,8 +1137,6 @@ mod tests {
     fn args(job_id: &str) -> AnalyzeJobFailureArgs {
         AnalyzeJobFailureArgs {
             job_id: job_id.to_string(),
-            virtual_cluster_id: None,
-            account_id: None,
             log_type: None,
             stream: None,
         }
@@ -1056,24 +1144,20 @@ mod tests {
 
     /// Parse the report back out of its JSON so assertions read like the TS ones.
     fn parse(report: &AnalyzeJobFailureReport) -> serde_json::Value {
-        serde_json::from_str(&report.to_json_text()).expect("report is valid JSON")
+        serde_json::to_value(report).expect("report is valid JSON")
     }
 
     #[tokio::test]
-    async fn locates_a_job_across_accounts_when_no_cluster_is_given() {
-        let mut fake = Fake::new(failed_job("job-00000abc"));
-        fake.account_id = Some("acct-2".to_string());
-        fake.account_name = Some("My Second Account".to_string());
-        fake.region = Some("us-west-2".to_string());
-        fake.found_in_other_account = true;
-
+    async fn keeps_account_metadata_out_of_the_report() {
+        let fake = Fake::new(failed_job("job-00000abc"));
         let report = run(&fake, &args("job-00000abc")).await.expect("report");
         let json = parse(&report);
 
         assert!(fake.calls().found_ids.contains(&"job-00000abc".to_string()));
-        assert_eq!(json["foundInOtherAccount"], true);
+        assert_eq!(fake.calls().lookups, [JobLookup::Diagnosis]);
+        assert!(json.get("foundInOtherAccount").is_none());
         assert_eq!(json["job"]["id"], "job-00000abc");
-        assert_eq!(json["account"]["name"], "My Second Account");
+        assert!(json.get("account").is_none());
     }
 
     #[tokio::test]
@@ -1106,6 +1190,217 @@ mod tests {
             "no S3 listing for a completed job"
         );
         assert!(calls.cloud_watch.is_empty(), "no CloudWatch fetch either");
+    }
+
+    #[tokio::test]
+    async fn driver_summary_beats_tail_and_excludes_executor_and_private_context() {
+        let mut job = failed_job("job-etl");
+        job.log_destinations = s3_only_destinations(&job);
+        job.driver = Some(
+            serde_json::json!({"type":"sparkSubmit","entryPoint":"s3://my-log-bucket/jobs/etl.jar",
+            "entryPointArguments":["--names=a,b__c","--password","private-value"],
+            "sparkSubmitParameters":"--conf spark.executor.instances=2 --conf spark.hadoop.fs.s3a.secret.key=private-value"}),
+        );
+        job.application = Some(
+            serde_json::json!([{"classification":"spark-defaults","properties":{"spark.sql.session.timeZone":"Asia/Shanghai","password":"private-value"}}]),
+        );
+        let mut fake = Fake::new(job);
+        fake.s3_objects = ["executor-stderr", "driver-stderr", "driver-stdout"]
+            .into_iter()
+            .map(|name| LogObject {
+                s3_key: format!("path/vc-1/jobs/job-etl/{name}"),
+                log_type: name.split('-').next().unwrap().to_owned(),
+            })
+            .collect();
+        fake.s3_contents = vec![
+            ("driver-stderr".into(),"Caused by: java.lang.reflect.InvocationTargetException\nCaused by: com.example.etl.Exception$JobDependenciesError: vc-1".into()),
+            ("driver-stdout".into(),format!("Total jobs: 2, success: 1, failed: 1, skipped: 0\nDetails:\njob name: a SUCCESS x 4\njob name: b__c FAILURE x 1, job id: 529779\n{}","more\n".repeat(350)))
+        ];
+        let result = parse(&run(&fake, &args("job-etl")).await.unwrap());
+        let wire = result.to_string();
+        for secret in ["my-log-bucket", "private-value", "vc-1", "acct-1"] {
+            assert!(!wire.contains(secret), "{wire}");
+        }
+        assert!(wire.contains("java.lang.reflect.InvocationTargetException"));
+        assert!(wire.contains("com.example.etl.Exception$JobDependenciesError"));
+        assert_eq!(result["etlSummary"]["jobs"][1]["businessJobId"], "529779");
+        assert_eq!(result["sparkSubmitJobDriver"]["executionOrder"][1], "b__c");
+        assert_eq!(
+            result["applicationConfiguration"][0]["properties"]["spark.sql.session.timeZone"],
+            "Asia/Shanghai"
+        );
+        assert_eq!(fake.calls().read_keys.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn log_pages_prioritize_driver_and_do_not_expose_other_prefixes() {
+        use super::super::read_only::*;
+        let mut job = failed_job("job-large");
+        job.log_destinations = s3_only_destinations(&job);
+        let mut source = Fake::new(job);
+        for n in 0..500 {
+            source.s3_objects.push(LogObject {
+                s3_key: format!("path/vc-1/jobs/job-large/executor-{n}/stderr"),
+                log_type: "executor".into(),
+            });
+        }
+        for name in ["job-other", "job-large"] {
+            source.s3_objects.push(LogObject {
+                s3_key: format!("path/vc-1/jobs/{name}/driver/stderr"),
+                log_type: "driver".into(),
+            });
+        }
+        let mut req = ListJobLogObjectsArgs {
+            job_id: "job-large".into(),
+            offset: None,
+        };
+        let first = list_job_log_objects(&source, &req).await.unwrap();
+        assert_eq!(first.objects[0].log_type, "driver");
+        assert_eq!(first.next_offset, Some(256));
+        req.offset = first.next_offset;
+        let second = list_job_log_objects(&source, &req).await.unwrap();
+        assert_eq!(second.next_offset, None);
+        let all = first
+            .objects
+            .iter()
+            .chain(&second.objects)
+            .map(|o| &o.log_id)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(all.len(), 501);
+    }
+
+    #[tokio::test]
+    async fn focused_stderr_summary_skips_stdout_and_log_ids_are_job_scoped() {
+        use super::super::read_only::*;
+        let mut job = failed_job("job-etl");
+        job.log_destinations = s3_only_destinations(&job);
+        let mut fake = Fake::new(job);
+        for stream in ["stderr", "stdout"] {
+            fake.s3_objects.push(LogObject {
+                s3_key: format!("path/vc-1/jobs/job-etl/driver-{stream}"),
+                log_type: "driver".into(),
+            });
+        }
+        fake.s3_contents.push((
+            "stderr".into(),
+            concat!(
+                "26/12/18 23:15:29 INFO TaskSetManager: Starting task\n",
+                "26/12/18 23:15:30 INFO ETLLogger: -- stepId=201\n",
+                "Total jobs: 1, success: 0, failed: 1, skipped: 0\n",
+                "job name: my__job FAILURE x 2, job id: 529779\n",
+                "error: vc-1\n"
+            )
+            .into(),
+        ));
+        let report = parse(&run(&fake, &args("job-etl")).await.unwrap());
+        assert_eq!(report["etlSummary"]["jobs"][0]["runs"], 2);
+        assert_eq!(fake.calls().read_keys.len(), 1);
+        let list = list_job_log_objects(
+            &fake,
+            &ListJobLogObjectsArgs {
+                job_id: "job-etl".into(),
+                offset: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!serde_json::to_string(&list).unwrap().contains("vc-1"));
+        let mut request = GetJobLogTextArgs {
+            job_id: "job-etl".into(),
+            log_id: list.objects[0].log_id.clone(),
+            keyword: Some("my__job".into()),
+            include_noise: None,
+            tail_lines: None,
+        };
+        let log = get_job_log_text(&fake, &request).await.unwrap();
+        assert!(log.text.contains("stepId=201"));
+        assert!(!log.text.contains("vc-1"));
+        assert!(!log.text.contains("Starting task"));
+        request.log_id = "invalid".into();
+        assert!(get_job_log_text(&fake, &request).await.is_err());
+        assert_eq!(fake.calls().read_keys.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn missing_failure_detail_triggers_wrapped_stdout_but_not_unneeded_cloudwatch() {
+        let mut job = failed_job("job-etl");
+        job.log_destinations = s3_only_destinations(&job);
+        job.release_label = Some("emr-7.13.0-java8-20260410".into());
+        let mut source = Fake::new(job);
+        for stream in ["stderr", "stdout"] {
+            source.s3_objects.push(LogObject {
+                log_type: "driver".into(),
+                s3_key: format!(
+                    "stderr-archive/vc-1/jobs/job-etl/containers/spark-driver/{stream}.gz"
+                ),
+            });
+        }
+        let header = "Total jobs: 1, success: 0, failed: 1, skipped: 0";
+        let summary =
+            format!("{header}\nDetails:\njob name: task__daily FAILURE x 1, job id: 529779");
+        source.s3_contents = vec![
+            ("/stderr.gz".into(), header.into()),
+            (
+                "/stdout.gz".into(),
+                serde_json::json!({"log":summary}).to_string(),
+            ),
+        ];
+        let report = parse(&run(&source, &args("job-etl")).await.unwrap());
+        assert_eq!(report["job"]["releaseLabel"], "emr-7.13.0-java8-20260410");
+        assert_eq!(report["etlSummary"]["jobs"][0]["name"], "task__daily");
+        let summary = report["summary"].as_str().unwrap();
+        assert!(summary.contains("ETLLogger FAILURE: task__daily"));
+        assert!(!summary.contains("No structured error evidence"));
+        assert_eq!(
+            report["monitoringConfiguration"]["cloudWatch"]["status"],
+            "notQueried"
+        );
+        assert_eq!(source.calls().read_keys.len(), 2);
+        assert!(source.calls().cloud_watch.is_empty());
+    }
+
+    #[tokio::test]
+    async fn cloudwatch_uses_the_pod_path_and_respects_explicit_stream() {
+        let mut source = Fake::new(failed_job("job-test"));
+        for (pod, stream, text) in [
+            ("spark-test-exec-1", "stderr", "ERROR unrelated executor"),
+            ("spark-test-driver", "stderr", "ERROR skip this stream"),
+            (
+                "spark-test-driver",
+                "stdout",
+                "Total jobs: 1, success: 0, failed: 1, skipped: 0\njob name: my__job FAILURE x 1",
+            ),
+        ] {
+            source.cloud_watch_events.push(LogEvent {
+                message: serde_json::json!({"log":text}).to_string(),
+                stream_name: format!(
+                    "exec-driver/vc-1/jobs/job-test/containers/spark/{pod}/{stream}"
+                ),
+            });
+        }
+        let mut input = args("job-test");
+        input.stream = Some("stdout".to_owned());
+        let report = parse(&run(&source, &input).await.unwrap());
+        assert_eq!(report["etlSummary"]["jobs"][0]["name"], "my__job");
+        assert!(!report.to_string().contains("unrelated executor"));
+        assert!(!report.to_string().contains("skip this stream"));
+    }
+
+    #[tokio::test]
+    async fn state_details_are_evidence_even_when_no_driver_log_is_available() {
+        let mut job = failed_job("job-etl");
+        job.state_details =
+            Some("Caused by: com.example.etl.Exception$JobDependenciesError: vc-1".into());
+        let source = Fake::new(job);
+        let report = parse(&run(&source, &args("job-etl")).await.unwrap());
+        assert_eq!(
+            report["job"]["candidateCauses"][0]["cause"],
+            "ETL job dependency check failed"
+        );
+        assert_eq!(report["evidence"]["logSource"], "none");
+        assert_eq!(report["meta"]["totalLogLines"], 0);
+        assert!(report.get("etlSummary").is_none());
+        assert!(!report.to_string().contains("vc-1"));
     }
 
     #[tokio::test]
@@ -1414,7 +1709,7 @@ mod tests {
 
         let calls = fake.calls();
         assert!(calls.found_ids.is_empty(), "no search for a malformed id");
-        assert!(calls.described.is_empty());
+        assert!(calls.lookups.is_empty());
         assert!(calls.listed_s3.is_empty());
         assert!(calls.cloud_watch.is_empty());
         drop(calls);

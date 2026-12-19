@@ -8,9 +8,10 @@
 
 use serde::Serialize;
 
+use super::analyze_job_failure::{
+    FoundJob, JobDataSource, JobLookup, JobReport, JobScope, LogObject,
+};
 use crate::error::AppResult;
-use crate::mcp::sanitize;
-use crate::mcp::tools::analyze_job_failure::{JobDataSource, LogObject};
 
 /// Account shape exposed to the LLM.
 ///
@@ -68,113 +69,29 @@ pub struct FindJobArgs {
     pub job_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct FindJobResult {
-    pub id: String,
-    pub name: Option<String>,
-    pub state: String,
-    pub virtual_cluster_id: String,
-    pub created_at: Option<String>,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
-    pub failure_reason: Option<String>,
-    pub state_details: Option<String>,
-    pub release_label: Option<String>,
-    pub account_id: Option<String>,
-    pub account_name: Option<String>,
-    pub region: Option<String>,
-    /// True when the job lives in an account that is not the app's active one.
-    pub found_in_other_account: bool,
-    /// Where the job's logs live, when the job declares a monitoring config.
-    pub log_destinations: LogDestinationsResult,
-    /// Populated when the job could not be located.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum FindJobResult {
+    Found(Box<JobReport>),
+    Missing { error: String },
 }
 
-#[derive(Debug, Clone, Default, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct LogDestinationsResult {
-    pub s3_bucket: Option<String>,
-    pub s3_prefix: Option<String>,
-    pub cloud_watch_log_group: Option<String>,
-    pub cloud_watch_stream_prefix: Option<String>,
-}
-
-impl FindJobResult {
-    /// An error projection, so the tool never has to fail hard on the wire —
-    /// the calling model gets a structured "not found" instead of a transport
-    /// error, and the audit row records what happened.
-    pub fn not_found(message: &str) -> Self {
-        Self {
-            id: String::new(),
-            name: None,
-            state: String::new(),
-            virtual_cluster_id: String::new(),
-            created_at: None,
-            started_at: None,
-            finished_at: None,
-            failure_reason: None,
-            state_details: None,
-            release_label: None,
-            account_id: None,
-            account_name: None,
-            region: None,
-            found_in_other_account: false,
-            log_destinations: LogDestinationsResult::default(),
-            error: Some(message.to_string()),
-        }
+async fn resolve<S: JobDataSource>(source: &S, id: &str, lookup: JobLookup) -> AppResult<FoundJob> {
+    use crate::mcp::job_id;
+    if !job_id::is_likely_emr_job_run_id(id) {
+        return Err(crate::error::AppError::validation(
+            job_id::describe_invalid_job_id(id),
+        ));
     }
+    source.find_job(&job_id::normalize(id), lookup).await
 }
 
 pub async fn find_job<S: JobDataSource>(
     source: &S,
     args: &FindJobArgs,
 ) -> AppResult<FindJobResult> {
-    use crate::mcp::job_id;
-
-    if !job_id::is_likely_emr_job_run_id(&args.job_id) {
-        return Err(crate::error::AppError::validation(
-            job_id::describe_invalid_job_id(&args.job_id),
-        ));
-    }
-    let normalized = job_id::normalize(&args.job_id);
-    let found = source.find_job(&normalized).await?;
-    let job = found.job;
-
-    let destinations = job.log_destinations;
-
-    Ok(FindJobResult {
-        id: job.id,
-        name: job.name,
-        state: job.state,
-        virtual_cluster_id: job.virtual_cluster_id,
-        created_at: job.created_at,
-        started_at: job.started_at,
-        finished_at: job.finished_at,
-        // Failure text can quote log content, so it is sanitized like any log.
-        failure_reason: job.failure_reason.as_deref().map(sanitize::sanitize),
-        state_details: job.state_details.as_deref().map(sanitize::sanitize),
-        release_label: job.release_label,
-        account_id: found.account_id,
-        account_name: found.account_name,
-        region: found.region,
-        found_in_other_account: found.found_in_other_account,
-        log_destinations: LogDestinationsResult {
-            s3_bucket: destinations.s3.as_ref().map(|d| d.bucket.clone()),
-            s3_prefix: destinations.s3.as_ref().map(|d| d.prefix.clone()),
-            cloud_watch_log_group: destinations
-                .cloud_watch
-                .as_ref()
-                .map(|d| d.log_group_name.clone()),
-            cloud_watch_stream_prefix: destinations
-                .cloud_watch
-                .as_ref()
-                .and_then(|d| d.stream_name_prefix.clone()),
-        },
-        error: None,
-    })
+    let found = resolve(source, &args.job_id, JobLookup::Summary).await?;
+    Ok(FindJobResult::Found(Box::new(JobReport::from(&found.job))))
 }
 
 // --- list_job_log_objects -------------------------------------------------
@@ -184,13 +101,16 @@ pub async fn find_job<S: JobDataSource>(
 pub struct ListJobLogObjectsArgs {
     /// Complete EMR job run ID.
     pub job_id: String,
+    /// Pass nextOffset from the previous response for additional objects.
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobLogObject {
-    /// S3 key, to pass back to `get_job_log_text`.
-    pub s3_key: String,
+    pub log_id: String,
+    pub stream: &'static str,
     /// "controller" | "driver" | "executor", or "sparkLog" when unclassified.
     pub log_type: String,
 }
@@ -199,33 +119,31 @@ pub struct JobLogObject {
 #[serde(rename_all = "camelCase")]
 pub struct ListJobLogObjectsResult {
     pub job_id: String,
-    pub bucket: Option<String>,
     pub objects: Vec<JobLogObject>,
-    /// Set when the job has no S3 log archive — read CloudWatch instead, using
-    /// the log group from `find_job`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+// Resolve opaque references against a fresh scoped listing on each read.
+fn log_id(scope: &JobScope, bucket: &str, key: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    (&scope.account_id, &scope.region, bucket, key).hash(&mut hasher);
+    format!("log_{:016x}", hasher.finish())
 }
 
 pub async fn list_job_log_objects<S: JobDataSource>(
     source: &S,
     args: &ListJobLogObjectsArgs,
 ) -> AppResult<ListJobLogObjectsResult> {
-    let found = find_job(
-        source,
-        &FindJobArgs {
-            job_id: args.job_id.clone(),
-        },
-    )
-    .await?;
-
-    let (Some(bucket), Some(prefix)) = (
-        found.log_destinations.s3_bucket.clone(),
-        found.log_destinations.s3_prefix.clone(),
-    ) else {
+    let found = resolve(source, &args.job_id, JobLookup::Logs).await?;
+    let Some(s3) = found.job.log_destinations.s3 else {
         return Ok(ListJobLogObjectsResult {
-            job_id: found.id,
-            bucket: None,
+            job_id: found.job.id,
             objects: Vec::new(),
+            next_offset: None,
             note: Some(
                 "This job has no S3 log archive. Use analyze_job_failure, which also reads CloudWatch."
                     .to_string(),
@@ -233,17 +151,29 @@ pub async fn list_job_log_objects<S: JobDataSource>(
         });
     };
 
-    let objects = source
-        .list_s3_objects(found.account_id.as_deref(), &bucket, &prefix)
+    // Keep the model response valid JSON even for thousands of executors.
+    // Within each tier the data source already lists recent objects first.
+    const PAGE_SIZE: usize = 256;
+    let mut objects = source
+        .list_s3_objects(&found.scope, &s3.bucket, &s3.prefix)
         .await?;
-
+    objects.retain(|object| object.s3_key.starts_with(&s3.prefix));
+    objects.sort_by_key(|object| match object.log_type.as_str() {
+        "driver" => 0,
+        "controller" => 1,
+        "executor" => 2,
+        _ => 3,
+    });
+    let start = args.offset.unwrap_or_default().min(objects.len());
+    let end = (start + PAGE_SIZE).min(objects.len());
     Ok(ListJobLogObjectsResult {
-        job_id: found.id,
-        bucket: Some(bucket),
+        job_id: found.job.id,
+        next_offset: (end < objects.len()).then_some(end),
         objects: objects
-            .into_iter()
+            .drain(start..end)
             .map(|object: LogObject| JobLogObject {
-                s3_key: object.s3_key,
+                log_id: log_id(&found.scope, &s3.bucket, &object.s3_key),
+                stream: object.stream(),
                 log_type: object.log_type,
             })
             .collect(),
@@ -263,8 +193,11 @@ const MAX_LOG_TAIL_LINES: usize = 2000;
 pub struct GetJobLogTextArgs {
     /// Complete EMR job run ID (used to locate the account).
     pub job_id: String,
-    /// S3 key from `list_job_log_objects`.
-    pub s3_key: String,
+    /// Opaque ID from list_job_log_objects.
+    pub log_id: String,
+    /// Return the last literal match with surrounding focused lines.
+    #[serde(default)]
+    pub keyword: Option<String>,
     /// How many trailing lines to return (default 500, max 2000).
     #[serde(default)]
     pub tail_lines: Option<usize>,
@@ -276,7 +209,7 @@ pub struct GetJobLogTextArgs {
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GetJobLogTextResult {
-    pub s3_key: String,
+    pub log_id: String,
     /// Sanitized log text — the trailing `tailLines` lines.
     pub text: String,
     pub returned_lines: usize,
@@ -292,34 +225,30 @@ pub async fn get_job_log_text<S: JobDataSource>(
     source: &S,
     args: &GetJobLogTextArgs,
 ) -> AppResult<GetJobLogTextResult> {
-    let found = find_job(
-        source,
-        &FindJobArgs {
-            job_id: args.job_id.clone(),
-        },
-    )
-    .await?;
-    let bucket = found.log_destinations.s3_bucket.clone().ok_or_else(|| {
-        crate::error::AppError::validation(
-            "This job has no S3 log archive; there is no object to read.",
-        )
-    })?;
-
-    // Only keys under the job's own log prefix are readable, so a caller cannot
-    // turn this tool into an arbitrary S3 reader.
-    let prefix = found.log_destinations.s3_prefix.clone().unwrap_or_default();
-    if !prefix.is_empty() && !args.s3_key.starts_with(&prefix) {
-        return Err(crate::error::AppError::validation(format!(
-            "The key {} is outside this job's log prefix. Call list_job_log_objects first and pass one of the keys it returns.",
-            args.s3_key
-        )));
-    }
-
+    let found = resolve(source, &args.job_id, JobLookup::Logs).await?;
+    let s3 = found
+        .job
+        .log_destinations
+        .s3
+        .filter(|s| !s.prefix.is_empty())
+        .ok_or_else(|| crate::error::AppError::validation("This job has no S3 log archive."))?;
+    let object = source
+        .list_s3_objects(&found.scope, &s3.bucket, &s3.prefix)
+        .await?
+        .into_iter()
+        .find(|o| {
+            o.s3_key.starts_with(&s3.prefix)
+                && log_id(&found.scope, &s3.bucket, &o.s3_key) == args.log_id
+        })
+        .ok_or_else(|| {
+            crate::error::AppError::validation("Unknown logId for this job. List its logs again.")
+        })?;
     let raw = source
-        .get_s3_object(found.account_id.as_deref(), &bucket, &args.s3_key)
+        .get_s3_object(&found.scope, &s3.bucket, &object.s3_key)
         .await?;
 
-    let total_lines = raw.split('\n').count();
+    let raw = super::analyze_job_failure::normalize_log(raw);
+    let total_lines = raw.lines().count();
     let (text, noise_filtered_lines) = if args.include_noise.unwrap_or(false) {
         (raw, 0)
     } else {
@@ -335,16 +264,34 @@ pub async fn get_job_log_text<S: JobDataSource>(
         .tail_lines
         .unwrap_or(DEFAULT_LOG_TAIL_LINES)
         .min(MAX_LOG_TAIL_LINES);
-    let start = lines.len().saturating_sub(tail);
-    let returned = &lines[start..];
-
+    let (start, end) = if let Some(keyword) = args
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        match lines.iter().rposition(|line| line.contains(keyword)) {
+            Some(i) => (i.saturating_sub(30), lines.len().min(i + 16)),
+            None => (0, 0),
+        }
+    } else {
+        (lines.len().saturating_sub(tail), lines.len())
+    };
+    let mut truncated =
+        start > 0 || end < lines.len() || text.contains("[earlier log lines omitted]");
+    let text = super::etl::clean_tail(
+        &lines[start..end].join("\n"),
+        &found.job.virtual_cluster_id,
+        24_000,
+        &mut truncated,
+    );
     Ok(GetJobLogTextResult {
-        s3_key: args.s3_key.clone(),
-        text: sanitize::sanitize(&returned.join("\n")),
-        returned_lines: returned.len(),
+        log_id: args.log_id.clone(),
+        returned_lines: text.lines().count(),
+        text,
         total_lines,
         noise_filtered_lines,
-        truncated: start > 0,
+        truncated,
         error: None,
     })
 }
@@ -354,6 +301,20 @@ mod tests {
     use super::*;
     use crate::models::{AwsAccount, AwsIdentity};
     use chrono::Utc;
+
+    #[test]
+    fn log_ids_cannot_be_reused_across_accounts_or_regions() {
+        let mut scope = JobScope {
+            account_id: "account-a".into(),
+            region: "eu-central-1".into(),
+        };
+        let id = log_id(&scope, "bucket", "log");
+        scope.account_id = "account-b".into();
+        assert_ne!(id, log_id(&scope, "bucket", "log"));
+        scope.account_id = "account-a".into();
+        scope.region = "us-east-1".into();
+        assert_ne!(id, log_id(&scope, "bucket", "log"));
+    }
 
     fn account(name: &str, arn: Option<&str>) -> AwsAccount {
         AwsAccount {

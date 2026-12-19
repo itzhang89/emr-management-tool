@@ -156,6 +156,11 @@ struct NormalizedLogMessage {
     level: String,
 }
 
+/// Use the same message as the log viewer for archived and live log events.
+pub(crate) fn log_event_text(message: &str) -> String {
+    normalize_event_message(message).message
+}
+
 fn normalize_event_message(message: &str) -> NormalizedLogMessage {
     let parse_input = message.trim();
     if parse_input.is_empty() {

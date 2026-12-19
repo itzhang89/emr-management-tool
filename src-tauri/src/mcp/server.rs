@@ -43,6 +43,24 @@ use super::tools::glue_athena;
 use super::tools::read_only as read_only_tools;
 use super::tools::runbooks as runbook_tools;
 
+// The SDK and credential store can include ARNs, account IDs and absolute
+// paths in errors, including ones classified locally as validation failures.
+// Only copy fixed, actionable messages from the diagnosis tools.
+fn diagnosis_error(error: &crate::error::AppError) -> String {
+    match error.message.as_ref() {
+        "Select an AWS account first."
+        | "Job not found in the active AWS account and region."
+        | "AWS account or region changed during diagnosis."
+        | "This job has no S3 log archive."
+        | "Unknown logId for this job. List its logs again."
+        | "Invalid logType or stream." => error.message.to_string(),
+        message if message.starts_with("The job id ") => {
+            "Provide the complete EMR on EKS Job Run ID with at least 16 lowercase letters or digits.".to_owned()
+        }
+        _ => format!("Failed to read job data ({})", error.code),
+    }
+}
+
 /// The tool handler. Holds the app handle so every `#[tool]` can reach AWS via
 /// `AppJobDataSource` (the same paths the desktop UI uses — no bridge).
 pub struct McpTools {
@@ -104,11 +122,26 @@ impl McpTools {
         let outcome = call.await;
         let duration_ms = started.elapsed().as_millis() as i64;
 
-        let error = outcome.as_ref().err().map(|e| e.message.to_string());
-        let value = outcome.unwrap_or_else(|e| on_error(&e.message));
+        let diagnosis = matches!(
+            tool,
+            "analyze_job_failure" | "find_job" | "list_job_log_objects" | "get_job_log_text"
+        );
+        let error = outcome.as_ref().err().map(|e| {
+            if diagnosis {
+                diagnosis_error(e)
+            } else if tool == "propose_rerun_job" {
+                format!("Unable to rerun the job ({}). Check Job History.", e.code)
+            } else {
+                e.message.to_string()
+            }
+        });
+        let value = outcome.unwrap_or_else(|_| on_error(error.as_deref().unwrap_or_default()));
         // Serialized once, so the audit row and the wire response can never
         // disagree about what the caller was given.
-        let result = serde_json::to_value(&value).unwrap_or_default();
+        let mut result = serde_json::to_value(&value).unwrap_or_default();
+        if tool == "analyze_job_failure" {
+            crate::mcp::tools::etl::fit_report(&mut result, 48_000);
+        }
 
         if self.audit_enabled {
             audit::record(
@@ -136,16 +169,8 @@ impl McpTools {
 
 #[tool_router]
 impl McpTools {
-    /// Analyze an EMR on EKS job failure by id. Only jobId is required — the
-    /// job is located automatically across the configured accounts (active
-    /// account first, then others), so no virtual cluster or account must be
-    /// supplied. Returns the job state, pod-level controller evidence (checked
-    /// first — image pull failures, OOMKills and rejected service accounts
-    /// never reach the Spark driver log), and the Spark application error
-    /// evidence. If the jobId is malformed the tool returns error
-    /// "invalidJobId" without searching: ask the user for the complete id
-    /// rather than guessing.
-    /// Returns a `String` JSON text output (rmcp wraps it as text content).
+    /// Start here with the complete Job Run ID. Resolves the active account and region locally.
+    /// Returns live Spark settings, serial ETL outcomes and focused controller and driver evidence.
     #[tool(name = "analyze_job_failure")]
     async fn analyze_job_failure(
         &self,
@@ -155,7 +180,7 @@ impl McpTools {
             "analyze_job_failure",
             &args,
             analyze_job_failure::run(&self.data_source, &args),
-            |message| AnalyzeJobFailureReport::internal_failure(&args.job_id, message),
+            AnalyzeJobFailureReport::unavailable,
         )
         .await
     }
@@ -175,23 +200,22 @@ impl McpTools {
         .await
     }
 
-    /// Locate an EMR job by id across every configured account (active account
-    /// first, local history then AWS). Returns the job summary, which account
-    /// it was found in, and where its logs live (S3 prefix / CloudWatch group).
-    /// Read-only.
+    /// Look up a job summary in the active AWS account and region. Optional for diagnosis.
     #[tool(name = "find_job")]
     async fn find_job(&self, Parameters(args): Parameters<read_only_tools::FindJobArgs>) -> String {
         self.run_tool(
             "find_job",
             &args,
             read_only_tools::find_job(&self.data_source, &args),
-            read_only_tools::FindJobResult::not_found,
+            |message| read_only_tools::FindJobResult::Missing {
+                error: message.into(),
+            },
         )
         .await
     }
 
-    /// List a job's S3 log objects, classified controller / driver / executor.
-    /// Pass one of the returned s3Key values to get_job_log_text. Read-only.
+    /// List a job's S3 log objects, driver first. Continue with offset=nextOffset when needed.
+    /// Pass one of the returned logId values to get_job_log_text. Read-only.
     #[tool(name = "list_job_log_objects")]
     async fn list_job_log_objects(
         &self,
@@ -203,8 +227,8 @@ impl McpTools {
             read_only_tools::list_job_log_objects(&self.data_source, &args),
             |message| read_only_tools::ListJobLogObjectsResult {
                 job_id: args.job_id.clone(),
-                bucket: None,
                 objects: Vec::new(),
+                next_offset: None,
                 note: Some(message.to_string()),
             },
         )
@@ -212,8 +236,8 @@ impl McpTools {
     }
 
     /// Read the sanitized text of one of a job's S3 log objects (from
-    /// list_job_log_objects). Returns the trailing tailLines lines so a huge
-    /// driver log cannot blow up the model's context. Read-only.
+    /// list_job_log_objects). Returns focused lines around the last keyword
+    /// match, or a bounded log tail when keyword is omitted. Read-only.
     #[tool(name = "get_job_log_text")]
     async fn get_job_log_text(
         &self,
@@ -224,7 +248,7 @@ impl McpTools {
             &args,
             read_only_tools::get_job_log_text(&self.data_source, &args),
             |message| read_only_tools::GetJobLogTextResult {
-                s3_key: args.s3_key.clone(),
+                log_id: String::new(),
                 text: String::new(),
                 returned_lines: 0,
                 total_lines: 0,
@@ -565,5 +589,21 @@ mod tests {
 
         client.cancel().await.expect("client shuts down");
         server.await.expect("server task joins");
+    }
+}
+
+#[cfg(test)]
+mod diagnosis_tests {
+    use super::diagnosis_error;
+    use crate::error::AppError;
+
+    #[test]
+    fn aws_errors_keep_actionable_codes_without_local_profile_details() {
+        let error = AppError::validation("AWS account aws-private not found at /opt/local");
+        let result = diagnosis_error(&error);
+        assert!(!result.contains("aws-private"));
+        assert!(!result.contains("/opt/local"));
+        let message = "Job not found in the active AWS account and region.";
+        assert_eq!(diagnosis_error(&AppError::validation(message)), message);
     }
 }

@@ -42,7 +42,14 @@ const MAX_PY_BLOCK_LINES: usize = 80;
 /// How many error lines the tail reports.
 const ERROR_TAIL_LINES: usize = 30;
 
-static STEP_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-- stepId=(\d+)\s*$").unwrap());
+/// The ETL framework writes SQL comments into the driver log. Spark stage,
+/// task and job numbers are unrelated to these step IDs.
+pub(crate) fn step_id(line: &str) -> Option<&str> {
+    static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s*(?:.*\bETLLogger(?:\$\w*)?:\s*)?--\s*stepId\s*=\s*(\d+)\b").unwrap()
+    });
+    MARKER.captures(line)?.get(1).map(|m| m.as_str())
+}
 static CAUSED_BY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^Caused by:\s*(.+)$").unwrap());
 static EXCEPTION_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -100,6 +107,16 @@ const CAUSE_PATTERNS: &[CausePattern] = &[
         cause: "IAM role not authorized",
         confidence: "high",
     },
+    CausePattern {
+        pattern: r"(?i)ErrImagePull|ImagePullBackOff|InvalidImageName",
+        cause: "Container image pull failed",
+        confidence: "high",
+    },
+    CausePattern {
+        pattern: r"(?i)FailedScheduling|Insufficient (cpu|memory)|Unschedulable",
+        cause: "Kubernetes scheduling failed",
+        confidence: "high",
+    },
     // Missing class / jar
     CausePattern {
         pattern: r"(?i)ClassNotFoundException|NoClassDefFoundError|No such file or class",
@@ -110,6 +127,11 @@ const CAUSE_PATTERNS: &[CausePattern] = &[
         pattern: r"(?i)MethodNotFound|NoSuchMethodError",
         cause: "Version mismatch / incompatible API",
         confidence: "medium",
+    },
+    CausePattern {
+        pattern: r"\bJobDependenciesError\b",
+        cause: "ETL job dependency check failed",
+        confidence: "high",
     },
     // Bad SQL / script
     CausePattern {
@@ -218,8 +240,10 @@ pub fn extract_error_sections(simplified_text: &str) -> ExtractedErrorSection {
         let is_stack_frame = STACK_FRAME_RE.is_match(line);
         let is_ellipsis = ELLIPSIS_RE.is_match(line);
 
-        if let Some(captures) = STEP_ID_RE.captures(line) {
-            step_ids.push(captures[1].to_string());
+        if let Some(id) = step_id(line) {
+            if step_ids.last().is_none_or(|last| last != id) {
+                step_ids.push(id.to_owned());
+            }
         }
 
         // Python traceback blocks: start on the header, collect "  File …"
@@ -370,7 +394,7 @@ fn deepest_caused_by(all_errors: &[String], tracebacks: &[String]) -> Option<Str
     None
 }
 
-fn match_causes(lines: &[String]) -> Vec<CandidateCause> {
+pub(super) fn match_causes(lines: &[String]) -> Vec<CandidateCause> {
     let mut matched: Vec<&str> = Vec::new();
     let mut causes: Vec<CandidateCause> = Vec::new();
 
@@ -381,7 +405,7 @@ fn match_causes(lines: &[String]) -> Vec<CandidateCause> {
             }
             if pattern.is_match(line) {
                 matched.push(cause);
-                let evidence: String = line.trim().chars().take(200).collect();
+                let evidence = line.trim().to_owned();
                 causes.push(CandidateCause {
                     cause: (*cause).to_string(),
                     confidence: (*confidence).to_string(),
@@ -531,6 +555,23 @@ mod tests {
     fn detects_disk_space_exhaustion() {
         let result = extract_error_sections("ERROR TaskSchedulerImpl: No space left on device");
         assert!(has_cause(&result, "Disk space exhausted", "high"));
+    }
+
+    #[test]
+    fn distinguishes_dependency_error_and_etl_markers_from_spark_ids() {
+        let analysis = extract_error_sections(concat!(
+            "INFO TaskSetManager: stage 42 task 123\n",
+            "26/12/18 23:15:30 INFO ETLLogger: -- stepId = 103\n",
+            "Caused by: java.lang.reflect.InvocationTargetException\n",
+            "Caused by: com.example.etl.Exception$JobDependenciesError: upstream missing\n",
+            "job name: example FAILURE x 1, job id: 529779"
+        ));
+        assert_eq!(analysis.step_ids, ["103"]);
+        assert!(has_cause(
+            &analysis,
+            "ETL job dependency check failed",
+            "high"
+        ));
     }
 
     #[test]

@@ -257,7 +257,13 @@ pub fn reset_rules() {
 /// Redact sensitive patterns from `text` using the current process-global rules.
 pub fn sanitize(text: &str) -> String {
     let snapshot = current_snapshot();
-    run(&snapshot, text).text
+    run(&snapshot, text, false).text
+}
+
+/// Known dotted identifiers such as EMR releases, JVM classes and S3
+/// filenames are not hostnames. Other built-ins and custom rules still apply.
+pub(crate) fn identifier(text: &str) -> String {
+    run(&current_snapshot(), text, true).text
 }
 
 /// A compiled-default rule set, used when the global mutex is poisoned (a rare
@@ -285,10 +291,10 @@ pub struct RedactOutcome {
 /// Run an explicit rule set over `text`. Used by the batch-test command, which
 /// supplies the panel's local (unsaved) rules so the result matches the preview.
 pub fn sanitize_with_rules(text: &str, rules: &[RedactRule]) -> RedactOutcome {
-    run(&compile_rules(rules), text)
+    run(&compile_rules(rules), text, false)
 }
 
-fn run(set: &RuleSet, text: &str) -> RedactOutcome {
+fn run(set: &RuleSet, text: &str, identifier: bool) -> RedactOutcome {
     if text.is_empty() {
         return RedactOutcome {
             text: text.to_string(),
@@ -304,6 +310,10 @@ fn run(set: &RuleSet, text: &str) -> RedactOutcome {
     for spec in &set.specs {
         let produced;
         match spec {
+            RuleSpec::Builtin {
+                rule: BuiltinRule::Fqdn,
+                ..
+            } if identifier => continue,
             RuleSpec::Builtin {
                 rule,
                 enabled: true,
@@ -358,6 +368,14 @@ fn apply_builtin(builtin: BuiltinRule, text: &str) -> Option<(String, usize)> {
     .filter(|(_, replaced)| *replaced > 0)
 }
 
+// A Java package followed by an exception class is diagnostic evidence.
+fn is_exception_package(suffix: &str) -> bool {
+    static CLASS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^\.[A-Z][\w$]*(Exception|Error)\b|^\.(Exception|Error)\b").unwrap()
+    });
+    CLASS.is_match(suffix)
+}
+
 /// Replace every non-overlapping match of `pattern` with the fixed `token`,
 /// reporting how many were replaced — byte-identical to
 /// `pattern.replace_all(text, token)` at a span level.
@@ -366,6 +384,9 @@ fn mask_pattern_all(text: &str, pattern: &Regex, token: &str) -> Option<(String,
     let mut last = 0usize;
     let mut replaced = 0usize;
     for m in pattern.find_iter(text) {
+        if token == "[HOSTNAME]" && is_exception_package(&text[m.end()..]) {
+            continue;
+        }
         out.push_str(&text[last..m.start()]);
         out.push_str(token);
         last = m.end();

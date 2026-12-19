@@ -19,6 +19,13 @@ static SPARK_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Noise loggers whose INFO lines are hidden.
 const NOISE_LOGGERS: &[&str] = &[
+    "AuditContextUtil",
+    "EMRFSToS3AConfigMapping",
+    "EMRParamSideChannel",
+    "AsyncFileDownloader",
+    "PathOutputCommitterFactory",
+    "CommitOperations",
+    "SubscriptionState",
     "TaskSetManager",
     "DAGScheduler",
     "BlockManagerInfo",
@@ -50,6 +57,7 @@ const NOISE_LOGGERS: &[&str] = &[
 ];
 
 const NOISE_PREFIXES: &[&str] = &[
+    "AbstractS3ACommitter",
     "MapOutputTracker",
     "ResourceProfile",
     "BlockManager",
@@ -68,23 +76,37 @@ fn is_noise_logger(logger: &str) -> bool {
 /// to the model as raw evidence. Applied on top of `filter`'s conservative
 /// keep rules when assembling evidence.rawLogs.
 pub fn is_generic_noise_info(line: &str) -> bool {
-    let generic = LazyLock::<Regex>::new(|| {
-        Regex::new(r"^\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} INFO [^:]+:").unwrap()
-    });
-    generic.is_match(line)
+    static GENERIC: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} INFO [^:]+:").unwrap());
+    GENERIC.is_match(line) && !line.contains("ETLLogger:")
 }
 
 /// Routine per-task INFO chatter that adds nothing for root-cause analysis.
 fn is_routine_info(logger: &str, message: &str) -> bool {
+    let logger = logger.split('$').next().unwrap_or(logger);
+    if logger == "Utils" {
+        return !message.contains("Successfully started service");
+    }
+    if logger == "SQLExecution" {
+        return message.contains("SparkListenerSQLExecutionObfuscatedInfo");
+    }
     if logger == "Executor"
-        && (message.starts_with("Running task") || message.starts_with("Finished task"))
+        && (message.starts_with("Running task")
+            || message.starts_with("Finished task")
+            || message.contains("block locks were not released"))
     {
         return true;
     }
     if logger == "SparkContext"
-        && !["Running Spark version", "Submitted application"]
-            .iter()
-            .any(|keyword| message.contains(keyword))
+        && ![
+            "Running Spark version",
+            "Submitted application",
+            "Successfully stopped",
+            "SparkContext cleaned",
+            "Invoking stop",
+        ]
+        .iter()
+        .any(|keyword| message.contains(keyword))
     {
         return true;
     }

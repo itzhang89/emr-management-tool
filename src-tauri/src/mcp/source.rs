@@ -5,14 +5,18 @@
 //! straight into the same code paths the desktop UI uses, so there is no
 //! cross-process DTO to keep in sync.
 
-use tauri::AppHandle;
+use std::collections::VecDeque;
+use std::io::Write;
 
-use crate::aws::runtime::runtime_for_context;
+use tauri::AppHandle;
+use tokio::io::AsyncReadExt;
+
+use crate::aws::runtime::{runtime_for_context, AwsRuntime};
 use crate::db::repository;
 use crate::error::{AppError, AppResult};
 use crate::mcp::log_destinations;
 use crate::mcp::tools::analyze_job_failure::{
-    FoundJob, JobDataSource, JobRef, LogEvent, LogObject,
+    FoundJob, JobDataSource, JobLookup, JobRef, JobScope, LogEvent, LogObject, LogSelection,
 };
 use crate::models::{AwsAccount, AwsCommandContext, JobLogConfiguration, JobRunSummary};
 
@@ -57,12 +61,6 @@ impl AppJobDataSource {
             .as_ref()
             .ok_or_else(|| AppError::internal("MCP data source has no app handle (test mode)."))
     }
-
-    fn handle(&self) -> AppResult<&AppHandle> {
-        self.app
-            .as_ref()
-            .ok_or_else(|| AppError::internal("MCP data source has no app handle (test mode)."))
-    }
 }
 
 /// Project a job-history row into the shape the tools consume.
@@ -79,6 +77,13 @@ fn job_ref_from_summary(job: &JobRunSummary) -> JobRef {
         failure_reason: describe.and_then(|d| d.failure_reason.clone()),
         state_details: describe.and_then(|d| d.state_details.clone()),
         release_label: describe.and_then(|d| d.release_label.clone()),
+        driver: describe.and_then(|d| d.job_driver.clone()),
+        application: describe.and_then(|d| {
+            d.configuration_overrides
+                .as_ref()?
+                .get("applicationConfiguration")
+                .cloned()
+        }),
         log_destinations: log_destinations::resolve(
             &job.id,
             &job.virtual_cluster_id,
@@ -92,10 +97,10 @@ async fn resolve_cached_job(
     account: &AwsAccount,
     summary: &JobRunSummary,
     fetch_configuration: impl std::future::Future<Output = AppResult<JobLogConfiguration>>,
-) -> JobRef {
+) -> AppResult<JobRef> {
     let mut job = job_ref_from_summary(summary);
     if !job.log_destinations.is_empty() || job.virtual_cluster_id.is_empty() {
-        return job;
+        return Ok(job);
     }
 
     let resolve = |config: &JobLogConfiguration| {
@@ -112,234 +117,176 @@ async fn resolve_cached_job(
     {
         job.log_destinations = resolve(&config);
         if !job.log_destinations.is_empty() {
-            return job;
+            return Ok(job);
         }
     }
 
     // Terminal history rows can lack monitoring settings too. The live lookup
     // bypasses that history and refreshes the separate log configuration cache.
-    match fetch_configuration.await {
-        Ok(config) => job.log_destinations = resolve(&config),
-        Err(error) => crate::diagnostics::append_log_line(
-            "WARN",
-            &format!(
-                "mcp find_job: could not retrieve log configuration for job {} in account {}: {error}",
-                job.id, account.id
-            ),
-        ),
+    job.log_destinations = resolve(&fetch_configuration.await?);
+    Ok(job)
+}
+
+impl JobScope {
+    fn matches(&self, job: &JobRunSummary) -> bool {
+        job.account_id.as_ref() == Some(&self.account_id)
+            && job.region.as_ref() == Some(&self.region)
+            && !job.virtual_cluster_id.is_empty()
     }
-    job
+}
+
+impl AppJobDataSource {
+    async fn runtime(&self, scope: &JobScope) -> AppResult<AwsRuntime> {
+        let runtime = runtime_for_context(
+            self.app()?,
+            AwsCommandContext {
+                account_id: Some(scope.account_id.clone()),
+            },
+        )
+        .await?;
+        if !runtime.account.is_active || runtime.account.region != scope.region {
+            return Err(AppError::validation(
+                "AWS account or region changed during diagnosis.",
+            ));
+        }
+        Ok(runtime)
+    }
 }
 
 impl JobDataSource for AppJobDataSource {
-    /// Locate a job by id across every configured account, active account first.
-    ///
-    /// For each account, use the job history first and fetch missing monitoring
-    /// settings directly from the known cluster. On a history miss, enumerate
-    /// all virtual clusters, including terminated ones, and describe the job.
-    ///
-    /// Account/credential errors are logged and skipped rather than aborting the
-    /// search, so one misconfigured account can't block lookup in the others.
-    async fn find_job(&self, job_id: &str) -> AppResult<FoundJob> {
+    async fn find_job(&self, job_id: &str, lookup: JobLookup) -> AppResult<FoundJob> {
         let pool = repository::pool().await?;
-        let mut accounts = repository::list_aws_accounts(&pool).await?;
-        // Active account first so it is always searched before the others;
-        // the stable sort keeps the remaining accounts in their name order.
-        accounts.sort_by_key(|account| !account.is_active);
-
-        for account in accounts {
-            // 1. Local cache first. Job ids are matched exactly; no prefix
-            //    matching is allowed anywhere.
-            if let Ok(history) = repository::list_job_history(
-                &pool,
-                Some(&account.id),
-                Some(&account.region),
-                None,
-                None,
-                None,
-            )
-            .await
-            {
-                if let Some(job) = history.into_iter().find(|job| job.id == job_id) {
-                    let resolved = resolve_cached_job(&pool, &account, &job, async {
+        let account = repository::active_aws_account(&pool)
+            .await?
+            .ok_or_else(|| AppError::validation("Select an AWS account first."))?;
+        let scope = JobScope {
+            account_id: account.id.clone(),
+            region: account.region.clone(),
+        };
+        let history = repository::get_job_history(&pool, job_id).await?;
+        let cached = history.as_ref().filter(|job| scope.matches(job));
+        if let Some(job) = cached {
+            match lookup {
+                JobLookup::Summary => {
+                    return Ok(FoundJob {
+                        job: job_ref_from_summary(job),
+                        scope,
+                    })
+                }
+                JobLookup::Logs => {
+                    let job = resolve_cached_job(&pool, &account, job, async {
                         crate::commands::emr::fetch_job_log_configuration(
-                            self.handle()?,
+                            self.app()?,
                             &pool,
                             &account.id,
-                            &job.id,
+                            job_id,
                             &job.virtual_cluster_id,
                         )
                         .await
                     })
-                    .await;
-                    return Ok(FoundJob {
-                        job: resolved,
-                        account_id: Some(account.id.clone()),
-                        account_name: Some(account.name.clone()),
-                        region: Some(account.region.clone()),
-                        found_in_other_account: !account.is_active,
-                    });
+                    .await?;
+                    return Ok(FoundJob { job, scope });
                 }
+                JobLookup::Diagnosis => {}
             }
-
-            // 2. Enumerate virtual clusters and probe each one via AWS.
-            let runtime = match runtime_for_context(
-                self.handle()?,
-                AwsCommandContext {
-                    account_id: Some(account.id.clone()),
-                },
+        }
+        let runtime = self.runtime(&scope).await?;
+        let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
+        let clusters = match cached {
+            Some(job) => vec![job.virtual_cluster_id.clone()],
+            None => list_virtual_cluster_ids(&client).await?,
+        };
+        let mut failure = None;
+        for cluster_id in clusters {
+            match crate::commands::emr::fetch_job_for_diagnosis(
+                &client,
+                &pool,
+                &account,
+                job_id,
+                &cluster_id,
             )
             .await
             {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    crate::diagnostics::append_log_line(
-                        "WARN",
-                        &format!(
-                            "mcp find_job: skipping account {} ({}): {error}",
-                            account.name, account.id
-                        ),
-                    );
-                    continue;
+                Ok(mut job) => {
+                    if job.id != job_id
+                        || job.virtual_cluster_id != cluster_id
+                        || !scope.matches(&job)
+                    {
+                        return Err(AppError::validation("Unexpected EMR job identity."));
+                    }
+                    let projected = job_ref_from_summary(&job);
+                    if history.is_none() && !job.created_at.is_empty() {
+                        // Keep only the normal history summary. A live description
+                        // contains roles, tokens and other non-diagnostic details.
+                        job.describe_details = None;
+                        repository::upsert_job_history(&pool, &job).await?;
+                    }
+                    return Ok(FoundJob {
+                        job: projected,
+                        scope,
+                    });
                 }
-            };
-            let client = aws_sdk_emrcontainers::Client::new(&runtime.config);
-            let cluster_ids = match list_virtual_cluster_ids(&client).await {
-                Ok(ids) => ids,
-                Err(error) => {
-                    crate::diagnostics::append_log_line(
-                        "WARN",
-                        &format!(
-                            "mcp find_job: skipping account {} ({}): {error}",
-                            account.name, account.id
-                        ),
-                    );
-                    continue;
-                }
-            };
-
-            for cluster_id in cluster_ids {
-                let Ok(response) = client
-                    .describe_job_run()
-                    .id(job_id)
-                    .virtual_cluster_id(&cluster_id)
-                    .send()
-                    .await
-                else {
-                    continue;
-                };
-                let Some(job_run) = response.job_run() else {
-                    continue;
-                };
-                let job = crate::commands::emr::map_job_run(
-                    job_run,
-                    Some(account.id.clone()),
-                    Some(account.region.clone()),
-                );
-                repository::upsert_job_history(&pool, &job).await?;
-                return Ok(FoundJob {
-                    job: job_ref_from_summary(&job),
-                    account_id: Some(account.id.clone()),
-                    account_name: Some(account.name.clone()),
-                    region: Some(account.region.clone()),
-                    found_in_other_account: !account.is_active,
-                });
+                Err(error) if error.code.as_ref() == "ResourceNotFoundException" => continue,
+                Err(error) => failure = Some(error),
             }
         }
-
-        Err(AppError::validation(format!(
-            "Job {job_id} was not found in any configured account."
-        )))
-    }
-
-    async fn describe_job(
-        &self,
-        account_id: Option<&str>,
-        job_id: &str,
-        virtual_cluster_id: &str,
-    ) -> AppResult<JobRef> {
-        // Delegate to the same command the desktop UI uses: it resolves the job
-        // via AWS when a cluster id is given and falls back to local history.
-        let job = crate::commands::emr::describe_job_run(
-            self.handle()?.clone(),
-            crate::models::JobRunRequest {
-                account_id: account_id.map(ToString::to_string),
-                id: Some(job_id.to_string()),
-                virtual_cluster_id: Some(virtual_cluster_id.to_string()),
-                keyword: None,
-                next_token: None,
-                max_results: None,
-                created_after_days: None,
-                history_filter: None,
-            },
-        )
-        .await?;
-        Ok(job_ref_from_summary(&job))
+        Err(failure.unwrap_or_else(|| {
+            AppError::validation("Job not found in the active AWS account and region.")
+        }))
     }
 
     async fn list_s3_objects(
         &self,
-        account_id: Option<&str>,
+        scope: &JobScope,
         bucket: &str,
         prefix: &str,
     ) -> AppResult<Vec<LogObject>> {
-        let runtime = runtime_for_context(
-            self.handle()?,
-            AwsCommandContext {
-                account_id: account_id.map(ToString::to_string),
-            },
-        )
-        .await?;
-        let client = aws_sdk_s3::Client::new(&runtime.config);
+        let runtime = self.runtime(scope).await?;
+        let client = crate::aws::s3_client::client_for_bucket(&runtime, bucket).await?;
 
-        let response = client
+        let mut pages = client
             .list_objects_v2()
             .bucket(bucket)
             .prefix(prefix)
-            .send()
-            .await
-            .map_err(|error| AppError::aws_sdk("s3", error))?;
-
+            .into_paginator()
+            .send();
         // Classify each object the same way the desktop Logs page does, so the
         // tool can tell controller (control-logs/…) from driver/executor pods.
         let job_id = crate::emr_log_path::job_id_from_prefix(prefix).unwrap_or_default();
         let mut objects = Vec::new();
-        for object in response.contents() {
-            let key = object.key().unwrap_or_default();
-            if key.is_empty() || key.ends_with('/') {
-                continue;
+        while let Some(page) = pages.next().await {
+            let response = page.map_err(|error| AppError::aws_sdk("s3", error))?;
+            for object in response.contents() {
+                let key = object.key().unwrap_or_default();
+                if key.is_empty() || key.ends_with('/') {
+                    continue;
+                }
+                if object.size() == Some(0) {
+                    continue;
+                }
+                let normalized_key = key.strip_suffix(".gz").unwrap_or(key);
+                let log_type = crate::emr_log_path::parse_emr_log_path(normalized_key, &job_id)
+                    .map(|parsed| parsed.log_type)
+                    // Objects outside the pod-log subtrees (e.g. job-metadata.log)
+                    // have no pod identity; keep them listed but unclassified.
+                    .unwrap_or_else(|| "sparkLog".to_string());
+                objects.push((
+                    object.last_modified().cloned(),
+                    LogObject {
+                        s3_key: key.to_string(),
+                        log_type,
+                    },
+                ));
             }
-            if object.size() == Some(0) {
-                continue;
-            }
-            let normalized_key = key.strip_suffix(".gz").unwrap_or(key);
-            let log_type = crate::emr_log_path::parse_emr_log_path(normalized_key, &job_id)
-                .map(|parsed| parsed.log_type)
-                // Objects outside the pod-log subtrees (e.g. job-metadata.log)
-                // have no pod identity; keep them listed but unclassified.
-                .unwrap_or_else(|| "sparkLog".to_string());
-            objects.push(LogObject {
-                s3_key: key.to_string(),
-                log_type,
-            });
         }
-        Ok(objects)
+        // Rotation suffixes are not necessarily lexicographic timestamps.
+        objects.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+        Ok(objects.into_iter().map(|(_, object)| object).collect())
     }
 
-    async fn get_s3_object(
-        &self,
-        account_id: Option<&str>,
-        bucket: &str,
-        key: &str,
-    ) -> AppResult<String> {
-        let runtime = runtime_for_context(
-            self.handle()?,
-            AwsCommandContext {
-                account_id: account_id.map(ToString::to_string),
-            },
-        )
-        .await?;
-        let client = aws_sdk_s3::Client::new(&runtime.config);
+    async fn get_s3_object(&self, scope: &JobScope, bucket: &str, key: &str) -> AppResult<String> {
+        let runtime = self.runtime(scope).await?;
+        let client = crate::aws::s3_client::client_for_bucket(&runtime, bucket).await?;
 
         let response = client
             .get_object()
@@ -348,35 +295,22 @@ impl JobDataSource for AppJobDataSource {
             .send()
             .await
             .map_err(|error| AppError::aws_sdk("s3", error))?;
-        let bytes = response
-            .body
-            .collect()
-            .await
-            .map_err(|error| AppError::internal(format!("Failed to read S3 object: {error}")))?
-            .into_bytes();
-
-        decode_s3_text_object(key, bytes.as_ref())
+        decode_s3_text_object(key, response.body).await
     }
 
     async fn get_logs(
         &self,
-        account_id: Option<&str>,
-        job_id: &str,
+        scope: &JobScope,
+        selection: &LogSelection<'_>,
         log_group_name: &str,
         stream_name_prefix: &str,
         limit: i32,
     ) -> AppResult<Vec<LogEvent>> {
-        let runtime = runtime_for_context(
-            self.handle()?,
-            AwsCommandContext {
-                account_id: account_id.map(ToString::to_string),
-            },
-        )
-        .await?;
+        let runtime = self.runtime(scope).await?;
         let client = aws_sdk_cloudwatchlogs::Client::new(&runtime.config);
 
         let log_group = if log_group_name.is_empty() {
-            format!("/aws/emr-containers/jobs/{job_id}")
+            format!("/aws/emr-containers/jobs/{}", selection.job_id)
         } else {
             log_group_name.to_string()
         };
@@ -385,26 +319,84 @@ impl JobDataSource for AppJobDataSource {
             .filter_log_events()
             .log_group_name(&log_group)
             .limit(limit);
-        if !stream_name_prefix.is_empty() {
-            operation = operation.log_stream_name_prefix(stream_name_prefix);
+        if stream_name_prefix.is_empty() {
+            return Err(AppError::validation("Missing job log stream prefix."));
         }
+        // FilterLogEvents accepts stream names or a prefix, never both.
+        // Listing may not be permitted for an otherwise readable log group.
+        let named = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            selected_streams(&client, &log_group, stream_name_prefix, selection),
+        )
+        .await
+        .ok()
+        .flatten();
+        operation = match named {
+            Some(names) if names.is_empty() => return Ok(Vec::new()),
+            Some(names) => operation.set_log_stream_names(Some(names)),
+            None => operation.log_stream_name_prefix(stream_name_prefix),
+        };
 
-        let response = operation
-            .send()
-            .await
-            .map_err(|error| AppError::aws_sdk("cloudwatchlogs", error))?;
-
-        Ok(response
-            .events()
-            .iter()
-            .filter_map(|event| {
-                Some(LogEvent {
-                    message: event.message()?.to_string(),
-                    stream_name: event.log_stream_name().unwrap_or_default().to_string(),
-                })
-            })
-            .collect())
+        // FilterLogEvents is oldest-first and can return empty intermediate
+        // pages. Keep a bounded tail so the final ETLLogger summary survives.
+        // A noisy executor stream must not displace the final driver summary
+        // or the controller's first indication of an infrastructure error.
+        let mut tails = [EventTail::default(), EventTail::default()];
+        let mut pages = operation.into_paginator().send();
+        while let Some(page) = pages.next().await {
+            let page = page.map_err(|error| AppError::aws_sdk("cloudwatchlogs", error))?;
+            for event in page.events() {
+                let Some(message) = event.message() else {
+                    continue;
+                };
+                let name = event.log_stream_name().unwrap_or_default();
+                if !name.starts_with(stream_name_prefix) {
+                    continue;
+                }
+                let Some(kind) = selection.selected_kind(name) else {
+                    continue;
+                };
+                let controller = kind == "controller";
+                let log = LogEvent {
+                    message: message.to_owned(),
+                    stream_name: name.to_owned(),
+                };
+                tails[usize::from(controller)].push(log, limit as usize);
+            }
+        }
+        Ok(tails.into_iter().flat_map(EventTail::into_events).collect())
     }
+}
+
+async fn selected_streams(
+    client: &aws_sdk_cloudwatchlogs::Client,
+    group: &str,
+    prefix: &str,
+    selection: &LogSelection<'_>,
+) -> Option<Vec<String>> {
+    let mut pages = client
+        .describe_log_streams()
+        .log_group_name(group)
+        .log_stream_name_prefix(prefix)
+        .into_paginator()
+        .send();
+    let mut names = Vec::new();
+    while let Some(page) = pages.next().await {
+        let page = page.ok()?;
+        for name in page
+            .log_streams()
+            .iter()
+            .filter_map(|stream| stream.log_stream_name())
+        {
+            if name.starts_with(prefix) && selection.selected_kind(name).is_some() {
+                names.push(name.to_owned());
+                if names.len() > 100 {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(names)
 }
 
 /// List the ids of all virtual clusters in an account, across every state
@@ -433,7 +425,7 @@ async fn list_virtual_cluster_ids(
         let response = operation
             .send()
             .await
-            .map_err(|error| AppError::aws_for_account_sdk("emr-containers", "unknown", error))?;
+            .map_err(|error| AppError::aws_sdk("emr-containers", error))?;
 
         ids.extend(
             response
@@ -451,28 +443,114 @@ async fn list_virtual_cluster_ids(
     Ok(ids)
 }
 
-/// Decode an S3 object body to text, decompressing gzip when the key ends in
-/// `.gz` or the content carries the gzip magic bytes — EMR on EKS archives
-/// container logs compressed, so the tool would otherwise see binary.
-fn decode_s3_text_object(key: &str, bytes: &[u8]) -> AppResult<String> {
-    let is_gzip = key.ends_with(".gz") || bytes.starts_with(&[0x1f, 0x8b]);
-    if is_gzip {
-        let mut decoder = flate2::read::GzDecoder::new(bytes);
-        let mut content = String::new();
-        std::io::Read::read_to_string(&mut decoder, &mut content).map_err(|error| {
-            AppError::validation(format!("Gzip log object is not valid text: {error}"))
-        })?;
-        return Ok(content);
+// Limit decoded data per object/tier, including compressed log archives.
+const MAX_LOG_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+struct EventTail {
+    truncated: bool,
+    bytes: usize,
+    events: VecDeque<LogEvent>,
+}
+
+impl EventTail {
+    fn push(&mut self, event: LogEvent, limit: usize) {
+        self.bytes += event.message.len();
+        self.events.push_back(event);
+        while self.events.len() > limit || self.bytes > MAX_LOG_BYTES {
+            let Some(first) = self.events.pop_front() else {
+                break;
+            };
+            self.bytes -= first.message.len();
+            self.truncated = true;
+        }
     }
-    Ok(String::from_utf8_lossy(bytes).to_string())
+
+    fn into_events(mut self) -> VecDeque<LogEvent> {
+        if self.truncated {
+            if let Some(first) = self.events.front_mut() {
+                first.message.insert_str(0, "[earlier log lines omitted]\n");
+            }
+        }
+        self.events
+    }
+}
+
+#[derive(Default)]
+struct LogTail {
+    bytes: VecDeque<u8>,
+    truncated: bool,
+}
+
+impl Write for LogTail {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let discard = (self.bytes.len() + buf.len()).saturating_sub(MAX_LOG_BYTES);
+        self.truncated |= discard > 0;
+        self.bytes.drain(..discard.min(self.bytes.len()));
+        self.bytes
+            .extend(&buf[buf.len().saturating_sub(MAX_LOG_BYTES)..]);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl LogTail {
+    fn text(mut self) -> String {
+        let text = String::from_utf8_lossy(self.bytes.make_contiguous());
+        if self.truncated {
+            // The first line may start in the middle of a sensitive value.
+            let whole = text.split_once('\n').map_or("", |(_, rest)| rest);
+            format!("[earlier log lines omitted]\n{whole}")
+        } else {
+            text.into_owned()
+        }
+    }
+}
+
+/// Decode as the SDK streams the body. Never hold the full compressed and
+/// decompressed copies of a long-running driver's log in memory together.
+async fn decode_s3_text_object(
+    key: &str,
+    body: aws_sdk_s3::primitives::ByteStream,
+) -> AppResult<String> {
+    let invalid = |e| AppError::internal(format!("Failed to read S3 log: {e}"));
+    let mut reader = body.into_async_read();
+    let mut prefix = Vec::with_capacity(2);
+    (&mut reader)
+        .take(2)
+        .read_to_end(&mut prefix)
+        .await
+        .map_err(invalid)?;
+    let mut tail = LogTail::default();
+    let mut gzip = (key.ends_with(".gz") || prefix == [0x1f, 0x8b])
+        .then(|| flate2::write::MultiGzDecoder::new(LogTail::default()));
+    let output: &mut (dyn Write + Send) = match &mut gzip {
+        Some(decoder) => decoder,
+        None => &mut tail,
+    };
+    output.write_all(&prefix).map_err(invalid)?;
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf).await.map_err(invalid)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n]).map_err(invalid)?;
+    }
+    if let Some(decoder) = gzip {
+        tail = decoder.finish().map_err(invalid)?;
+    }
+    Ok(tail.text())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn decodes_gzip_and_plain_s3_objects() {
+    #[tokio::test]
+    async fn decodes_gzip_and_plain_s3_objects() {
         use flate2::write::GzEncoder;
         use std::io::Write;
 
@@ -482,18 +560,50 @@ mod tests {
 
         // Suffix-driven and magic-byte-driven detection both decompress.
         assert_eq!(
-            decode_s3_text_object("logs/driver/stderr.gz", &gzipped).unwrap(),
+            decode_s3_text_object("logs/driver/stderr.gz", gzipped.clone().into())
+                .await
+                .unwrap(),
             "ERROR SparkContext: boom"
         );
         assert_eq!(
-            decode_s3_text_object("logs/driver/stderr", &gzipped).unwrap(),
+            decode_s3_text_object("logs/driver/stderr", gzipped.clone().into())
+                .await
+                .unwrap(),
             "ERROR SparkContext: boom"
         );
         // Plain text passes through untouched.
         assert_eq!(
-            decode_s3_text_object("logs/driver/stderr", b"plain line").unwrap(),
+            decode_s3_text_object("logs/driver/stderr", b"plain line".to_vec().into())
+                .await
+                .unwrap(),
             "plain line"
         );
+    }
+
+    #[test]
+    fn cloudwatch_reports_clipped_tails_and_preserves_the_last_event() {
+        let mut tail = EventTail::default();
+        for message in ["old", "middle", "final"] {
+            tail.push(
+                LogEvent {
+                    stream_name: "driver-stderr".into(),
+                    message: message.into(),
+                },
+                2,
+            );
+        }
+        let events = tail.into_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].message, "[earlier log lines omitted]\nmiddle");
+        assert_eq!(events[1].message, "final");
+    }
+
+    #[test]
+    fn oversized_logs_keep_only_whole_recent_lines() {
+        let mut tail = LogTail::default();
+        tail.write_all(&vec![b'x'; MAX_LOG_BYTES]).unwrap();
+        tail.write_all(b"private-fragment\nTotal jobs: 1").unwrap();
+        assert_eq!(tail.text(), "[earlier log lines omitted]\nTotal jobs: 1");
     }
 
     fn job_summary() -> JobRunSummary {
@@ -529,6 +639,23 @@ mod tests {
                 })),
             }),
         }
+    }
+
+    #[test]
+    fn a_cached_job_requires_both_the_active_account_and_region() {
+        let mut job = job_summary();
+        let scope = JobScope {
+            account_id: "acct-1".into(),
+            region: "us-east-1".into(),
+        };
+        assert!(scope.matches(&job));
+        job.account_id = Some("other".into());
+        assert!(!scope.matches(&job));
+        job.account_id = Some("acct-1".into());
+        job.region = Some("us-east-2".into());
+        assert!(!scope.matches(&job));
+        job.region = None;
+        assert!(!scope.matches(&job));
     }
 
     #[test]
@@ -571,7 +698,8 @@ mod tests {
         resolve_cached_job(&pool, &account, &summary, async {
             panic!("a usable history entry should skip the live describe");
         })
-        .await;
+        .await
+        .unwrap();
 
         let summary = JobRunSummary {
             describe_details: None,
@@ -602,7 +730,8 @@ mod tests {
         let job = resolve_cached_job(&pool, &account, &summary, async {
             Ok(configuration.clone())
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(job.state, "FAILED");
         let s3 = job.log_destinations.s3.as_ref().unwrap();
         assert_eq!(s3.bucket, "logs");
@@ -626,7 +755,8 @@ mod tests {
         let cached = resolve_cached_job(&pool, &account, &summary, async {
             panic!("a usable log-cache entry should skip the live describe");
         })
-        .await;
+        .await
+        .unwrap();
         assert_eq!(cached.log_destinations, job.log_destinations);
     }
 }

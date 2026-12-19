@@ -72,13 +72,19 @@ impl ProposeRerunJobResult {
 
 pub async fn match_runbooks(args: &MatchRunbooksArgs) -> AppResult<Vec<MatchedRunbook>> {
     let pool = repository::pool().await?;
-    let account_id = if let Some(id) = args.job_id.as_deref() {
-        repository::get_job_history(&pool, id)
-            .await?
-            .and_then(|job| job.account_id)
-    } else {
-        repository::active_aws_account(&pool).await?.map(|a| a.id)
-    };
+    let active = repository::active_aws_account(&pool).await?;
+    let account_id = active.as_ref().map(|a| a.id.clone());
+    if let Some(id) = &args.job_id {
+        if let Some(job) = repository::get_job_history(&pool, id).await? {
+            if !active.as_ref().is_some_and(|a| {
+                job.account_id.as_ref() == Some(&a.id) && job.region.as_ref() == Some(&a.region)
+            }) {
+                return Err(crate::error::AppError::validation(
+                    "Job is outside the active AWS account or region.",
+                ));
+            }
+        }
+    }
     let mut matches = runbooks::match_runbooks(
         &pool,
         account_id.as_deref(),
@@ -114,6 +120,19 @@ pub async fn propose_rerun_job(
             "Cannot verify the original job account.",
         ));
     };
+    if !repository::active_aws_account(&pool)
+        .await?
+        .is_some_and(|a| {
+            a.id == account_id
+                && history
+                    .as_ref()
+                    .is_some_and(|job| job.region.as_ref() == Some(&a.region))
+        })
+    {
+        return Ok(ProposeRerunJobResult::refused(
+            "Job is outside the active AWS account or region.",
+        ));
+    }
     let matched = runbooks::match_runbooks(
         &pool,
         Some(account_id),
@@ -198,7 +217,10 @@ async fn resolve_rerun_request(
     )
     .await
     .map_err(|error| {
-        format!("Failed to describe job for auto-rerun: {error}. Use Job History → Rerun instead.")
+        format!(
+            "Failed to describe job for auto-rerun ({}). Use Job History → Rerun instead.",
+            error.code
+        )
     })?;
 
     start_request_from_describe(&detailed)
