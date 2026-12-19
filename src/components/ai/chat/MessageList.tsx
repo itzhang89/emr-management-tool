@@ -9,6 +9,7 @@ import {
 import { toolStepFromEvent, toolStepFromStored } from "@/components/ai/chat/ToolCallStep";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { smoothTranscriptWheel } from "./transcriptWheel";
 import type { StreamingTurn } from "@/services/chatStream";
 import { jobAnalysisPrompt } from "@/services/aiAnalyzeJob";
 import type { JobAnalysisContext, ChatAssistant, ChatMessage } from "@/types/domain";
@@ -124,6 +125,16 @@ export function MessageList({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, [sessionId, isLoading, hasContent]);
+
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current;
+    if (!viewport) return;
+    return smoothTranscriptWheel(viewport, () => {
+      if (!following.current) return;
+      following.current = false;
+      setShowLatest(true);
+    });
+  }, [sessionId]);
 
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;

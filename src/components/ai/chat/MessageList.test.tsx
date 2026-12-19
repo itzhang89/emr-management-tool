@@ -180,6 +180,41 @@ describe("MessageList", () => {
     }
   });
 
+  it("smooths discrete WebKit wheel ticks and leaves fractional gestures native", () => {
+    vi.useFakeTimers();
+    try {
+      render(list());
+      const container = transcript();
+      makeScrollable(container);
+      container.scrollTop = 300;
+
+      const wheel = (deltaY: number, wheelDeltaY: number) => {
+        const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+        Object.defineProperty(event, "wheelDeltaY", { value: wheelDeltaY });
+        fireEvent(container, event);
+        return event;
+      };
+
+      expect(wheel(2.5, -8).defaultPrevented).toBe(false);
+      expect(container.scrollTop).toBe(300);
+      expect(wheel(40, -120).defaultPrevented).toBe(true);
+      expect(wheel(40, -120).defaultPrevented).toBe(true);
+      expect(container.scrollTop).toBe(300);
+      act(() => vi.advanceTimersToNextFrame());
+      expect(container.scrollTop).toBeGreaterThan(300);
+      expect(container.scrollTop).toBeLessThan(380);
+      act(() => vi.advanceTimersByTime(150));
+      expect(container.scrollTop).toBe(380);
+
+      wheel(-40, 120);
+      fireEvent.pointerDown(container);
+      act(() => vi.advanceTimersByTime(150));
+      expect(container.scrollTop).toBe(380);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("accepts per-message actions and passes them through", async () => {
     const onCopy = vi.fn();
     const onDelete = vi.fn();
