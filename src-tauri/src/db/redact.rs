@@ -183,19 +183,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn seeds_all_six_built_ins_enabled() {
+    async fn seeds_all_built_ins_enabled() {
         let p = pool().await;
         let rules = list_rules(&p).await.unwrap();
         let builtins: Vec<_> = rules
             .iter()
             .filter(|rule| rule.kind == RedactRuleKind::Builtin)
             .collect();
-        assert_eq!(builtins.len(), 6, "six built-in rules seeded");
+        assert_eq!(builtins.len(), crate::mcp::sanitize::BuiltinRule::ALL.len());
         assert!(builtins.iter().all(|rule| rule.enabled));
     }
 
     #[tokio::test]
-    async fn keep_a_disabled_builtin_disabled_across_reseed() {
+    async fn seeds_new_builtins_without_resetting_existing_rules() {
         let p = pool().await;
         let mut rules = crate::mcp::sanitize::default_rule_models();
         for rule in &mut rules {
@@ -203,6 +203,8 @@ mod tests {
                 rule.enabled = false;
             }
         }
+        rules.retain(|rule| rule.id != "aws-presigned-query");
+        rules.push(custom("c1", "TICKET-[0-9]+"));
         save_rules(&p, &rules).await.unwrap();
 
         // Re-running migrate must not force the disabled rule back on.
@@ -210,6 +212,12 @@ mod tests {
         let persisted = list_rules(&p).await.unwrap();
         let fqdn = persisted.iter().find(|rule| rule.id == "fqdn").unwrap();
         assert!(!fqdn.enabled, "seeding respects a user's off switch");
+        assert!(persisted
+            .iter()
+            .any(|rule| rule.id == "aws-presigned-query" && rule.enabled));
+        assert!(persisted
+            .iter()
+            .any(|rule| rule.id == "c1" && rule.kind == RedactRuleKind::Custom));
     }
 
     #[tokio::test]
@@ -237,7 +245,7 @@ mod tests {
                 .all(|rule| rule.kind == RedactRuleKind::Builtin),
             "reset drops custom rules"
         );
-        assert_eq!(rules.len(), 6);
+        assert_eq!(rules.len(), crate::mcp::sanitize::BuiltinRule::ALL.len());
         assert!(rules.iter().all(|rule| rule.enabled));
     }
 }

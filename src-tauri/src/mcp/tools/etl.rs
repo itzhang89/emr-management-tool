@@ -217,11 +217,17 @@ pub fn clean(text: &str, cluster: &str) -> String {
         && clean
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'));
+    let s3_path = |value: &str| {
+        ["s3://", "s3a://", "s3n://"]
+            .iter()
+            .any(|scheme| value.starts_with(scheme))
+    };
     if release
         || clean.starts_with("--class ")
-        || clean.starts_with("s3://") && !clean.contains(char::is_whitespace)
-        || clean.starts_with("--jars s3://")
-        || clean.starts_with("--py-files s3://")
+        || s3_path(&clean) && !clean.contains(char::is_whitespace)
+        || ["--jars ", "--py-files "]
+            .iter()
+            .any(|flag| clean.strip_prefix(flag).is_some_and(s3_path))
     {
         return sanitize::identifier(&clean);
     }
@@ -432,7 +438,7 @@ mod tests {
         let job = JobRef {
             driver: Some(json!({
                 "type": "sparkSubmit",
-                "entryPoint": "s3://some-private-bucket/job/spark-1.0.0-SNAPSHOT.jar",
+                "entryPoint": "s3a://some-private-bucket/job/spark-1.0.0-SNAPSHOT.jar",
                 "entryPointArguments": ["--names","first,first,second","--auth","hidden-value"],
                 "sparkSubmitParameters": concat!(
                     "--class com.example.etl.ExecuteJobMain ",

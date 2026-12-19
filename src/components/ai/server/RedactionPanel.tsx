@@ -40,8 +40,15 @@ const CATEGORY_LABELS: Record<RedactCategory, string> = {
 
 /** Readable caption of a built-in's fixed conservative behaviour. */
 const BUILTIN_HINTS: Record<string, string> = {
+  "aws-access-key": "AWS access key IDs become [AWS_ACCESS_KEY_ID]",
+  "credential-field": "Values of password, API key, AWS session token and Spark S3A credential fields become [CREDENTIAL]",
+  authorization: "Bearer and Basic tokens in Authorization headers become [AUTH_TOKEN]",
+  jwt: "JWTs become [JWT]",
+  "aws-presigned-query": "AWS presigned URL credentials, signatures and security tokens become [AWS_SIGNED_VALUE]",
+  "uri-userinfo": "The username and password in connection URLs become [USERINFO]",
+  email: "Email addresses become [EMAIL]",
   arn: "a whole ARN (account + resource) becomes [ARN]",
-  "s3-bucket": "s3://bucket becomes s3://[S3_BUCKET]/",
+  "s3-bucket": "Bucket names in s3://, s3a:// and s3n:// become [S3_BUCKET]",
   "account-id": "a standalone 12-digit account id becomes [AWS_ACCOUNT_ID]",
   ipv4: "an IPv4 address becomes [IP_ADDRESS]",
   "ec2-host": "an ip-…-…-…-….ec2.internal hostname becomes [HOSTNAME]",
@@ -49,7 +56,10 @@ const BUILTIN_HINTS: Record<string, string> = {
 };
 
 const TEST_BOOTSTRAP =
-  "Using ip-10-0-1-45.ec2.internal, role arn:aws:iam::123456789012:role/Data and s3://etl-prod/jobs …";
+  "Spark input: s3a://example-bucket/jobs/input.parquet\n" +
+  "--conf spark.hadoop.fs.s3a.secret.key=SAMPLE_VALUE\n" +
+  "Authorization: Bearer sample-token\n" +
+  "Contact: engineer@example.com";
 
 /** The working copy (unsaved edits) of the rule set the panel edits. */
 export function RedactionPanel({ onDirty }: { onDirty?: (dirty: boolean) => void }) {
@@ -124,7 +134,10 @@ export function RedactionPanel({ onDirty }: { onDirty?: (dirty: boolean) => void
   const visible = rules.filter(
     (r) =>
       (kind === "all" || kind === r.kind) &&
-      [r.name, r.pattern, t(CATEGORY_LABELS[r.category])].join(" ").toLowerCase().includes(search.trim().toLowerCase())
+      [r.name, r.kind === "builtin" ? t(r.name) : "", r.pattern, t(CATEGORY_LABELS[r.category])]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase())
   );
   return (
     <div className="flex w-full flex-1 flex-col gap-3">
@@ -132,7 +145,7 @@ export function RedactionPanel({ onDirty }: { onDirty?: (dirty: boolean) => void
         <div>
           <h2 className="text-sm font-semibold leading-tight tracking-tight">{t("Redaction rules")}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {t("Which values in MCP tool log output are masked before it reaches an AI model.")}
+            {t("Mask sensitive values in MCP logs and diagnostic evidence before they reach an AI model.")}
           </p>
         </div>
         <Button
@@ -314,12 +327,13 @@ function RuleRow({
 }) {
   const t = useT();
   const builtin = rule.kind === "builtin";
-  const hint = builtin ? t(BUILTIN_HINTS[rule.id]) : t("pattern {pattern}", { pattern: rule.pattern ?? "" });
+  const name = builtin ? t(rule.name) : rule.name;
+  const hint = builtin ? t(BUILTIN_HINTS[rule.id] ?? "") : t("pattern {pattern}", { pattern: rule.pattern ?? "" });
   return (
     <div className="flex items-center gap-3 border-b border-muted/40 px-4 py-1.5 last:border-b-0">
       <div className="grid min-w-0 flex-1 grid-cols-[minmax(150px,40%)_1fr] items-center gap-3">
         <div className="flex items-center gap-2">
-          <span className="truncate text-[13px] font-medium">{rule.name}</span>
+          <span className="truncate text-[13px] font-medium">{name}</span>
           {builtin ? <Badge variant="secondary">{t("Built-in")}</Badge> : null}
           {!rule.enabled ? <span className="text-xs text-muted-foreground">{t("off")}</span> : null}
         </div>
@@ -337,7 +351,7 @@ function RuleRow({
         className={builtin ? "mr-[88px]" : ""}
         checked={rule.enabled}
         onCheckedChange={onToggle}
-        aria-label={t("Toggle {name}", { name: rule.name })}
+        aria-label={t("Toggle {name}", { name })}
       />
       {onEdit ? (
         <Button
@@ -428,7 +442,7 @@ function TestRules({
                       {" · "}
                       {result.hits.map((hit) => (
                         <Badge key={hit} variant="outline" className="mx-0.5 px-1.5 text-[10px] font-normal">
-                          {hit}
+                        {rules.some((rule) => rule.kind === "builtin" && rule.name === hit) ? t(hit) : hit}
                         </Badge>
                       ))}
                     </>

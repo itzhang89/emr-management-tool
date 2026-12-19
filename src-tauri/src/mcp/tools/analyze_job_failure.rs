@@ -1288,7 +1288,7 @@ mod tests {
                 "26/12/18 23:15:30 INFO ETLLogger: -- stepId=201\n",
                 "Total jobs: 1, success: 0, failed: 1, skipped: 0\n",
                 "job name: my__job FAILURE x 2, job id: 529779\n",
-                "error: vc-1\n"
+                "error: vc-1, owner=etl-team@example.org\n"
             )
             .into(),
         ));
@@ -1314,6 +1314,7 @@ mod tests {
         };
         let log = get_job_log_text(&fake, &request).await.unwrap();
         assert!(log.text.contains("stepId=201"));
+        assert!(log.text.contains("owner=[EMAIL]"));
         assert!(!log.text.contains("vc-1"));
         assert!(!log.text.contains("Starting task"));
         request.log_id = "invalid".into();

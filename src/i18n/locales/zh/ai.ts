@@ -653,8 +653,8 @@ const ai: TranslationDictionary = {
   "Waiting for model…": "等待模型响应…",
   "When on, answers match the language of the question — for example, Chinese questions get Chinese replies.":
     "开启后，回答会与提问语言一致——例如中文提问用中文回复。",
-  "Which values in MCP tool log output are masked before it reaches an AI model.":
-    "MCP 工具日志输出中哪些内容会在送达 AI 模型之前被遮盖。",
+  "Mask sensitive values in MCP logs and diagnostic evidence before they reach an AI model.":
+    "在将 MCP 日志和诊断信息发送给 AI 模型前，遮盖其中的敏感值。",
   Working: "正常",
   You: "你",
   "and every conversation belonging to it, including any log excerpts stored with them.":
@@ -695,8 +695,33 @@ const ai: TranslationDictionary = {
   "/messages with an x-api-key header.": "使用 x-api-key 请求头调用 /messages。",
   ":streamGenerateContent with an x-goog-api-key header.":
     "使用 x-goog-api-key 请求头调用 :streamGenerateContent。",
+  "AWS access key ID": "AWS 访问密钥 ID",
+  "Credential fields": "凭证字段",
+  "Bearer and Basic credentials": "Bearer 和 Basic 凭证",
+  "JSON Web Token (JWT)": "JSON Web 令牌（JWT）",
+  "AWS presigned URL parameters": "AWS 预签名 URL 参数",
+  "Connection URL credentials": "连接 URL 凭证",
+  "Email address": "邮箱地址",
+  "AWS ARN": "AWS ARN",
+  "S3 bucket (keeps s3://)": "S3 桶名（保留协议）",
+  "AWS account id": "AWS 账户 ID",
+  "IPv4 address": "IPv4 地址",
+  "EC2 internal hostname": "EC2 内部主机名",
+  "FQDN hostname": "完整域名（FQDN）",
+  "AWS access key IDs become [AWS_ACCESS_KEY_ID]": "AWS 访问密钥 ID 变为 [AWS_ACCESS_KEY_ID]",
+  "Values of password, API key, AWS session token and Spark S3A credential fields become [CREDENTIAL]":
+    "密码、API 密钥、AWS 会话令牌和 Spark S3A 凭证字段的值变为 [CREDENTIAL]",
+  "Bearer and Basic tokens in Authorization headers become [AUTH_TOKEN]":
+    "Authorization 请求头中的 Bearer 和 Basic 令牌变为 [AUTH_TOKEN]",
+  "JWTs become [JWT]": "JWT 变为 [JWT]",
+  "AWS presigned URL credentials, signatures and security tokens become [AWS_SIGNED_VALUE]":
+    "AWS 预签名 URL 中的凭证、签名和安全令牌变为 [AWS_SIGNED_VALUE]",
+  "The username and password in connection URLs become [USERINFO]":
+    "连接 URL 中的用户名和密码变为 [USERINFO]",
+  "Email addresses become [EMAIL]": "邮箱地址变为 [EMAIL]",
   "a whole ARN (account + resource) becomes [ARN]": "整个 ARN（账户 + 资源）变为 [ARN]",
-  "s3://bucket becomes s3://[S3_BUCKET]/": "s3://bucket 变为 s3://[S3_BUCKET]/",
+  "Bucket names in s3://, s3a:// and s3n:// become [S3_BUCKET]":
+    "s3://、s3a:// 和 s3n:// 中的桶名变为 [S3_BUCKET]",
   "a standalone 12-digit account id becomes [AWS_ACCOUNT_ID]":
     "独立的 12 位账户 ID 变为 [AWS_ACCOUNT_ID]",
   "an IPv4 address becomes [IP_ADDRESS]": "IPv4 地址变为 [IP_ADDRESS]",

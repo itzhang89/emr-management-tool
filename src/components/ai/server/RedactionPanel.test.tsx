@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RedactionPanel } from "./RedactionPanel";
 import type { RedactRule } from "@/types/domain";
+import { setLanguagePreference } from "@/i18n";
 
 type HookBag = {
   getConfig: ReturnType<typeof vi.fn>;
@@ -33,13 +34,15 @@ const customRule = (id: string, name: string, pattern: string): RedactRule => ({
   sortOrder: 0
 });
 
-const SIX_BUILTINS: RedactRule[] = [
+const BUILTINS: RedactRule[] = [
   builtIn("arn", "AWS ARN", "secret"),
   builtIn("s3-bucket", "S3 bucket (keeps s3://)", "network"),
   builtIn("account-id", "AWS account id", "secret"),
   builtIn("ipv4", "IPv4 address", "network"),
   builtIn("ec2-host", "EC2 internal hostname", "network"),
-  builtIn("fqdn", "FQDN hostname", "network")
+  builtIn("fqdn", "FQDN hostname", "network"),
+  builtIn("aws-presigned-query", "AWS presigned URL parameters", "secret"),
+  builtIn("email", "Email address", "pii")
 ];
 
 let config: { rules: RedactRule[] };
@@ -72,7 +75,7 @@ function renderPanel() {
 }
 
 beforeEach(() => {
-  config = { rules: [...SIX_BUILTINS, customRule("c1", "Ticket", "TICKET-\\d+")] };
+  config = { rules: [...BUILTINS, customRule("c1", "Ticket", "TICKET-\\d+")] };
   hookBag.save.mockReset();
   hookBag.save.mockImplementation(
     (rules: RedactRule[], opts?: { onSuccess?: (c: { rules: RedactRule[] }) => void }) => {
@@ -83,8 +86,8 @@ beforeEach(() => {
   hookBag.reset.mockReset();
   hookBag.reset.mockImplementation(
     (_variables: undefined, opts?: { onSuccess?: (c: { rules: RedactRule[] }) => void }) => {
-      config = { rules: [...SIX_BUILTINS] };
-      opts?.onSuccess?.({ rules: [...SIX_BUILTINS] });
+      config = { rules: [...BUILTINS] };
+      opts?.onSuccess?.({ rules: [...BUILTINS] });
     }
   );
   hookBag.runTest.mockReset();
@@ -97,6 +100,18 @@ describe("RedactionPanel", () => {
     expect(screen.getByText("S3 bucket (keeps s3://)")).toBeInTheDocument();
     // A custom rule appears too.
     expect(screen.getByText("Ticket")).toBeInTheDocument();
+  });
+
+  it("shows localized built-in names and finds them by their translated name", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    expect(await screen.findByRole("switch", { name: "Toggle Email address" })).toBeInTheDocument();
+    act(() => setLanguagePreference("zh"));
+    await user.type(screen.getByPlaceholderText("搜索规则"), "邮箱");
+    expect(screen.getByText("邮箱地址")).toBeInTheDocument();
+    expect(screen.getByText("邮箱地址变为 [EMAIL]")).toBeInTheDocument();
+    expect(screen.queryByText("AWS 预签名 URL 参数")).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: /邮箱地址/ })).toBeChecked();
   });
 
   it("toggling a built-in off edits locally until save", async () => {
