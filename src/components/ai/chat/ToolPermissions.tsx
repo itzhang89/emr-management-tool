@@ -8,11 +8,14 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { tauriClient } from "@/services/tauriClient";
+import { EMR_ASSISTANT } from "@/services/aiAnalyzeJob";
 
 export function ToolPermissions({
+  assistantId,
   value,
   onChange
 }: {
+  assistantId?: string;
   value: string[] | null;
   onChange: (tools: string[] | null) => void;
 }) {
@@ -28,8 +31,11 @@ export function ToolPermissions({
     ...(tools.data ?? []),
     ...Object.entries(workspaceTools).map(([name, description]) => ({ name, description, category: "workspace" }))
   ];
-  const names = available.map((x) => x.name);
-  const selected = value ?? names;
+  // The built-in EMR assistant is always limited to the active account,
+  // including installations with an older, customized permission list.
+  const visible = (name: string) => assistantId !== EMR_ASSISTANT || name !== "list_accounts";
+  const names = available.map((x) => x.name).filter(visible);
+  const selected = value?.filter(visible) ?? names;
   const groups: Record<string, string> = {
     emr: "EMR",
     logs: t("Logs"),

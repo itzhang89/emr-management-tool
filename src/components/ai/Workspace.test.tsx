@@ -6,6 +6,7 @@ import { tauriClient as api } from "@/services/tauriClient";
 import { RunbooksPanel } from "./runbooks/RunbooksPanel";
 import { McpAuditPanel } from "./server/McpAuditPanel";
 import { AssistantFormDialog } from "./chat/AssistantFormDialog";
+import { ToolPermissions } from "./chat/ToolPermissions";
 import type { RemediationRunbook } from "@/types/domain";
 function mount(content: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
@@ -69,6 +70,20 @@ describe("AI workspace", () => {
       )
     );
   });
+  it.each(["emr-failure-analysis", "custom"])("scopes account discovery for %s", async (assistantId) => {
+    const names = ["list_accounts", "find_job", "analyze_job_failure"];
+    vi.spyOn(api, "listAwsAccounts").mockResolvedValue([]);
+    vi.spyOn(api, "listMcpTools").mockResolvedValue(
+      names.map((name) => ({ name, enabled: true, autoApprove: "default_allow", isDbhub: false, category: "emr" }))
+    );
+    mount(<ToolPermissions assistantId={assistantId} value={names} onChange={() => {}} />);
+    await screen.findByText(/EMR ·/);
+    expect(screen.getByText("Find job")).toBeInTheDocument();
+    expect(screen.getByText("Analyze job failure")).toBeInTheDocument();
+    if (assistantId === "emr-failure-analysis") expect(screen.queryByText("Accounts")).not.toBeInTheDocument();
+    else expect(screen.getByText("Accounts")).toBeInTheDocument();
+  });
+
   it("keeps edits and unavailable tools when the permissions tab loads", async () => {
     vi.spyOn(api, "listLlmProviders").mockResolvedValue([]);
     vi.spyOn(api, "listMcpTools").mockResolvedValue([]);

@@ -45,6 +45,37 @@ fn limit_evidence(value: &mut Value, remaining: &mut usize) {
     }
 }
 
+// Source is attached only to the transient model turn. Preserve complete
+// JSON and line numbers even when the diagnostic log already fills most of it.
+pub(super) fn attach_excerpts(report: &mut Value, excerpts: Vec<Value>) {
+    let mut remaining =
+        MAX_TOOL_RESULT_CHARS.saturating_sub(report.to_string().chars().count() + 64);
+    let mut kept = Vec::new();
+    for mut excerpt in excerpts {
+        let field = if excerpt["lines"].is_array() {
+            "lines"
+        } else {
+            "matches"
+        };
+        let rows = excerpt[field].take();
+        let overhead = excerpt.to_string().chars().count() + 48;
+        if remaining <= overhead {
+            break;
+        }
+        remaining -= overhead;
+        excerpt[field] = rows;
+        limit_evidence(&mut excerpt, &mut remaining);
+        let partial = excerpt["limitReached"] == true;
+        kept.push(excerpt);
+        if partial {
+            break;
+        }
+    }
+    if !kept.is_empty() {
+        report["workspaceEvidence"] = Value::Array(kept);
+    }
+}
+
 // Only validated references belong in tool events and history. Queries and
 // excerpts may contain sensitive data, and must stay inside the current turn.
 fn public_args(roots: &[Workspace], args: &Value) -> Value {
@@ -182,6 +213,9 @@ impl Scope {
         if self.account.is_empty() {
             return Ok(());
         }
+        if repository_account(pool).await? != (self.account.clone(), self.region.clone()) {
+            return Err(denied());
+        }
         let (selected, permissions): (Option<String>, Option<String>) = sqlx::query_as(
             "select nullif(sc.selection,'null'), a.enabled_tools from chat_sessions s
                  join chat_assistants a on a.id=s.assistant_id
@@ -302,6 +336,9 @@ impl Scope {
             match tokio::time::timeout(Duration::from_secs(20), self.query(app, name, &args)).await
             {
                 Ok(Ok(mut v)) => {
+                    if let Some(job) = &self.job {
+                        crate::mcp::tools::etl::clean_workspace(&mut v, &job.virtual_cluster_id);
+                    }
                     limit_evidence(&mut v, &mut self.evidence_left);
                     let mut summary = v.clone();
                     summary.as_object_mut().unwrap().remove("lines");
@@ -451,8 +488,103 @@ impl Bridge {
     }
 }
 
-// Supply a small, deterministic starting point even if the model never invokes tools.
-// A stack frame or entry point must identify the file. Never pick arbitrarily among duplicates.
+// A failure row names the SQL file. The EMR run name can represent an
+// entire series of unrelated business jobs and is not a safe substitute.
+fn failed_sql_targets(report: &Value) -> Vec<(String, usize)> {
+    let mut files = Vec::new();
+    for row in report["etlSummary"]["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if row["status"] != "FAILURE" {
+            continue;
+        }
+        if let Some(name) = row["name"].as_str().filter(|s| {
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.len() <= 240
+                && s.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        }) {
+            let target = (format!("{name}.sql"), 0);
+            if !files.contains(&target) {
+                files.push(target);
+            }
+        }
+    }
+    files
+}
+
+fn source_targets(question: &str, report: &Value) -> Vec<(String, usize)> {
+    if report.is_null() {
+        return targets(question, "", &Value::Null);
+    }
+    if report.pointer("/job/state").and_then(Value::as_str) != Some("FAILED") {
+        return vec![];
+    }
+    // A pod or infrastructure failure can also appear as a failed business
+    // job. Do not send unrelated source in that case.
+    if ["job", "controllerEvidence", "evidence"]
+        .iter()
+        .any(|section| {
+            report[*section]["candidateCauses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|cause| {
+                    matches!(
+                        cause["cause"].as_str(),
+                        Some(
+                            "OOM / executors killed"
+                                | "S3/IAM permission denied"
+                                | "IAM role not authorized"
+                                | "Disk space exhausted"
+                                | "Job cancelled by user"
+                                | "Container image pull failed"
+                                | "Kubernetes scheduling failed"
+                        )
+                    )
+                })
+        })
+    {
+        return vec![];
+    }
+    let sql = failed_sql_targets(report);
+    if !sql.is_empty() {
+        return sql;
+    }
+    // Keep the existing source lookup for a traceback pointing into a script.
+    let traces = report["evidence"]["tracebacks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if traces.is_empty() {
+        return vec![];
+    }
+    targets(question, &traces, &report["sparkSubmitJobDriver"])
+}
+
+// Only auto-open a matching SQL step when both the log and the source
+// establish the same marker. Several matches require model investigation.
+fn matched_step_line(hits: &Value, ids: &[Value]) -> Option<usize> {
+    if hits["partial"] == true {
+        return None;
+    }
+    let mut matches = hits["matches"].as_array()?.iter().filter_map(|hit| {
+        let step = crate::mcp::analysis::step_id(hit["text"].as_str()?)?;
+        if !ids.iter().any(|id| id == step) {
+            return None;
+        }
+        usize::try_from(hit["line"].as_u64()?).ok()
+    });
+    let line = matches.next()?;
+    matches.next().is_none().then_some(line)
+}
+
 fn targets(question: &str, report: &str, driver: &Value) -> Vec<(String, usize)> {
     use std::sync::LazyLock;
     static FRAME: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -471,9 +603,11 @@ fn targets(question: &str, report: &str, driver: &Value) -> Vec<(String, usize)>
     let entry = driver["entryPoint"].as_str().unwrap_or_default();
     if entry.ends_with(".jar") {
         let mut params = driver["sparkSubmitParameters"]
-            .as_str()
-            .unwrap_or_default()
-            .split_whitespace();
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .flat_map(str::split_whitespace);
         while let Some(p) = params.next() {
             let class = if p == "--class" {
                 params.next()
@@ -512,7 +646,7 @@ impl Scope {
         message: &str,
         target: (&str, &str),
         question: &str,
-        report: &str,
+        report: &Value,
         calls: &mut Vec<ChatToolCall>,
     ) -> AppResult<Vec<Value>> {
         if ![NAMES[2], NAMES[4]]
@@ -525,39 +659,24 @@ impl Scope {
             return Ok(vec![]);
         }
         self.verify(pool).await?;
-        let mut description = Value::Null;
-        if let Some(job) = &self.job {
-            let request = crate::models::JobRunRequest {
-                account_id: Some(job.account_id.clone()),
-                virtual_cluster_id: Some(job.virtual_cluster_id.clone()),
-                id: Some(job.job_id.clone()),
-                keyword: None,
-                next_token: None,
-                max_results: None,
-                created_after_days: None,
-                history_filter: None,
-            };
-            if let Ok(Ok(text)) = tokio::time::timeout(
-                Duration::from_secs(8),
-                crate::commands::emr::describe_job_run_json(app.clone(), request),
-            )
-            .await
-            {
-                description = serde_json::from_str(&text).unwrap_or_default()
-            }
+        if self.job.is_some() && report.is_null() {
+            return Ok(vec![]);
         }
-        let driver = &description["jobRun"]["jobDriver"]["sparkSubmitJobDriver"];
-        let targets = targets(question, report, driver);
+        let targets = source_targets(question, report);
+        let steps = report["evidence"]["stepIds"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let mut snippets = vec![];
         let ids = self
             .roots
             .iter()
             .filter(|w| w.can_read())
-            .map(|w| w.id.clone())
+            .map(|w| (w.id.clone(), w.can_search()))
             .collect::<Vec<_>>();
         // Leave at least half of the tool budget for model-directed investigation.
         for (file, line) in targets.into_iter().take(3) {
-            for root in ids.iter().take(3) {
+            for (root, can_search) in ids.iter().take(3) {
                 if self.remaining < MAX_ROUNDS / 2 + 2 {
                     return Ok(snippets);
                 }
@@ -579,7 +698,44 @@ impl Scope {
                 if matches.len() != 1 || found["partial"] == true {
                     continue;
                 }
-                let args = json!({"workspaceId":root,"path":matches[0]["path"],"startLine":line.saturating_sub(16).max(1),"endLine":if line==0{60}else{line+16}});
+                let Some(path) = matches[0]["path"].as_str() else {
+                    continue;
+                };
+                let mut anchor = line;
+                if file.ends_with(".sql")
+                    && *can_search
+                    && !steps.is_empty()
+                    && self.remaining >= MAX_ROUNDS / 2 + 2
+                    && !path.contains(['*', '?'])
+                {
+                    let (search, hits) = self
+                        .call(
+                            app,
+                            pool,
+                            message,
+                            target,
+                            NAMES[3],
+                            json!({"workspaceId":root,"pattern":path,"query":"stepId"}),
+                            format!("prefetch-{}", uuid::Uuid::new_v4()),
+                        )
+                        .await?;
+                    calls.push(search);
+                    if let Some(matched) = matched_step_line(&hits, steps) {
+                        anchor = matched;
+                    } else if hits["matches"]
+                        .as_array()
+                        .is_some_and(|rows| !rows.is_empty())
+                    {
+                        snippets.push(hits);
+                        break;
+                    }
+                }
+                let (start, end) = match anchor {
+                    0 => (1, 60),
+                    n if file.ends_with(".sql") => (n.saturating_sub(4).max(1), n + 48),
+                    n => (n.saturating_sub(16).max(1), n + 16),
+                };
+                let args = json!({"workspaceId":root,"path":path,"startLine":start,"endLine":end});
                 let (read, value) = self
                     .call(
                         app,
@@ -635,11 +791,53 @@ mod tests {
         assert!(server.actual.as_deref().is_some_and(|s| !s.is_empty()));
     }
     #[test]
+    fn attached_sql_respects_the_tool_limit_without_cutting_the_json() {
+        let mut report = json!({"job":{"id":"job-foo"},"evidence":{"rawLogs":"a".repeat(47_900)}});
+        let sql = json!({"path":"etl.sql","lines":vec!["select '中文'".repeat(16); 100]});
+        attach_excerpts(&mut report, vec![sql]);
+        assert_eq!(report["workspaceEvidence"][0]["partial"], true);
+        assert!(
+            report["workspaceEvidence"][0]["lines"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 1
+        );
+        assert!(report.to_string().chars().count() <= MAX_TOOL_RESULT_CHARS);
+    }
+
+    #[test]
+    fn failed_sql_files_follow_business_names() {
+        let report = json!({"etlSummary":{"jobs":[{"status":"SUCCESS","name":"before"},{"status":"FAILURE","name":"smartcar__custom_booking_5"},{"status":"FAILURE","name":"../*"}]}});
+        assert_eq!(
+            failed_sql_targets(&report),
+            vec![("smartcar__custom_booking_5.sql".to_owned(), 0)]
+        );
+    }
+    #[test]
+    fn source_lookup_respects_evidence_and_ambiguous_steps() {
+        let mut report = json!({"job":{"state":"FAILED"},"etlSummary":{"jobs":[{"status":"FAILURE","name":"etl__load"}]}});
+        assert_eq!(
+            source_targets("", &report),
+            [("etl__load.sql".to_string(), 0)]
+        );
+        report["controllerEvidence"] =
+            json!({"candidateCauses":[{"cause":"OOM / executors killed"}]});
+        assert!(source_targets("", &report).is_empty());
+        let hits = json!({"matches":[{"line":13,"text":"-- stepId=1020"},{"line":204,"text":"-- stepId = 102"}]});
+        assert_eq!(matched_step_line(&hits, &[json!("102")]), Some(204));
+        assert_eq!(
+            matched_step_line(&hits, &[json!("102"), json!("1020")]),
+            None
+        );
+        assert_eq!(matched_step_line(&hits, &[json!("10")]), None);
+    }
+    #[test]
     fn entrypoint_and_frames_are_resolved() {
         let files = targets(
             "job.py",
             r#"File "job.py", line 31 at Main.run(Main.scala:42)"#,
-            &json!({"entryPoint":"x.jar","sparkSubmitParameters":"--class a.Main"}),
+            &json!({"entryPoint":"x.jar","sparkSubmitParameters":["--class a.Main"]}),
         );
         assert!(files.contains(&("job.py".into(), 31)));
         assert!(files.contains(&("Main.scala".into(), 42)));
@@ -666,6 +864,77 @@ mod tests {
         chat::migrate(&pool).await.unwrap();
         pool
     }
+    #[tokio::test]
+    async fn maps_a_failed_backfill_to_its_sql_and_exact_step_in_the_active_workspace() {
+        use crate::mcp::{analysis, tools::etl};
+        let pool = db().await;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(dir.join("etl")).unwrap();
+        std::fs::write(
+            dir.join("etl/daily__request.sql"),
+            "-- stepId=27\nselect 'unrelated';",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("etl/daily__load.sql"),
+            "-- stepId=270\nselect 1;\n-- stepId=27\nselect missing_column from source;",
+        )
+        .unwrap();
+        sqlx::query("update ai_workspace set root=? where account='a'")
+            .bind(dir.to_string_lossy().as_ref())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let session =
+            chat::create_session_with_job(&pool, None, "emr-failure-analysis", None, None)
+                .await
+                .unwrap();
+        let scope = Scope::new(&pool, &session, None).await.unwrap();
+        let log = concat!(
+            "26/12/18 23:15:30 INFO ETLLogger: -- stepId=27\n",
+            "ERROR Cannot resolve 'missing_column'\n",
+            "Total jobs: 2, success: 1, failed: 1, skipped: 0\nDetails:\n",
+            "job name: daily__request SUCCESS x 3\n",
+            "job name: daily__load FAILURE x 2, job id: 529779\n",
+        );
+        let report = json!({"job":{"state":"FAILED"},"etlSummary":etl::summary(log),"evidence":analysis::extract_error_sections(log)});
+        let targets = source_targets("", &report);
+        assert_eq!(targets, vec![("daily__load.sql".to_owned(), 0)]);
+        let root = &scope.roots[0];
+        let found = root
+            .query(
+                None,
+                "a",
+                NAMES[2],
+                &json!({"pattern":format!("**/{}",targets[0].0)}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(found["matches"], json!([{"path":"etl/daily__load.sql"}]));
+        let path = &found["matches"][0]["path"];
+        let hits = root
+            .query(
+                None,
+                "a",
+                NAMES[3],
+                &json!({"pattern":path,"query":"stepId"}),
+            )
+            .await
+            .unwrap();
+        let step = matched_step_line(&hits, report["evidence"]["stepIds"].as_array().unwrap());
+        assert_eq!(step, Some(3));
+        let lines = root
+            .query(None, "a", NAMES[4], &json!({"path":path,"startLine":step}))
+            .await
+            .unwrap();
+        assert!(lines["lines"][1]
+            .as_str()
+            .unwrap()
+            .contains("missing_column"));
+        assert!(!lines.to_string().contains("unrelated"));
+    }
+
     #[tokio::test]
     async fn migration_selection_revocation_and_isolation() {
         let pool = db().await;

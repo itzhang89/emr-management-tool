@@ -339,6 +339,9 @@ impl Workspace {
     pub fn enabled(&self) -> bool {
         self.config.enabled
     }
+    pub fn can_search(&self) -> bool {
+        self.config.search
+    }
     pub fn can_read(&self) -> bool {
         self.config.read
     }

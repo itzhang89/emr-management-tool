@@ -342,6 +342,58 @@ struct Candidate {
     model_id: String,
 }
 
+// Old conversation versions exposed routing fields and S3 keys. Keep the
+// transcript intact on disk but never replay those results to a provider.
+fn protect_history(messages: &mut [ChatMessage], job: Option<&crate::models::JobAnalysisContext>) {
+    let mut identifiers = std::collections::HashSet::<String>::new();
+    if let Some(job) = job {
+        identifiers.extend([job.virtual_cluster_id.clone(), job.account_id.clone()]);
+    }
+    for call in messages.iter().flat_map(|message| &message.tool_calls) {
+        for value in std::iter::once(&call.args).chain(&call.result) {
+            for pointer in [
+                "/accountId",
+                "/virtualClusterId",
+                "/account/id",
+                "/job/virtualClusterId",
+            ] {
+                if let Some(id) = value.pointer(pointer).and_then(serde_json::Value::as_str) {
+                    identifiers.insert(id.to_owned());
+                }
+            }
+            if call.tool == "list_accounts" {
+                identifiers.extend(
+                    value
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|account| account["id"].as_str().map(str::to_owned)),
+                );
+            }
+        }
+    }
+    identifiers.remove("");
+    for message in messages {
+        if let Some(text) = message.content.as_mut() {
+            for id in &identifiers {
+                if text.contains(id) {
+                    *text = text.replace(id, "[LOCAL]");
+                }
+            }
+        }
+        message.tool_calls.retain(|call| {
+            !matches!(
+                call.tool.as_str(),
+                "list_accounts"
+                    | "find_job"
+                    | "analyze_job_failure"
+                    | "list_job_log_objects"
+                    | "get_job_log_text"
+            )
+        });
+    }
+}
+
 /// Rebuilds the conversation the provider should see from stored messages.
 ///
 /// Reads from `conversation_history`, which already drops everything before the
@@ -833,7 +885,14 @@ async fn run_rounds(
             .push_str(&scope.prompt());
     }
 
-    let stored = crate::db::chat::conversation_history(pool, session_id).await?;
+    let mut stored = crate::db::chat::conversation_history(pool, session_id).await?;
+    let session = crate::db::chat::session_by_id(pool, session_id).await?;
+    if session.assistant_id == "emr-failure-analysis" {
+        tools.retain(|tool| tool.name != "list_accounts");
+    }
+    if session.job.is_some() || session.assistant_id == "emr-failure-analysis" {
+        protect_history(&mut stored, session.job.as_ref());
+    }
     let mut turns = history_to_turns(&stored);
 
     let mut all_text = String::new();
@@ -846,7 +905,7 @@ async fn run_rounds(
         .unwrap_or_default();
     let snippets = tokio::select! {
         _=cancel.cancelled()=>return Err(super::protocol::cancelled()),
-        value=scope.prefetch(app,pool,message_id,(&target.provider_id,&target.model_id),question,"",&mut all_calls)=>value?,
+        value=scope.prefetch(app,pool,message_id,(&target.provider_id,&target.model_id),question,&serde_json::Value::Null,&mut all_calls)=>value?,
     };
     if !snippets.is_empty() {
         if let Some(Turn::User { text }) = turns.last_mut() {
@@ -857,6 +916,7 @@ async fn run_rounds(
         }
     }
     let mut usage = Usage::default();
+    let mut prefetched_jobs = std::collections::HashSet::new();
 
     for round in 0..MAX_ROUNDS {
         if cancel.is_cancelled() {
@@ -908,6 +968,9 @@ async fn run_rounds(
         let mut wire_calls = Vec::new();
         let mut outputs = Vec::new();
         for pending in &calls {
+            if let Some(job) = &session.job {
+                local::check_scope(pool, job).await?;
+            }
             let target_ids = (target.provider_id.as_str(), target.model_id.as_str());
             if let Some(mut call) = rejected_call(pending, &tools) {
                 let account = crate::mcp::audit::active_account_id(pool).await;
@@ -943,9 +1006,34 @@ async fn run_rounds(
                     cancel,
                 )
                 .await;
-                outputs.extend(result.iter().map(tool_result_turn));
-                wire_calls.extend(result.iter().cloned());
-                executed.extend(result);
+                for call in result {
+                    let mut transient = call.clone();
+                    executed.push(call);
+                    let report = transient.result.as_mut().filter(|_| {
+                        pending.tool == "analyze_job_failure" && !scope.specs.is_empty()
+                    });
+                    if let Some(report) = report {
+                        let id = report
+                            .pointer("/job/id")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|id| session.job.as_ref().is_none_or(|job| job.job_id == *id))
+                            .filter(|id| !prefetched_jobs.contains(*id));
+                        if let Some(id) = id {
+                            let excerpts = tokio::select! {
+                                _=cancel.cancelled()=>break,
+                                result=scope.prefetch(app,pool,message_id,target_ids,question,report,&mut executed)=>result?,
+                            };
+                            // A later driver stream can supply a previously missing summary.
+                            if !excerpts.is_empty() {
+                                prefetched_jobs.insert(id.to_owned());
+                                workspace::attach_excerpts(report, excerpts);
+                            }
+                        }
+                    }
+                    outputs.push(tool_result_turn(&transient));
+                    transient.result = None;
+                    wire_calls.push(transient);
+                }
             }
         }
         turns.push(Turn::Assistant {
@@ -1345,6 +1433,38 @@ mod tests {
             description: None,
             input_schema: serde_json::json!({"type": "object"}),
         }
+    }
+
+    #[test]
+    fn old_job_diagnostics_are_not_replayed_even_without_a_bound_job() {
+        let mut old = call(
+            "old",
+            Some(serde_json::json!({
+                "account":{"id":"local-acct"},"job":{"virtualClusterId":"old-cluster-id"},
+                "evidence":{"rawLogs":"historic-sensitive-log"}
+            })),
+            None,
+        );
+        old.args = serde_json::json!({"virtualClusterId":"legacy-id"});
+        let mut history = vec![
+            message(
+                ChatRole::User,
+                Some("diagnose on local-acct and legacy-id"),
+                vec![],
+            ),
+            message(
+                ChatRole::Assistant,
+                Some("failed on old-cluster-id"),
+                vec![old],
+            ),
+        ];
+        protect_history(&mut history, None);
+        assert!(history[1].tool_calls.is_empty());
+        assert_eq!(
+            history[0].content.as_deref(),
+            Some("diagnose on [LOCAL] and [LOCAL]")
+        );
+        assert_eq!(history[1].content.as_deref(), Some("failed on [LOCAL]"));
     }
 
     #[test]

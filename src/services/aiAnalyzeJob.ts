@@ -58,15 +58,10 @@ export function sameJobTitle(a: string | undefined, b: string | undefined): bool
 
 /** The question the assistant is sent for a failed job. */
 export function jobAnalysisPrompt(intent: JobAnalyzeIntent, language = "en"): string {
-  const scoped = intent.accountId && intent.virtualClusterId;
   if (language === "zh" || (language === "question" && getEffectiveLocale() === "zh")) {
-    const cluster = intent.virtualClusterId ? `，虚拟集群 ${intent.virtualClusterId}` : "";
-    const account = scoped ? `，仅使用账户 ${intent.accountId}` : "";
-    return `请分析作业 ${intent.jobId}${cluster}${account} 的失败原因。按需检查控制器和 Driver 日志，给出关键证据、修复建议和是否适合重跑。`;
+    return `请分析作业 ${intent.jobId} 的失败原因。检查聚焦日志，定位失败的业务任务和步骤，给出关键证据、修复建议和是否适合重跑。`;
   }
-  const cluster = intent.virtualClusterId ? ` in virtual cluster ${intent.virtualClusterId}` : "";
-  const account = scoped ? ` Use only account ${intent.accountId}.` : "";
-  return `Job ${intent.jobId}${cluster} failed.${account} Check controller and driver logs as needed. Explain the root cause, evidence, fixes and whether to rerun.`;
+  return `Job ${intent.jobId} failed. Check focused logs for the failing business job and step. Explain the root cause, evidence, fixes and whether to rerun.`;
 }
 
 // A session owns one transcript. Group it by immutable AWS metadata, never by an editable title.

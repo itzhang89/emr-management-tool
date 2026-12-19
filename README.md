@@ -262,8 +262,8 @@ patrol, and source↔warehouse freshness. Assistants are presets — a system pr
 a default model, and which tools they may use — and each holds its own
 conversations. Three built-ins are seeded on first run:
 
-- **EMR failure analysis** — Job History → Analyze opens sessions here (EMR logs +
-  runbooks; no DBHub SQL / freshness compare).
+- **EMR failure analysis** — Job History → Analyze opens a conversation for
+  the selected job run, with access to EMR logs, runbooks and enabled workspaces.
 - **ETL daily patrol** — multi-tool patrol (EMR, Glue/Athena, DBHub SQL,
   `compare_table_freshness`, runbooks); call tools on demand per step.
 - **Source ↔ Yellowbrick reconcile** — metadata freshness compare then attribution
@@ -277,6 +277,28 @@ DBHub connection workspaces open Chat under a per-connection assistant
 (`DB · <connection>`), restricted to that connection's `execute_sql_<slug>`
 tool, so analyses for the same database stay grouped. Every tool call the model
 makes is shown as an expandable step with its arguments and result.
+
+### Diagnosing an EMR job
+
+Start with `analyze_job_failure` and the complete `jobId`. The tool looks up the
+run in the active AWS account and region and fetches a fresh EMR description.
+`find_job` is optional for a summary. The model receives selected Spark
+settings and log availability. Account routing, virtual cluster IDs and log
+destinations stay in the app.
+
+- Driver analysis checks S3 stderr first, then stdout for a missing or
+  incomplete ETLLogger summary. CloudWatch can supply missing evidence.
+  Controller errors are reported separately. Check truncation flags before
+  concluding that a log contains no errors.
+- `--names` describes serial execution order. The latest ETLLogger summary
+  identifies failed business jobs, their IDs and repeated runs. For business
+  failures, Chat can look up `**/<failed_job_name>.sql` in authorized
+  workspaces and compare explicit `stepId` markers with the driver log.
+- To inspect an S3 log, use `list_job_log_objects` and pass the returned
+  `logId` with `jobId` to `get_job_log_text`. Driver logs appear first. Pass
+  `nextOffset` as `offset` to list another page. An optional `keyword` selects
+  context around its last match. Clients using the old `s3Key` input must
+  refresh their tool definitions and use `logId`.
 
 ### Workspaces and conversation history
 
@@ -348,8 +370,9 @@ configure. No provider is configured by default.
   references and line numbers instead of file contents, but the answer can
   quote excerpts. Removing a folder revokes future reads and keeps previous
   answers and the original files.
-- **AWS credentials never reach the model.** They stay in the AWS SDK clients;
-  `list_accounts` exposes only account display names and regions.
+- **AWS credentials** stay in the AWS SDK clients. EMR failure analysis
+  excludes `list_accounts`. Other assistants with this permission can see
+  account labels, local profile IDs, regions, usernames and active status.
 - **Stored LLM API keys are masked in the UI.** They are stored per endpoint in
   the credential store configured for the build.
 - **Log content is redacted before it leaves a tool** — ARNs, bucket names,

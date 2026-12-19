@@ -65,7 +65,7 @@ describe("sameJobTitle", () => {
 });
 
 describe("jobAnalysisPrompt", () => {
-  it("names the job id and virtual cluster when known", () => {
+  it("keeps account and virtual cluster identifiers local", () => {
     const intent: JobAnalyzeIntent = {
       jobId: "0000000381t77o3g8f5",
       jobName: "etl-daily",
@@ -73,7 +73,7 @@ describe("jobAnalysisPrompt", () => {
     };
     const prompt = jobAnalysisPrompt(intent);
     expect(prompt).toContain("0000000381t77o3g8f5");
-    expect(prompt).toContain("eks-vc-123");
+    expect(prompt).not.toContain("eks-vc-123");
     expect(prompt).toMatch(/failed/);
   });
 
@@ -109,7 +109,7 @@ describe("run-aware EMR conversations", () => {
     expect(threadRows(sessions, first.id)).toEqual([first]);
     expect(jobRuns([first, next], first)).toEqual([next, first]);
     expect(findJobAnalysis(sessions, job)).toBe(first);
-    expect(jobAnalysisPrompt(job, "zh")).toContain("仅使用账户 prod");
+    expect(jobAnalysisPrompt(job, "zh")).not.toContain("prod");
   });
   it("does not merge an unrelated account, cluster, region, assistant or legacy transcript", () => {
     const others = [

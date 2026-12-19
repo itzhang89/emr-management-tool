@@ -248,7 +248,11 @@ function Editor({ assistant: a, onOpenChange, duplicate }: Props) {
                 )}
               </p>
             )}
-            <ToolPermissions value={v.tools} onChange={(tools) => set({ ...v, tools })} />
+            <ToolPermissions
+              assistantId={duplicate ? undefined : a?.id}
+              value={v.tools}
+              onChange={(tools) => set({ ...v, tools })}
+            />
           </TabsContent>
         </Tabs>
         <DialogFooter className="items-center border-t pt-3">

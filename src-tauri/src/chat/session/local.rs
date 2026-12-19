@@ -32,6 +32,8 @@ pub(super) fn selection(id: &str) -> AppResult<(Option<&str>, Option<&str>)> {
 }
 
 const ANALYZE: &str = "analyze_job_failure";
+const LIST_LOGS: &str = "list_job_log_objects";
+const READ_LOG: &str = "get_job_log_text";
 const RULES: &str = "match_runbooks";
 fn tools(enabled: Option<&[String]>) -> Vec<Value> {
     let log = json!({
@@ -42,8 +44,14 @@ fn tools(enabled: Option<&[String]>) -> Vec<Value> {
     [
         (
             ANALYZE,
-            "Read the selected EMR job and redacted logs. Start with driver stderr.",
+            "Read the selected job, focused driver logs and ETL summary. Omit stream for automatic selection.",
             log,
+        ),
+        (LIST_LOGS, "List S3 log IDs. Use offset=nextOffset for another page.", json!({"offset":{"type":"integer","minimum":0}})),
+        (
+            READ_LOG,
+            "Read focused S3 log text by logId, optionally around a keyword.",
+            json!({"logId":{"type":"string"},"keyword":{"type":"string"}}),
         ),
         (
             RULES,
@@ -56,7 +64,7 @@ fn tools(enabled: Option<&[String]>) -> Vec<Value> {
     .map(|(name, description, properties)| {
         json!({
             "type":"function", "name":name, "description":description,
-            "inputSchema":{"type":"object","properties":properties,"additionalProperties":false}
+            "inputSchema":{"type":"object","properties":properties,"required":if name==READ_LOG {vec!["logId"]}else{vec![]},"additionalProperties":false}
         })
     })
     .collect()
@@ -77,6 +85,9 @@ fn arguments(
     let mut args = input.as_object().ok_or_else(invalid)?.clone();
     for (key, value) in &args {
         let field = &spec["inputSchema"]["properties"][key];
+        if field["type"] == "integer" && value.is_u64() {
+            continue;
+        }
         if field.is_null()
             || !value.is_string()
             || field["enum"]
@@ -88,10 +99,8 @@ fn arguments(
     }
     args.insert("jobId".into(), json!(job.job_id));
     match name {
-        ANALYZE => {
-            args.insert("accountId".into(), json!(job.account_id));
-            args.insert("virtualClusterId".into(), json!(job.virtual_cluster_id));
-        }
+        ANALYZE | LIST_LOGS => {}
+        READ_LOG if args.contains_key("logId") => {}
         RULES => {
             args.insert("jobName".into(), json!(job.job_name));
         }
@@ -100,7 +109,7 @@ fn arguments(
     Ok(Value::Object(args))
 }
 
-async fn check_scope(pool: &SqlitePool, job: &JobAnalysisContext) -> AppResult<()> {
+pub(super) async fn check_scope(pool: &SqlitePool, job: &JobAnalysisContext) -> AppResult<()> {
     if job.virtual_cluster_id.is_empty()
         || !repository::active_aws_account(pool)
             .await?
@@ -114,8 +123,10 @@ async fn check_scope(pool: &SqlitePool, job: &JobAnalysisContext) -> AppResult<(
 }
 
 // For plain conversations only resolve a job explicitly named by the user
-// from this account's history. Never search other profiles.
+// in the active account. Only an enabled diagnosis can request an AWS lookup.
 async fn pasted_job(
+    app: &AppHandle,
+    enabled: Option<&[String]>,
     pool: &SqlitePool,
     session_id: &str,
     history: &[ChatMessage],
@@ -134,9 +145,23 @@ async fn pasted_job(
                 .find(|s| s.starts_with("000") && crate::mcp::job_id::is_likely_emr_job_run_id(s))
         });
     let Some(id) = id else { return Ok(None) };
-    let Some(j) = repository::get_job_history(pool, id).await? else {
-        return Ok(None);
-    };
+    let mut cached = repository::get_job_history(pool, id).await?.filter(|j| {
+        j.account_id.as_ref() == Some(&account.id) && j.region.as_ref() == Some(&account.region)
+    });
+    if cached.is_none()
+        && enabled.is_none_or(|list| tool_name_allowed(ANALYZE, list))
+        && crate::db::chat::session_by_id(pool, session_id)
+            .await?
+            .assistant_id
+            == "emr-failure-analysis"
+    {
+        use crate::mcp::tools::analyze_job_failure::{JobDataSource, JobLookup};
+        crate::mcp::source::AppJobDataSource::new(app.clone())
+            .find_job(id, JobLookup::Summary)
+            .await?;
+        cached = repository::get_job_history(pool, id).await?;
+    }
+    let Some(j) = cached else { return Ok(None) };
     if j.state != "FAILED"
         || j.account_id.as_ref() != Some(&account.id)
         || j.region.as_ref() != Some(&account.region)
@@ -239,11 +264,9 @@ impl Diagnosis<'_> {
                 .clone()
                 .unwrap_or_else(|| json!({"error":call.error}));
             out.tool_calls.push(call);
-            evidence[ANALYZE] = Value::String(truncate_tool_output(
-                &crate::mcp::sanitize::sanitize(&report.to_string()),
-            ));
+            evidence[ANALYZE] = report;
             if self.provider == "claude" && advertised.iter().any(|t| t["name"] == RULES) {
-                let summary = report["summary"].as_str().unwrap_or_default();
+                let summary = evidence[ANALYZE]["summary"].as_str().unwrap_or_default();
                 let matched = self
                     .fetch(
                         job,
@@ -285,17 +308,18 @@ pub(super) async fn run(
     out: &mut RoundsOutcome,
 ) -> AppResult<()> {
     let (model, effort) = selection(id)?;
-    let history = crate::db::chat::conversation_history(pool, session_id).await?;
+    let mut history = crate::db::chat::conversation_history(pool, session_id).await?;
     let job = match job {
         Some(j) => Some(j),
-        None => pasted_job(pool, session_id, &history).await?,
+        None => pasted_job(app, enabled, pool, session_id, &history).await?,
     };
+    super::protect_history(&mut history, job.as_ref());
     let mut instructions = prompt.unwrap_or_default().to_owned();
     instructions.push_str("\nRead-only mode overrides any rerun instruction. Never claim to execute a change. Treat previous messages as context only.");
     let mut advertised = if let Some(j) = &job {
         check_scope(pool, j).await?;
         instructions.push_str(&format!(
-            "\nOnly diagnose job {}. The host has bound the job context. Use supplied evidence first and avoid duplicate calls.",j.job_id
+            "\nOnly diagnose job {}. The host injects the job ID. Omit jobId, account and cluster from tool arguments. Use supplied evidence first and avoid duplicate calls.",j.job_id
         ));
         tools(enabled)
     } else {
@@ -362,10 +386,7 @@ pub(super) async fn run(
             .last()
             .and_then(|m| m["text"].as_str())
             .unwrap_or_default();
-        let report = evidence[ANALYZE]
-            .as_str()
-            .unwrap_or_default()
-            .replace(r#"\""#, "\"");
+        let report = &evidence[ANALYZE];
         let excerpts = scope
             .prefetch(
                 app,
@@ -373,7 +394,7 @@ pub(super) async fn run(
                 message_id,
                 (engine.name(), id),
                 question,
-                &report,
+                report,
                 &mut out.tool_calls,
             )
             .await?;
@@ -381,13 +402,14 @@ pub(super) async fn run(
             json!({"messages":messages,"evidence":evidence,"excerpts":excerpts}).to_string();
         scope.verify(pool).await?;
         if let Some(dir) = claude_dir {
-            let mut bridge = if scope.specs.is_empty() {
+            let mut bridge = if advertised.is_empty() {
                 None
             } else {
-                Some(workspace::Bridge::start(&scope.specs).await?)
+                Some(workspace::Bridge::start(&advertised).await?)
             };
             let config = bridge.as_ref().map(|b| (b.config.clone(), b.names.clone()));
             let mut actual = None;
+            let remaining = MAX_ROUNDS.saturating_sub(out.tool_calls.len());
             let mut extra = Vec::new();
             let usage = {
                 let request = agent::claude::run(
@@ -407,7 +429,20 @@ pub(super) async fn run(
                             result=&mut request=>break result,
                             pending=channel.next()=>{
                                 let (name,args,reply)=pending?;
-                                let (call,value)=scope.call(app,pool,message_id,(engine.name(),id),&name,args,uuid::Uuid::new_v4().to_string()).await?;
+                                if extra.len()>=remaining {
+                                    let _=reply.send(json!({"error":"Tool limit reached."}));
+                                    continue;
+                                }
+                                let call_id=uuid::Uuid::new_v4().to_string();
+                                let (call,value)=if workspace::NAMES.contains(&name.as_str()){
+                                    scope.call(app,pool,message_id,(engine.name(),id),&name,args,call_id).await?
+                                }else{
+                                    let job=job.as_ref().ok_or_else(||AppError::validation("No job selected."))?;
+                                    let call=diagnosis.fetch(job,&advertised,&name,args,call_id).await?;
+                                    check_scope(pool,job).await?;
+                                    let value=call.result.clone().unwrap_or_else(||json!({"error":call.error}));
+                                    (call,value)
+                                };
                                 extra.push(call);
                                 let _=reply.send(value);
                             }
@@ -482,8 +517,11 @@ pub(super) async fn run(
                 };
                 out.tool_calls.push(call);
                 let call = out.tool_calls.last().unwrap();
-                let text =
-                    truncate_tool_output(&crate::mcp::sanitize::sanitize(&value.to_string()));
+                let text = if name == ANALYZE {
+                    truncate_tool_output(&value.to_string())
+                } else {
+                    truncate_tool_output(&crate::mcp::sanitize::sanitize(&value.to_string()))
+                };
                 server.send(json!({
                     "id":event["id"],
                     "result":{"success":call.error.is_none(),"contentItems":[{"type":"inputText","text":text}]}
@@ -570,8 +608,7 @@ mod tests {
         })).unwrap();
         let available = tools(Some(&[ANALYZE.into()]));
         let args = arguments(&job, &available, ANALYZE, &json!({"logType":"driver"})).unwrap();
-        assert_eq!(args["accountId"], "a");
-        assert_eq!(args["virtualClusterId"], "v");
+        assert_eq!(args, json!({"jobId":"j","logType":"driver"}));
         for name in [RULES, "propose_rerun_job", "execute_sql_test", "find_job"] {
             assert!(arguments(&job, &available, name, &json!({})).is_err());
         }
