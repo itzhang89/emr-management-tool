@@ -14,3 +14,4 @@ src-tauri/gen/
 # Generated updater manifest
 /latest.json
 /docs/design
+.codex/config.toml
