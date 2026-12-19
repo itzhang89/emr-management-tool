@@ -756,8 +756,8 @@ export interface AppUpdateInfo {
 
 export interface McpStatus {
   running: boolean;
-  mcpPort?: number;
-  endpointUrl?: string;
+  mcpPort?: number | null;
+  endpointUrl?: string | null;
 }
 
 /** One advertised MCP tool for the MCP Server panel. */

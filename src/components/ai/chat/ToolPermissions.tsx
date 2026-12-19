@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { tauriClient } from "@/services/tauriClient";
 import { EMR_ASSISTANT } from "@/services/aiAnalyzeJob";
+import { toolCategory, toolCategoryLabels, toolLabels, toolPolicyLabel } from "@/components/ai/toolPresentation";
 
 export function ToolPermissions({
   assistantId,
@@ -36,31 +37,8 @@ export function ToolPermissions({
   const visible = (name: string) => assistantId !== EMR_ASSISTANT || name !== "list_accounts";
   const names = available.map((x) => x.name).filter(visible);
   const selected = value?.filter(visible) ?? names;
-  const groups: Record<string, string> = {
-    emr: "EMR",
-    logs: t("Logs"),
-    glue: "Glue / Athena",
-    dbhub: "DBHub",
-    runbook: t("Runbooks"),
-    workspace: t("Workspaces"),
-    missing: t("Unavailable")
-  };
-  const labels: Record<string, string> = {
-    ...Object.fromEntries(Object.entries(workspaceTools).map(([k, v]) => [k, t(v)])),
-    analyze_job_failure: t("Analyze job failure"),
-    find_job: t("Find job"),
-    list_accounts: t("Accounts"),
-    list_job_log_objects: t("List log files"),
-    get_job_log_text: t("Read log"),
-    match_runbooks: t("Match rules"),
-    propose_rerun_job: t("Rerun"),
-    execute_athena_sql: t("Run SQL"),
-    list_glue_databases: t("Databases"),
-    list_glue_tables: t("Tables"),
-    get_glue_table: t("Table details"),
-    list_athena_workgroups: t("Workgroups"),
-    compare_table_freshness: t("Compare table freshness")
-  };
+  const groups = { ...toolCategoryLabels, missing: "Unavailable" };
+  const labels = Object.fromEntries(Object.entries(toolLabels).map(([key, label]) => [key, t(label)]));
   function toggle(keys: string[], checked: boolean) {
     onChange(checked ? [...new Set([...selected, ...keys])] : selected.filter((n) => !keys.includes(n)));
   }
@@ -92,12 +70,12 @@ export function ToolPermissions({
         ) : (
           !names.length && <p className="p-3">{t("No tools advertised yet.")}</p>
         )}
-        {Object.entries(groups).map(([key, title]) => {
+        {Object.entries(groups).map(([key, label]) => {
+          const title = t(label);
           const rows = [...new Set([...names, ...selected])].filter((name) => {
             const tool = available.find((x) => x.name === name);
-            const group = !tool ? "missing" : name.includes("_log_") ? "logs" : tool.category;
             return (
-              key === group &&
+              key === toolCategory(tool) &&
               [name, labels[name], title, tool?.description]
                 .join(" ")
                 .toLowerCase()

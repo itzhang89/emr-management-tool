@@ -1,6 +1,6 @@
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, LoaderCircle } from "lucide-react";
+import { Copy, LoaderCircle, Triangle } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { toolCategory, toolCategoryLabels, toolLabels, toolPolicyLabel } from "@/components/ai/toolPresentation";
 
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -121,8 +122,9 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
 
   const {
     data: tools = [],
-    isLoading: toolsLoading,
+    isPending: toolsPending,
     isError: toolsError,
+    isLoadingError: toolsLoadingError,
     refetch: reloadTools
   } = useQuery({
     queryKey: ["mcp-tools", account?.id, account?.region],
@@ -130,9 +132,6 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
     enabled: expanded,
     refetchInterval: 5_000
   });
-
-  const builtinTools = useMemo(() => tools.filter((tool) => !tool.isDbhub), [tools]);
-  const dbhubTools = useMemo(() => tools.filter((tool) => tool.isDbhub), [tools]);
 
   const isRunning = status?.running ?? false;
   const mcpPort = status?.mcpPort ?? +port;
@@ -164,7 +163,9 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
 
   const busy = startMcp.isPending || stopMcp.isPending;
 
-  const endpointUrl = isRunning && !busy && !isError ? status?.endpointUrl : undefined;
+  const endpointUrl = status?.endpointUrl ?? (
+    status?.mcpPort != null || valid ? `http://127.0.0.1:${mcpPort}/mcp` : undefined
+  );
   const statusLabel = startMcp.isPending
     ? t("Starting MCP server...")
     : stopMcp.isPending
@@ -266,97 +267,100 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
             )}
             {!valid && <span className="text-xs text-destructive">1024 – 65535</span>}
           </div>
-          {endpointUrl && (
-            <>
-              <span>{t("Endpoint")}</span>
-              <div className="flex min-w-0 items-center gap-2">
-                <code className="truncate text-xs" title={endpointUrl}>
-                  {endpointUrl}
-                </code>
-                <Button
-                  size="icon"
-                  aria-label={t("Copy")}
-                  variant="ghost"
-                  className="size-7 shrink-0"
-                  onClick={copyEndpoint}
-                >
-                  <Copy className="size-4 stroke-[1.75]" />
-                </Button>
-              </div>
-            </>
-          )}
+          <span>{t("Endpoint")}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <code className="truncate text-xs" title={endpointUrl}>
+              {endpointUrl ?? "—"}
+            </code>
+            <Button
+              size="icon"
+              aria-label={t("Copy")}
+              variant="ghost"
+              className="size-7 shrink-0"
+              disabled={!endpointUrl}
+              onClick={copyEndpoint}
+            >
+              <Copy className="size-4 stroke-[1.75]" />
+            </Button>
+          </div>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
           {t("Local clients only. Chat works even when the MCP server is stopped.")}
         </p>
       </Card>
-      <Card className="rounded-xl p-4 shadow-none">
-        <h3 className="mb-3 text-sm font-semibold">{t("Configure Your AI Assistant")}</h3>
-        {endpointUrl ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-2">
-              {AGENTS.map((a) => (
-                <Button
-                  key={a.id}
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  aria-pressed={activeAgent === a.id}
-                  className="aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                  onClick={() => setActiveAgent(a.id)}
-                >
-                  {a.label}
-                </Button>
-              ))}
-            </div>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <Label className="block">{agent.lang === "bash" ? t("Command") : t("Configuration")}</Label>
-                  <p className="truncate font-mono text-xs text-muted-foreground">{agent.file}</p>
-                </div>
-                <Button variant="ghost" size="sm" onClick={copyConfig} className="shrink-0">
-                  <Copy className="mr-2 size-3" />
-                  {t("Copy")}
-                </Button>
+      <details className="group/disclosure rounded-xl border bg-card">
+        <McpDisclosureTitle title={t("Configure Your AI Assistant")} />
+        <div className="space-y-3 border-t p-4">
+          {endpointUrl ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {AGENTS.map((a) => (
+                  <Button
+                    key={a.id}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={activeAgent === a.id}
+                    className="aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                    onClick={() => setActiveAgent(a.id)}
+                  >
+                    {a.label}
+                  </Button>
+                ))}
               </div>
-              <Textarea
-                readOnly
-                value={agentConfig}
-                aria-label={t("Configuration")}
-                className="workspace-scroll h-32 resize-none bg-muted/50 font-mono text-xs"
-              />
-              <p className="text-xs text-muted-foreground">{t(agent.note)}</p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <Label className="block">{agent.lang === "bash" ? t("Command") : t("Configuration")}</Label>
+                    <p className="truncate font-mono text-xs text-muted-foreground">{agent.file}</p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={copyConfig} className="shrink-0">
+                    <Copy className="mr-2 size-3" />
+                    {t("Copy")}
+                  </Button>
+                </div>
+                <Textarea
+                  readOnly
+                  value={agentConfig}
+                  aria-label={t("Configuration")}
+                  className="workspace-scroll h-32 resize-none bg-muted/50 font-mono text-xs"
+                />
+                <p className="text-xs text-muted-foreground">{t(agent.note)}</p>
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("Enter a valid MCP port to generate client configuration.")}
+            </p>
+          )}
+        </div>
+      </details>
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget === e.target) expand(e.currentTarget.open);
+        }}
+        className="group/disclosure rounded-xl border bg-card"
+      >
+        <McpDisclosureTitle title={t("Available tools")} />
+        <div hidden={!expanded} className="space-y-3 border-t p-4">
+          {toolsError && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-xs text-destructive">
+                {t("Could not load tools.")}
+              </p>
+              <Button size="sm" variant="outline" onClick={() => reloadTools()}>
+                {t("Retry")}
+              </Button>
             </div>
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {t("Start the MCP server to get the endpoint and client configuration.")}
-          </p>
-        )}
-      </Card>
-      <details onToggle={(e) => expand(e.currentTarget.open)} className="rounded-xl border bg-card p-4">
-        <summary className="cursor-pointer text-sm font-medium">{t("Available tools")}</summary>
-        <div className="mt-3 space-y-3">
-          {toolsError ? (
-            <Button variant="outline" onClick={() => reloadTools()}>
-              {t("Retry")}
-            </Button>
-          ) : toolsLoading && tools.length === 0 ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <LoaderCircle className="size-4 animate-spin" />
+          )}
+          {toolsPending ? (
+            <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
               {t("Loading tools…")}
             </div>
-          ) : (
-            <>
-              <ToolGroup title={t("Built-in")} tools={builtinTools} />
-              <ToolGroup
-                title={t("DBHub (active account)")}
-                empty={t("No AI-enabled connections. Turn on Enabled for AI on a DBHub connection card.")}
-                tools={dbhubTools}
-              />
-            </>
-          )}
+          ) : !toolsLoadingError ? (
+            <ToolList key={JSON.stringify([account?.id, account?.region])} tools={tools} />
+          ) : null}
         </div>
       </details>
       <details className="rounded-xl border bg-card p-4">
@@ -374,31 +378,87 @@ export function McpServerPanel({ onAudit }: { onAudit?: () => void }) {
   );
 }
 
-function ToolGroup({ title, tools, empty }: { title: string; tools: McpToolInfo[]; empty?: string }) {
-  const t = useT();
+function McpDisclosureTitle({ title }: { title: string }) {
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <Label>{t(title)}</Label>
-        <Badge variant="secondary">{tools.length}</Badge>
-      </div>
-      {tools.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t(empty ?? "None.")}</p>
-      ) : (
-        <ul className="divide-y rounded-md border">
-          {tools.map((tool) => (
-            <li key={tool.name} className="space-y-1 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <code className="text-sm font-medium">{tool.name}</code>
-                <Badge variant={tool.enabled ? "default" : "outline"}>
-                  {tool.enabled ? t("enabled") : t("disabled")}
-                </Badge>
-              </div>
-              {tool.description ? <p className="text-xs text-muted-foreground">{tool.description}</p> : null}
-            </li>
-          ))}
-        </ul>
-      )}
+    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-open/disclosure:rounded-b-none [&::-webkit-details-marker]:hidden">
+      <Triangle
+        aria-hidden="true"
+        className="size-2 shrink-0 rotate-90 fill-current motion-safe:transition-transform group-open/disclosure:rotate-180"
+      />
+      {title}
+    </summary>
+  );
+}
+
+function ToolList({ tools }: { tools: McpToolInfo[] }) {
+  const t = useT();
+  const groups = useMemo(() => {
+    const byCategory = new Map<string, McpToolInfo[]>();
+    for (const tool of tools) {
+      const category = toolCategory(tool);
+      const key = Object.hasOwn(toolCategoryLabels, category) ? category : "other";
+      const rows = byCategory.get(key);
+      if (rows) rows.push(tool);
+      else byCategory.set(key, [tool]);
+    }
+    return byCategory;
+  }, [tools]);
+
+  if (!tools.length) return <p className="text-xs text-muted-foreground">{t("No tools advertised yet.")}</p>;
+
+  return (
+    <div className="divide-y overflow-hidden rounded-lg border">
+      {Object.entries({ ...toolCategoryLabels, other: "Other" }).map(([category, label]) => {
+        const rows = groups.get(category) ?? [];
+        if (!rows.length && category !== "dbhub") return null;
+
+        return (
+          <details key={category} open={category === "emr" || category === "logs"} className="group/category">
+            <summary className="flex cursor-pointer list-none items-center gap-2 bg-muted/60 px-3 py-1.5 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+              <Triangle
+                aria-hidden="true"
+                className="size-2 shrink-0 rotate-90 fill-current text-muted-foreground motion-safe:transition-transform group-open/category:rotate-180"
+              />
+              <span>
+                {t(label)} <span className="tabular-nums text-muted-foreground">· {rows.length}</span>
+              </span>
+            </summary>
+            {rows.length > 0 && (
+              <ul className="divide-y border-t">
+                {rows.map((tool) => {
+                  const label = toolLabels[tool.name] ?? (tool.isDbhub ? "Run SQL" : undefined);
+                  return (
+                    <li
+                      key={tool.name}
+                      title={tool.description ?? undefined}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <div className="min-w-0 wrap-anywhere">
+                        {label && <p className="font-medium">{t(label)}</p>}
+                        <code className="block text-xs text-muted-foreground">{tool.name}</code>
+                      </div>
+                      {!tool.enabled ? (
+                        <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-muted-foreground">
+                          {t("disabled")}
+                        </Badge>
+                      ) : category !== "other" ? (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {t(toolPolicyLabel(tool.name, category))}
+                        </span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {category === "dbhub" && !rows.some((tool) => tool.isDbhub) && (
+              <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                {t("No AI-enabled connections. Turn on Enabled for AI on a DBHub connection card.")}
+              </p>
+            )}
+          </details>
+        );
+      })}
     </div>
   );
 }
