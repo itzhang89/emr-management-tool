@@ -578,20 +578,20 @@ export function ChatPanel({
   };
 
   // Per-message actions, kept in handlers here so MessageList stays presentational.
-  const handleCopy = (message: ChatMessage) => {
+  const handleCopy = useCallback((message: ChatMessage) => {
     const text = message.content;
     if (!text) return;
     navigator.clipboard.writeText(text).then(
       () => toast.success(t("Copied to clipboard")),
       () => toast.error("Failed to copy to clipboard")
     );
-  };
+  }, [t]);
 
   /** Edit clicked on a past question: pull its text into the composer and grey it out. */
-  const handleEditRequest = (message: ChatMessage) => {
+  const handleEditRequest = useCallback((message: ChatMessage) => {
     setEditingMessage(message);
     setComposerText(message.content ?? "");
-  };
+  }, []);
 
   /** Esc or the composer's ✕: leave edit mode without touching the message. */
   const handleCancelEdit = () => {
@@ -676,9 +676,14 @@ export function ChatPanel({
   };
 
   /** Jump to the Providers tab with the provider of the session's currently selected model. */
-  const handleConfigureProvider = () => {
+  const handleConfigureProvider = useCallback(() => {
+    if (local) {
+      if (onConfigureAgents) onConfigureAgents();
+      else onConfigureModels();
+      return;
+    }
     onConfigureModels(effectiveProviderId ?? undefined);
-  };
+  }, [local, onConfigureAgents, onConfigureModels, effectiveProviderId]);
 
   const beginSidebarResize = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -705,30 +710,30 @@ export function ChatPanel({
     setSidebarWidth((current) => clampSidebarWidth(current + delta));
   };
 
-  const handleRegenerate = async (message: ChatMessage) => {
+  const handleRegenerate = useCallback(async (message: ChatMessage) => {
     try {
       await conversation.regenerate(message.id);
     } catch (error) {
       toast.error(errorMessage(error, "Failed to regenerate the answer"));
     }
-  };
+  }, [conversation.regenerate]);
 
-  const handleRegenerateWithModel = async (message: ChatMessage, modelId: string) => {
+  const handleRegenerateWithModel = useCallback(async (message: ChatMessage, modelId: string) => {
     try {
       await conversation.regenerate(message.id, modelId);
     } catch (error) {
       toast.error(errorMessage(error, "Failed to regenerate the answer"));
     }
-  };
+  }, [conversation.regenerate]);
 
   /** Switch which recorded answer of a message is displayed. */
-  const handleSwitchVersion = async (message: ChatMessage, versionId: string) => {
+  const handleSwitchVersion = useCallback(async (message: ChatMessage, versionId: string) => {
     try {
       await conversation.switchVersion(message.id, versionId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to switch the answer version");
     }
-  };
+  }, [conversation.switchVersion]);
 
   const handleMessageDelete = async () => {
     if (!messageDeleteTarget) return;
@@ -939,7 +944,7 @@ export function ChatPanel({
               editingMessageId={editingMessage?.id ?? null}
               onCopy={handleCopy}
               onEdit={handleEditRequest}
-              onConfigureProvider={local ? openAgents : () => void handleConfigureProvider()}
+              onConfigureProvider={handleConfigureProvider}
               onDelete={setMessageDeleteTarget}
               onRegenerate={handleRegenerate}
               onRegenerateWithModel={handleRegenerateWithModel}

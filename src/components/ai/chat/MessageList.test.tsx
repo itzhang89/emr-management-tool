@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { describe, expect, it, vi } from "vitest";
@@ -111,7 +111,7 @@ describe("MessageList", () => {
     );
 
     // A new message pulls the transcript to the end — the page is untouched.
-    expect(container.scrollTop).toBe(1000);
+    expect(container.scrollTop).toBe(700);
   });
 
   it("opens a conversation at its most recent messages", () => {
@@ -123,7 +123,61 @@ describe("MessageList", () => {
     // Loading finishing is when the stored transcript first has a height.
     rerender(list({ messages: [message(), message({ id: "m2", seq: 1 })] }));
 
-    expect(container.scrollTop).toBe(1000);
+    expect(container.scrollTop).toBe(700);
+  });
+
+  it("keeps a small scroll away from the bottom during streaming and when the reply is saved", () => {
+    const initial = [message()];
+    const streaming = { ...emptyStreamingTurn("s1"), text: "First lines" };
+    const { rerender } = render(list({ messages: initial, streaming }));
+    const container = transcript();
+    makeScrollable(container);
+    container.scrollTop = 700;
+    fireEvent.scroll(container);
+
+    container.scrollTop = 680;
+    fireEvent.scroll(container);
+    makeScrollable(container, 1040);
+    rerender(list({ messages: initial, streaming: { ...streaming, text: "More lines" } }));
+    expect(container.scrollTop).toBe(680);
+
+    rerender(list({ messages: [...initial, message({ id: "reply", seq: 1, role: "assistant" })] }));
+    expect(container.scrollTop).toBe(680);
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(container.scrollTop).toBe(740);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+  });
+
+  it("follows content growth only while reading the end of the transcript", () => {
+    let resize: () => void = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      render(list({ streaming: emptyStreamingTurn("s1") }));
+      const container = transcript();
+      makeScrollable(container);
+      act(() => resize());
+      expect(container.scrollTop).toBe(700);
+
+      container.scrollTop = 675;
+      fireEvent.scroll(container);
+      makeScrollable(container, 1100);
+      act(() => resize());
+      expect(container.scrollTop).toBe(675);
+
+      container.scrollTop = 800;
+      fireEvent.scroll(container);
+      makeScrollable(container, 1200);
+      act(() => resize());
+      expect(container.scrollTop).toBe(900);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("accepts per-message actions and passes them through", async () => {

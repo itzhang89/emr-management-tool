@@ -436,6 +436,7 @@ const ai: TranslationDictionary = {
   "Keep the history visible but stop sending it to the model ({shortcut})":
     "保留历史记录，但不再发送给模型（{shortcut}）",
   "Label (optional)": "标签（可选）",
+  "Jump to latest": "回到最新",
   "Loading conversation...": "正在加载对话...",
   "Loading conversations...": "正在加载对话列表...",
   "Could not load conversations.": "无法加载对话列表。",

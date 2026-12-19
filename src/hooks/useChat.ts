@@ -168,14 +168,31 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
   useEffect(() => {
     let dispose = () => {};
     let cancelled = false;
+    let frame: number | null = null;
+
+    // Keep applying all events in order. Only the UI update is batched.
+    const refreshTurn = (eventSessionId: string, immediate: boolean) => {
+      if (cancelled || sessionRef.current !== eventSessionId) return;
+      if (immediate) {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        bump();
+      } else if (frame === null) {
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          bump();
+        });
+      }
+    };
 
     const updateTurn = (
       eventSessionId: string,
-      apply: (turn?: StreamingTurn) => StreamingTurn
+      apply: (turn?: StreamingTurn) => StreamingTurn,
+      immediate = false
     ) => {
       const current = turnsRef.current[eventSessionId];
       turnsRef.current[eventSessionId] = apply(current);
-      if (sessionRef.current === eventSessionId) bump();
+      refreshTurn(eventSessionId, immediate);
     };
 
     void bindChatStreamEvents({
@@ -185,11 +202,11 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
         ),
       onTool: (event) =>
         updateTurn(event.sessionId, (turn) =>
-          applyToolEvent(turn ?? emptyStreamingTurn(event.sessionId), event)
+          applyToolEvent(turn ?? emptyStreamingTurn(event.sessionId), event), true
         ),
       onDone: (event) => {
         delete turnsRef.current[event.sessionId];
-        if (sessionRef.current === event.sessionId) bump();
+        refreshTurn(event.sessionId, true);
         // The persisted rows now hold everything the streaming turn showed; the
         // message list is refreshed even for a background conversation so it is
         // current when the user switches back.
@@ -202,7 +219,7 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
         // assistant row was already persisted carrying this error, and the
         // refreshed transcript renders it once.
         delete turnsRef.current[event.sessionId];
-        if (sessionRef.current === event.sessionId) bump();
+        refreshTurn(event.sessionId, true);
         void queryClient.invalidateQueries({ queryKey: chatMessagesKey(event.sessionId) });
         void queryClient.invalidateQueries({ queryKey: CHAT_SESSIONS_KEY });
       },
@@ -221,6 +238,7 @@ export function useChatConversation(sessionId: string | null, assistantId?: stri
 
     return () => {
       cancelled = true;
+      if (frame !== null) cancelAnimationFrame(frame);
       dispose();
     };
   }, [queryClient]);

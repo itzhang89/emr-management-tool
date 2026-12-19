@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -16,7 +16,7 @@ import { useT } from "@/i18n";
  * Links are shown as plain underlined text only: there is no shell plugin wired
  * up, so a click that did nothing would be worse than no link at all.
  */
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const components = useMemo(
     () => ({
       // Block code: a labelled, copyable panel. The `<pre>` from
@@ -73,7 +73,7 @@ export function Markdown({ text }: { text: string }) {
       {text}
     </ReactMarkdown>
   );
-}
+});
 
 /** Shared props react-markdown hands a component: HTML attributes plus its node. */
 type MarkdownProps = React.HTMLAttributes<HTMLElement> & { node?: unknown };
