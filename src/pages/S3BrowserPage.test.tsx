@@ -1,3 +1,7 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { tauriClient } from "@/services/tauriClient";
+import type { S3TransferReview } from "@/types/s3Transfer";
+import { getLanguagePreference, setLanguagePreference } from "@/i18n";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -130,14 +134,178 @@ vi.mock("@/components/s3/S3ObjectEditor", async () => {
 });
 
 function renderS3BrowserPage(props: React.ComponentProps<typeof S3BrowserPage> = {}) {
-  return render(
-    <TooltipProvider delayDuration={0}>
-      <S3BrowserPage {...props} />
-    </TooltipProvider>
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>
+      <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
+    </QueryClientProvider>
   );
+  return render(<S3BrowserPage {...props} />, { wrapper });
 }
 
 describe("S3BrowserPage", () => {
+  it("moves a folder to a different bucket with a new name after review", async () => {
+    const user = userEvent.setup();
+    const probe = vi.spyOn(tauriClient, "probeS3Transfer").mockImplementation(async (request) => ({
+      target: { bucket: request.targetBucket, key: `${request.parentPrefix}${request.name ?? "logs"}/` },
+      occupied: false
+    }));
+    const plan: S3TransferReview = {
+      id: "plan-test", owner: "123456789012", operation: "move",
+      source: { bucket: "logs-bucket", key: "logs/" },
+      target: { bucket: "data-bucket", key: "归档/合并/" },
+      sourceRegion: "us-east-1", targetRegion: "us-west-2", total: 2, bytes: 42,
+      streamBytes: 0, verification: "quick", exampleSource: "logs/stdout.log", exampleTarget: "归档/合并/stdout.log",
+      settings: { versioning: null, objectLock: null, policy: null, acl: null, publicAccess: null, ownership: null, encryption: null },
+      sourceVersioning: "Disabled", weakerEncryption: false, kms: false, archiveRestore: false
+    };
+    const review = vi.spyOn(tauriClient, "prepareS3Transfer").mockResolvedValue(plan);
+    const list = vi.spyOn(tauriClient, "listS3Transfers").mockResolvedValue([]);
+    const control = vi.spyOn(tauriClient, "controlS3Transfer").mockImplementation(async (request) => {
+      list.mockResolvedValue([request.action === "resolveObject"
+        ? { review: plan, phase: "deleting", committed: true, error: null, checked: 2, copied: 2, verified: 2, deleted: 0, skipped: 0, problem: null }
+        : { review: plan, phase: "copying", committed: false, error: null, checked: 2, copied: 1, verified: 0, deleted: 0, skipped: 0, problem: null }]);
+    });
+    try {
+      renderS3BrowserPage();
+      expect(screen.queryByRole("button", { name: /S3 transfers/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Actions for logs/" }));
+      await user.click(screen.getByRole("button", { name: "Move" }));
+      const picker = screen.getByRole("dialog", { name: "Move S3 folder" });
+      expect(within(picker).getByRole("button", { name: "logs/" })).toBeDisabled();
+      expect(within(picker).getByRole("checkbox", { name: "Detailed verification" })).not.toBeChecked();
+      await user.click(within(picker).getByRole("button", { name: "Buckets" }));
+      await user.click(within(picker).getByRole("button", { name: "data-bucket" }));
+      await user.click(within(picker).getByRole("button", { name: "Create folder" }));
+      await user.type(within(picker).getByRole("textbox", { name: "Folder name" }), "归档");
+      await user.click(within(picker).getByRole("button", { name: "Select new folder" }));
+      await user.click(within(picker).getByRole("checkbox", { name: "Use a new name after moving" }));
+      const name = within(picker).getByRole("textbox", { name: "New folder name" });
+      await user.clear(name);
+      await user.type(name, "合并");
+      const preview = within(picker).getByRole("button", { name: "Review transfer" });
+      await waitFor(() => expect(preview).toBeEnabled());
+      await user.click(preview);
+      expect(review).toHaveBeenCalledWith(expect.objectContaining({
+        operation: "move", source: { bucket: "logs-bucket", key: "logs/" },
+        targetBucket: "data-bucket", parentPrefix: "归档/", name: "合并", detailedVerification: false
+      }));
+      expect(await within(picker).findByText("Cross-region transfers can incur data transfer charges.")).toBeVisible();
+      expect(control).not.toHaveBeenCalled();
+      await user.click(within(picker).getByRole("button", { name: "Move into this folder" }));
+      expect(control).toHaveBeenCalledWith({ accountId: "acct-test", id: "plan-test", action: "start" });
+
+      const status = await screen.findByRole("region", { name: "Active S3 transfers" });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(within(status).getByText("Copying objects")).toBeVisible();
+      expect(within(status).getByRole("progressbar", { name: "Object copy progress" }))
+        .toHaveAttribute("aria-valuetext", "1 of 2 copied");
+
+      expect(status.closest("header")).toContainElement(screen.getByRole("button", { name: "S3 transfers (1)" }));
+      list.mockResolvedValue([{
+        review: plan, phase: "waitingObject", committed: false, error: null, checked: 2, copied: 1, verified: 0, deleted: 0, skipped: 0,
+        problem: { id: "conflict-test", source: "logs/stdout.log", target: "归档/合并/stdout.log",
+          message: "The destination exists with different content.", destination: { snapshot: { size: 42 } } }
+      }]);
+      const taskDialog = await screen.findByRole("dialog", { name: "S3 transfers" }, { timeout: 2500 });
+      await user.click(within(taskDialog).getByRole("checkbox", { name: "Apply to remaining name conflicts in this task" }));
+      await user.click(within(taskDialog).getByRole("button", { name: "Overwrite" }));
+      expect(control).toHaveBeenLastCalledWith({
+        accountId: "acct-test", id: "plan-test", action: "resolveObject",
+        resolution: { problemId: "conflict-test", decision: "overwrite", applyToRemaining: true }
+      });
+      await user.keyboard("{Escape}");
+      const deletion = await within(status).findByRole("progressbar", { name: "Source deletion progress" }, { timeout: 2500 });
+      expect(deletion).toHaveAttribute("aria-valuetext", "0 of 2 deleted");
+      list.mockResolvedValue([{
+        review: plan, phase: "completedWithSkips", committed: true, error: null,
+        checked: 2, copied: 1, verified: 1, deleted: 1, skipped: 1, problem: null
+      }]);
+      await waitFor(() => expect(screen.queryByRole("button", { name: /S3 transfers/ })).not.toBeInTheDocument(), { timeout: 2500 });
+      expect(toastInfo).toHaveBeenCalledWith("1 skipped. Source objects were kept.", expect.objectContaining({
+        action: expect.objectContaining({ label: "Task details" })
+      }));
+    } finally {
+      probe.mockRestore();
+      review.mockRestore();
+      control.mockRestore();
+      list.mockRestore();
+    }
+  });
+
+  it("sends detailed verification when the user opts in for a folder rename", async () => {
+    const user = userEvent.setup();
+    const probe = vi.spyOn(tauriClient, "probeS3Transfer").mockResolvedValue({
+      target: { bucket: "logs-bucket", key: "archive/" }, occupied: false
+    });
+    const prepare = vi.spyOn(tauriClient, "prepareS3Transfer").mockRejectedValue(new Error("test preview"));
+    try {
+      renderS3BrowserPage();
+      await user.click(screen.getByRole("button", { name: "Actions for logs/" }));
+      await user.click(screen.getByRole("button", { name: "Rename" }));
+      const picker = screen.getByRole("dialog", { name: "Rename S3 folder" });
+      await user.type(within(picker).getByRole("textbox", { name: "New folder name" }), "archive");
+      await user.click(within(picker).getByRole("checkbox", { name: "Detailed verification" }));
+      const button = within(picker).getByRole("button", { name: "Review transfer" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await user.click(button);
+      expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+        operation: "rename", name: "archive", detailedVerification: true
+      }));
+    } finally {
+      probe.mockRestore();
+      prepare.mockRestore();
+    }
+  });
+
+  it("offers Keep both for a copy into the file's current folder", async () => {
+    const user = userEvent.setup();
+    const probe = vi.spyOn(tauriClient, "probeS3Transfer").mockImplementation(async (request) => ({
+      target: { bucket: request.targetBucket, key: request.keepBoth ? "readme (1).txt" : "readme.txt" },
+      occupied: !request.keepBoth
+    }));
+    try {
+      renderS3BrowserPage();
+      await user.click(screen.getByRole("button", { name: "Actions for readme.txt" }));
+      await user.click(screen.getByRole("button", { name: "Copy to…" }));
+      const picker = screen.getByRole("dialog", { name: "Copy S3 file" });
+      const keepBoth = await within(picker).findByRole("button", { name: "Keep both" });
+      expect(within(picker).getByRole("button", { name: "Review transfer" })).toBeEnabled();
+      await user.click(keepBoth);
+      expect(await within(picker).findByText("s3://logs-bucket/readme (1).txt")).toBeVisible();
+      expect(within(picker).getByRole("button", { name: "Review transfer" })).toBeEnabled();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("validates the same-name folder rename in Chinese and restores focus on Escape", async () => {
+    const language = getLanguagePreference();
+    setLanguagePreference("zh");
+    const user = userEvent.setup();
+    const probe = vi.spyOn(tauriClient, "probeS3Transfer");
+    const view = renderS3BrowserPage();
+    try {
+      const trigger = screen.getByRole("button", { name: "logs/ 的操作" });
+      await user.click(trigger);
+      await user.click(screen.getByRole("button", { name: "重命名" }));
+      const picker = screen.getByRole("dialog", { name: "重命名 S3 目录" });
+      const name = within(picker).getByRole("textbox", { name: "新目录名" });
+      expect(name).toHaveFocus();
+      await user.type(name, "logs");
+      expect(within(picker).getByText("请输入与原目录不同的名称。")).toBeVisible();
+      expect(within(picker).getByRole("button", { name: "预览迁移" })).toBeDisabled();
+      expect(probe).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await waitFor(() => expect(trigger).toHaveFocus());
+    } finally {
+      probe.mockRestore();
+      view.unmount();
+      setLanguagePreference(language);
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();

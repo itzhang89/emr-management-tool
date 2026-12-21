@@ -7,7 +7,7 @@ import { ObjectIcon } from "@/components/s3/S3ObjectRow";
 import type { ObjectActions } from "@/components/s3/S3ObjectActions";
 import { useBrowserPane } from "@/hooks/useBrowserPane";
 import { formatBytes } from "@/components/s3/s3Format";
-import { type FormEvent, type KeyboardEvent, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { S3TransferDialog, type S3TransferIntent } from "@/components/s3/S3TransferDialog";
+import { S3TransferStatusStrip, S3TransferTasks, useS3TransferStatuses } from "@/components/s3/S3TransferTasks";
 import { S3PathPickerDialog } from "@/components/s3/S3PathPicker";
 import { S3ObjectEditor, type S3ObjectEditorHandle } from "@/components/s3/S3ObjectEditor";
 
@@ -102,6 +104,23 @@ export function S3BrowserPage({
   const selectedBucket = bucket ?? selectedS3Bucket ?? (buckets.isSuccess ? buckets.data?.[0]?.name : undefined);
   const currentS3Path = formatS3Path(selectedBucket, prefix) || "s3://";
   const [pathPickerOpen, setPathPickerOpen] = useState(false);
+  const [transferIntent, setTransferIntent] = useState<(S3TransferIntent & {
+    accountId: string;
+    prefix: string;
+  })>();
+  const [transferTasksAccount, setTransferTasksAccount] = useState<string>();
+  const transferTasksOpen = Boolean(accountId && transferTasksAccount === accountId);
+  const openTransferTasks = useCallback(() => setTransferTasksAccount(accountId), [accountId]);
+  const transferStatuses = useS3TransferStatuses(accountId, transferTasksOpen, openTransferTasks);
+  const activeTransfer = accountId && transferIntent?.accountId === accountId ? transferIntent : undefined;
+  const shownTransferProblem = useRef<string | undefined>(undefined);
+  const pendingTransferProblem = transferStatuses.data?.find((task) => task.phase === "waitingObject")?.problem?.id;
+  useEffect(() => {
+    if (accountId && pendingTransferProblem && !activeTransfer && shownTransferProblem.current !== pendingTransferProblem) {
+      shownTransferProblem.current = pendingTransferProblem;
+      setTransferTasksAccount(accountId);
+    }
+  }, [accountId, activeTransfer, pendingTransferProblem]);
 
   const pane = useBrowserPane();
   const filterRef = useRef<HTMLInputElement>(null);
@@ -517,6 +536,26 @@ export function S3BrowserPage({
   };
 
   const actions: ObjectActions = {
+    transfer: (entry, operation, returnFocus) => {
+      if (!accountId || !selectedBucket) return;
+      if (operation !== "copy" && [...drafts].some(([id, draft]) =>
+        id === draftId(draft.baseline.key) && draft.baseline.key.startsWith(entry.key)
+      )) {
+        toast.info(t("Save changes first"));
+        return;
+      }
+      const sourceParent = entry.key.slice(0, entry.key.slice(0, -1).lastIndexOf("/") + 1);
+      setTransferIntent({
+        accountId,
+        operation,
+        source: { bucket: selectedBucket, key: entry.key },
+        prefix: operation === "rename" ? sourceParent : prefix,
+        returnFocus: () => {
+          returnFocus();
+          if (document.activeElement === document.body) objectListRef.current?.focus();
+        }
+      });
+    },
     copy: (entry) => void copyS3Path(formatS3Path(selectedBucket, entry.key)),
     download: (entry) => void download(entry.key),
     remove: (entry) => {
@@ -761,11 +800,22 @@ export function S3BrowserPage({
       onFocus={(event) => setEditing(Boolean((event.target as HTMLElement).closest(".s3-object-editor")))}
     >
       <header className="flex shrink-0 items-center gap-2">
-        <h1 className="mr-auto text-xl font-bold tracking-tight">{t("S3 Browser")}</h1>
+        <h1 className="mr-auto shrink-0 text-xl font-bold tracking-tight">{t("S3 Browser")}</h1>
+        <S3TransferStatusStrip tasks={transferStatuses.data} onOpen={openTransferTasks} />
+        {accountId && (
+          <S3TransferTasks
+            key={accountId}
+            accountId={accountId}
+            accountName={activeAccount.data?.name ?? accountId}
+            open={transferTasksOpen}
+            query={transferStatuses}
+            onOpenChange={(open) => setTransferTasksAccount(open ? accountId : undefined)}
+          />
+        )}
         <Button
           variant="outline"
           size="sm"
-          className="h-8 bg-card text-table"
+          className="h-8 shrink-0 bg-card text-table"
           disabled={!selectedBucket || createFolder.isPending}
           onClick={() => {
             setNewFolderName("");
@@ -778,7 +828,7 @@ export function S3BrowserPage({
         </Button>
         <Button
           size="sm"
-          className="h-8 text-[13px]"
+          className="h-8 shrink-0 text-[13px]"
           disabled={!selectedBucket || transferPending}
           onClick={upload}
         >
@@ -786,6 +836,17 @@ export function S3BrowserPage({
           {uploadProgress ? t("Uploading {percent}%", { percent: uploadProgress.percent }) : t("Upload")}
         </Button>
       </header>
+      {activeTransfer && accountId && (
+        <S3TransferDialog
+          key={accountId}
+          accountId={accountId}
+          accountName={activeAccount.data?.name ?? accountId}
+          initial={{ bucket: activeTransfer.source.bucket, prefix: activeTransfer.prefix }}
+          intent={activeTransfer}
+          onClose={() => setTransferIntent(undefined)}
+          onStarted={() => setTransferIntent(undefined)}
+        />
+      )}
       {uploadProgress ? (
         <Card className="shrink-0 border-primary/20 bg-primary/5 py-3">
           <CardContent className="space-y-2 px-4 py-0">

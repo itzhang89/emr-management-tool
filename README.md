@@ -99,6 +99,7 @@ The app calls AWS directly through the SDK. Grant only the permissions needed fo
 | Logs (S3) | S3 | `s3:ListBucket`, `s3:GetObject` on the log bucket |
 | S3 Browser (read) | S3 | `s3:ListAllMyBuckets`, `s3:ListBucket`, `s3:GetObject`, `s3:GetBucketLocation` |
 | S3 Browser (edit) | S3 | `s3:PutObject`, `s3:DeleteObject` on target buckets |
+| S3 Browser (folder move/rename, copy file) | S3 | `s3:GetObject` and `s3:GetObjectTagging` on the source, `s3:PutObject`, `s3:PutObjectTagging` and `s3:GetObjectTagging` on the destination, plus the S3 Browser read permissions |
 
 Notes:
 
@@ -108,7 +109,7 @@ Notes:
 - Job submission needs `iam:PassRole` for the execution role ARN used in the submit form. Scope it to that role and `emr-containers.amazonaws.com`.
 - CloudWatch log permissions can be scoped to EMR log groups, for example `/aws/emr-containers/*`.
 - S3 Browser resolves bucket region automatically. The account region in Settings should still match your EMR virtual cluster region.
-- S3 rename uses `GetObject`, `PutObject`, and `DeleteObject`. It does not require `s3:CopyObject`.
+- Single-file rename uses `GetObject`, `PutObject`, and `DeleteObject`. Folder rename and move use the verified transfer workflow below.
 - If buckets use SSE-KMS, you may also need `kms:Decrypt` and `kms:GenerateDataKey` on the relevant KMS keys.
 - Use **Help → View Logs** in the menu bar to open the local app log when troubleshooting permissions or AWS API failures.
 
@@ -201,7 +202,47 @@ Add write actions on the buckets you want to edit:
 }
 ```
 
-Rename downloads the object and writes it back under a new key, so it needs `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on the same prefix. It does not use `s3:CopyObject`.
+Single-file rename downloads the object and writes it back under a new key. It needs `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on the same prefix.
+
+### Verified S3 transfers
+
+Use the S3 Browser row menu to move or rename a folder, or to copy a file.
+Folder transfers default to quick verification. S3 keeps the object content
+server-side while the app checks each destination key, size and copy receipt
+before deleting any source objects. Enable **Detailed verification** to also
+check metadata, tags and content checksums, including streaming verification
+when a full-object checksum is unavailable.
+
+The **S3 transfers** panel shows progress and lets you continue an interrupted
+task or clean up its destination copies before source deletion starts. The transfer preview lists objects and bucket
+settings first. After confirmation, object-level checks run in the background
+and pause for approval if the destination uses weaker encryption.
+
+Transfers check existing destination objects by content. Identical objects are
+skipped, and their source objects stay in place. A name conflict or an object
+failure can pause the task for a decision. Use **Overwrite** to replace the
+reviewed destination or **Skip object** to retain the source. You can apply
+the decision to later conflicts of the same kind within the task.
+
+- Folder moves and renames need `s3:DeleteObject` on the source and
+  `s3:GetBucketObjectLockConfiguration` on the source Bucket. An Object Lock
+  Bucket also requires `s3:GetObjectRetention` and `s3:GetObjectLegalHold`.
+- Use `s3:GetObjectVersionTagging` to verify tags on versioned objects.
+  To clean up destination copies, allow `s3:DeleteObject` and
+  `s3:DeleteObjectVersion` on the applicable destination paths.
+- Large transfers need `s3:AbortMultipartUpload` to stop incomplete uploads.
+  Streaming verification of a newly archived copy may need `s3:RestoreObject`.
+- For destination review, allow `s3:GetBucketVersioning`,
+  `s3:GetBucketObjectLockConfiguration`, `s3:GetBucketPolicy`,
+  `s3:GetBucketPolicyStatus`, `s3:GetBucketAcl`, `s3:GetBucketOwnershipControls`,
+  and `s3:GetEncryptionConfiguration` on the destination Bucket. Unreadable
+  settings appear as **Unknown**.
+- For KMS-encrypted objects, allow `kms:Decrypt` on source keys and
+  `kms:GenerateDataKey` and `kms:Decrypt` on the destination key.
+  Cross-region transfers use the destination Bucket's default encryption.
+- Task manifests and recovery state are stored in the local application database.
+  If S3 accepts a write and the app exits before recording its response, cleanup
+  leaves the unconfirmed object in place.
 
 ### Troubleshooting
 

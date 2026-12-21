@@ -65,6 +65,7 @@ export function S3ObjectList({
   });
   const rowActions = useMemo(
     () => ({
+      transfer: (...args: Parameters<ObjectActions["transfer"]>) => handlers.current.actions.transfer(...args),
       transferPending: actions.transferPending,
       deletePending: actions.deletePending,
       rename: (entry: S3ObjectEntry) => handlers.current.actions.rename(entry),

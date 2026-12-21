@@ -1,3 +1,13 @@
+import type {
+  S3TransferAction,
+  S3TransferDestination,
+  S3TransferIssue,
+  S3TransferJob,
+  S3TransferRequest,
+  S3TransferResolution,
+  S3TransferReview,
+  S3TransferStatus
+} from "@/types/s3Transfer";
 import { replyPreferences } from "@/services/aiPreferences";
 import { normalizeStartJobPayload } from "./startJobPayload";
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
@@ -261,6 +271,12 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     listS3Buckets: (request: { accountId?: string } = {}) => call<S3Bucket[]>("list_s3_buckets", request),
     listS3Objects: (request: { accountId?: string; bucket: string; prefix?: string }) =>
       call<S3ObjectEntry[]>("list_s3_objects", request),
+    probeS3Transfer: (request: S3TransferRequest) => call<S3TransferDestination>("probe_s3_transfer", request),
+    prepareS3Transfer: (request: S3TransferRequest) => call<S3TransferReview>("prepare_s3_transfer", request),
+    controlS3Transfer: (request: S3TransferJob & { action: S3TransferAction; resolution?: S3TransferResolution }) =>
+      call<void>("control_s3_transfer", request),
+    listS3Transfers: (accountId: string) => call<S3TransferStatus[]>("list_s3_transfers", { accountId }),
+    listS3TransferIssues: (request: S3TransferJob) => call<S3TransferIssue[]>("list_s3_transfer_issues", request),
     listS3JobLogObjects: (request: S3JobLogObjectsRequest) => call<S3JobLogObjectsResponse>("list_s3_job_log_objects", request),
     getS3JobLogObject: (request: { accountId?: string; bucket: string; key: string }) =>
       call<S3TextObject>("get_s3_job_log_object", request),
