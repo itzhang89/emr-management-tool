@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Folder, FolderPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -47,12 +46,14 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
   const t = useT();
   const queryClient = useQueryClient();
   const { operation, source } = intent;
+  const originalName = (source.key.endsWith("/") ? source.key.slice(0, -1) : source.key).split("/").at(-1) ?? "";
+  const initialName = operation === "rename" ? originalName : "";
   const [parent, setParent] = useState<Parent | null>(initial);
   const [draftFolder, setDraftFolder] = useState<string>();
   const [newFolder, setNewFolder] = useState<Parent>();
   const [rename, setRename] = useState(operation === "rename");
-  const [name, setName] = useState("");
-  const [checkedName, setCheckedName] = useState("");
+  const [name, setName] = useState(initialName);
+  const [checkedName, setCheckedName] = useState(initialName);
   useEffect(() => {
     const timer = window.setTimeout(() => setCheckedName(name), 250);
     return () => window.clearTimeout(timer);
@@ -62,9 +63,7 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
   const [review, setReview] = useState<S3TransferReview>();
   const backRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const originalName = (source.key.endsWith("/") ? source.key.slice(0, -1) : source.key).split("/").at(-1) ?? "";
   const copy = operation === "copy";
-  const move = operation === "move";
   const title = t(copy ? "Copy S3 file" : operation === "move" ? "Move S3 folder" : "Rename S3 folder");
   const confirmLabel = t(copy ? "Copy to this folder" : operation === "move" ? "Move into this folder" : "Rename folder");
   const selectedName = rename ? name : originalName;
@@ -131,10 +130,7 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
   return (
     <Dialog open onOpenChange={(open) => !open && !start.isPending && onClose()}>
       <DialogContent
-        className={cn("max-h-[calc(100dvh-2rem)] max-w-xl", move
-          ? "flex h-[min(42rem,calc(100dvh-2rem))] flex-col overflow-hidden"
-          : "overflow-y-auto"
-        )}
+        className="flex h-[min(42rem,calc(100dvh-2rem))] max-w-xl flex-col overflow-hidden"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           intent.returnFocus();
@@ -148,42 +144,37 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
             : "All files and subfolders will be transferred. The original files will be deleted after verification."
           )}</DialogDescription>
         </DialogHeader>
-        <div ref={bodyRef} className={move
-          ? "workspace-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-1"
-          : "contents"}
-        >
+        <div ref={bodyRef} className="workspace-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-1">
           {review ? <ReviewDetails accountName={accountName} review={review} /> : (
             <div className="min-w-0 space-y-3">
               <p className="break-all font-mono text-xs text-muted-foreground">{s3Path(source.bucket, source.key)}</p>
               {operation !== "rename" && (
                 <div className="rounded-md border">
                   <nav aria-label={t("Destination parent folder")}
-                    className={cn("flex items-center gap-0.5 border-b p-2 text-xs",
-                      move ? "workspace-scroll h-12 overflow-x-auto overflow-y-hidden" : "flex-wrap"
-                    )}
+                    className="workspace-scroll flex h-12 items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b p-2 text-xs"
                   >
                     <Button variant="ghost" size="sm" disabled={busy} onClick={() => navigate(null)}>{t("Buckets")}</Button>
                     {parent && (
                       <>
                         <ChevronRight aria-hidden className="size-3 shrink-0" />
                         <Button variant="ghost" size="sm" title={parent.bucket}
-                          className={move ? "shrink-0" : "h-auto max-w-full whitespace-normal break-all"}
+                          className="shrink-0"
                           disabled={busy} onClick={() => navigate({ bucket: parent.bucket, prefix: "" })}>{parent.bucket}</Button>
                         {pathParts.map((part, index) => (
-                          <div key={index} className={cn("flex max-w-full items-center gap-0.5", move && "shrink-0")}>
+                          <div key={index} className="flex shrink-0 items-center gap-0.5">
                             <ChevronRight aria-hidden className="size-3 shrink-0" />
                             <Button variant="ghost" size="sm" title={part || "/"}
-                              className={move ? "max-w-48" : "h-auto min-w-0 whitespace-normal break-all"}
+                              className="max-w-48"
                               disabled={busy} aria-current={index === pathParts.length - 1 ? "location" : undefined}
                               onClick={() => navigate({ bucket: parent.bucket, prefix: pathParts.slice(0, index + 1).join("/") + "/" })}
-                            ><span className={move ? "truncate" : undefined}>{part || "/"}</span></Button>
+                            ><span className="truncate">{part || "/"}</span></Button>
                           </div>
                         ))}
                       </>
                     )}
                   </nav>
                   <div key={parent ? s3Path(parent.bucket, parent.prefix) : "buckets"}
-                    className={cn("workspace-scroll overflow-auto p-2", move ? "h-36" : "max-h-40")}
+                    className="workspace-scroll h-36 overflow-auto p-2"
                   >
                     {newFolder ? (
                       <p className="px-2 py-1 text-sm text-muted-foreground">{t("This folder will be created by the transfer.")}</p>
@@ -213,29 +204,27 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
                       </Button>
                     )) : <p className="px-2 py-1 text-sm text-muted-foreground">{t("No matching buckets.")}</p>}
                   </div>
-                  {(move || (parent && !newFolder)) && (
-                    <div className={cn("border-t p-2", move && "min-h-14")}>
-                      {draftFolder === undefined ? (
-                        <Button variant="ghost" size="sm" disabled={busy || !parent || Boolean(newFolder || loadError) || loading} onClick={() => setDraftFolder("")}>
-                          <FolderPlus aria-hidden />{t("Create folder")}
-                        </Button>
-                      ) : (
-                        <div className="flex flex-wrap gap-2">
-                          <Input autoFocus aria-label={t("Folder name")} className="min-w-40 flex-1" value={draftFolder}
-                            disabled={busy} onChange={(event) => setDraftFolder(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                                event.preventDefault();
-                                saveNewFolder();
-                              }
-                            }} />
-                          <Button variant="outline" size="sm" disabled={busy || !nameAllowed(draftFolder)}
-                            onClick={saveNewFolder}>{t("Select new folder")}</Button>
-                          <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftFolder(undefined)}>{t("Cancel")}</Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <div className="min-h-14 border-t p-2">
+                    {draftFolder === undefined ? (
+                      <Button variant="ghost" size="sm" disabled={busy || !parent || Boolean(newFolder || loadError) || loading} onClick={() => setDraftFolder("")}>
+                        <FolderPlus aria-hidden />{t("Create folder")}
+                      </Button>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <Input autoFocus aria-label={t("Folder name")} className="min-w-40 flex-1" value={draftFolder}
+                          disabled={busy} onChange={(event) => setDraftFolder(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                              event.preventDefault();
+                              saveNewFolder();
+                            }
+                          }} />
+                        <Button variant="outline" size="sm" disabled={busy || !nameAllowed(draftFolder)}
+                          onClick={saveNewFolder}>{t("Select new folder")}</Button>
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftFolder(undefined)}>{t("Cancel")}</Button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
               {operation === "move" && (

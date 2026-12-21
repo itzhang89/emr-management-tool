@@ -236,7 +236,7 @@ describe("S3BrowserPage", () => {
   it("sends detailed verification when the user opts in for a folder rename", async () => {
     const user = userEvent.setup();
     const probe = vi.spyOn(tauriClient, "probeS3Transfer").mockResolvedValue({
-      target: { bucket: "logs-bucket", key: "archive/" }, occupied: false
+      target: { bucket: "logs-bucket", key: "logs-archive/" }, occupied: false
     });
     const prepare = vi.spyOn(tauriClient, "prepareS3Transfer").mockRejectedValue(new Error("test preview"));
     try {
@@ -244,13 +244,14 @@ describe("S3BrowserPage", () => {
       await user.click(screen.getByRole("button", { name: "Actions for logs/" }));
       await user.click(screen.getByRole("button", { name: "Rename" }));
       const picker = screen.getByRole("dialog", { name: "Rename S3 folder" });
-      await user.type(within(picker).getByRole("textbox", { name: "New folder name" }), "archive");
+      const name = within(picker).getByRole("textbox", { name: "New folder name" });
+      await user.type(name, "-archive");
       await user.click(within(picker).getByRole("checkbox", { name: "Detailed verification" }));
       const button = within(picker).getByRole("button", { name: "Review transfer" });
       await waitFor(() => expect(button).toBeEnabled());
       await user.click(button);
       expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
-        operation: "rename", name: "archive", detailedVerification: true
+        operation: "rename", name: "logs-archive", detailedVerification: true
       }));
     } finally {
       probe.mockRestore();
@@ -292,7 +293,7 @@ describe("S3BrowserPage", () => {
       const picker = screen.getByRole("dialog", { name: "重命名 S3 目录" });
       const name = within(picker).getByRole("textbox", { name: "新目录名" });
       expect(name).toHaveFocus();
-      await user.type(name, "logs");
+      expect(name).toHaveValue("logs");
       expect(within(picker).getByText("请输入与原目录不同的名称。")).toBeVisible();
       expect(within(picker).getByRole("button", { name: "预览迁移" })).toBeDisabled();
       expect(probe).not.toHaveBeenCalled();
