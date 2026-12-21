@@ -250,7 +250,7 @@ export function AiAssistantPage(nav: JobNavigation) {
         const primaryTab = target.closest("[data-ai-primary-tab]");
         const ruleRow = target.closest("[data-rule]");
         // The top-level shortcut runs from the reading area and rule list.
-        // Keep focus traversal inside forms, toolbars and nested tab lists.
+        // Leave focus alone inside forms, toolbars and nested tab lists.
         if (!primaryTab && !ruleRow && target.closest(
           'input, textarea, select, [contenteditable], button, a[href], [role="tablist"], [role="combobox"]'
         )) return;
@@ -261,8 +261,8 @@ export function AiAssistantPage(nav: JobNavigation) {
         switchPage(tab === "chat" ? "runbooks" : "chat", focusTab);
       }
     };
-    window.addEventListener("keydown", cycle);
-    return () => window.removeEventListener("keydown", cycle);
+    document.addEventListener("keydown", cycle);
+    return () => document.removeEventListener("keydown", cycle);
   }, [tab, switchPage]);
   const panels = [
     [

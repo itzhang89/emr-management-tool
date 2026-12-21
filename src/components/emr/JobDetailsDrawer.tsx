@@ -179,7 +179,11 @@ export function JobDetailsDrawer({
         overlayClassName="bg-black/15"
         showCloseButton={false}
         style={{ width: full ? "100vw" : `min(${width}px, 100vw)` }}
-        onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus(); }}
+        onCloseAutoFocus={(event) => {
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          onRestoreFocus();
+        }}
         onKeyDown={(event) => {
           const target = event.target as HTMLElement;
           if (confirm || moreOpen || event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey ||

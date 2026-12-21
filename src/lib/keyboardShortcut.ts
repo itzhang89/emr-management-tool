@@ -20,6 +20,12 @@ export function isImeComposing(
   );
 }
 
+export function isFocusTraversalKey(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">
+) {
+  return event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey;
+}
+
 function modKeyLabel() {
   return isMacPlatform() ? "⌘" : "Ctrl";
 }

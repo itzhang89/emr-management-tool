@@ -592,11 +592,8 @@ describe("ApplicationConfigTemplatesPage", () => {
     await user.type(screen.getByRole("textbox", { name: "Name" }), "-draft");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     const keep = screen.getByRole("button", { name: "Keep editing" });
-    const discard = screen.getByRole("button", { name: "Discard" });
     expect(keep).toHaveFocus();
     for (const shift of [false, true]) {
-      await user.tab({ shift });
-      expect(discard).toHaveFocus();
       await user.tab({ shift });
       expect(keep).toHaveFocus();
     }
@@ -608,14 +605,16 @@ describe("ApplicationConfigTemplatesPage", () => {
     expect(updateTemplate).not.toHaveBeenCalled();
   });
 
-  it("cycles editor views and preserves keyboard traversal inside the visual form", async () => {
+  it("cycles editor views and leaves the visual form out of the shortcut", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(screen.getByRole("button", { name: "New template" }));
     expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute("aria-selected", "true");
-    await user.click(screen.getByRole("textbox", { name: "Job name rule" }));
-    await user.tab();
-    expect(screen.getByRole("button", { name: "Preview job name" })).toHaveFocus();
+    const rule = screen.getByRole("textbox", { name: "Job name rule" });
+    await user.click(rule);
+    fireEvent.keyDown(rule, { key: "Tab" });
+    expect(rule).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute("aria-selected", "true");
     await user.click(screen.getByRole("tab", { name: "Visual editor" }));
     await user.tab();
     expect(screen.getByRole("tab", { name: "Template JSON" })).toHaveAttribute("aria-selected", "true");

@@ -131,7 +131,11 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
     <Dialog open onOpenChange={(open) => !open && !start.isPending && onClose()}>
       <DialogContent
         className="flex h-[min(42rem,calc(100dvh-2rem))] max-w-xl flex-col overflow-hidden"
+        onEscapeKeyDown={(event) => {
+          if (start.isPending) event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
+          if (event.defaultPrevented) return;
           event.preventDefault();
           intent.returnFocus();
         }}

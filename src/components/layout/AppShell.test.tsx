@@ -264,10 +264,12 @@ describe("AppShell", () => {
     expect(history).toHaveTextContent(/(Ctrl|⌘)\+1/);
     expect(within(groups[1]).getByRole("button", { name: "DBHub" })).toHaveTextContent(/\+6/);
     expect(screen.getByRole("button", { name: "Settings" })).toHaveTextContent(/\+,/);
-    await user.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    const collapse = screen.getByRole("button", { name: "Collapse navigation" });
+    await user.click(collapse);
     await user.tab();
-    await user.tab();
-    expect(history).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(collapse).toHaveFocus();
+    act(() => history.focus());
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/Job History.*\+1/);
     await user.keyboard("{Meta>}0{/Meta}");
     expect(screen.getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current");
@@ -628,12 +630,23 @@ describe("AppShell", () => {
     const queryClient = new QueryClient();
     renderAppShell(queryClient);
 
+    const navigation = screen.getByRole("button", { name: "Collapse navigation" });
+    act(() => navigation.focus());
     await user.keyboard("{Meta>}e{/Meta}");
-    expect(await screen.findByRole("dialog", { name: /Switch AWS Account/i })).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: /Switch AWS Account/i });
+    const accounts = within(dialog).getByRole("listbox");
+    expect(accounts).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(accounts).toHaveFocus();
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    await user.tab();
+    expect(close).toHaveFocus();
 
     await user.keyboard("{Escape}");
 
     expect(screen.queryByRole("dialog", { name: /Switch AWS Account/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(document.body).toHaveFocus());
     expect(setActiveAccountMutate).not.toHaveBeenCalled();
   });
 

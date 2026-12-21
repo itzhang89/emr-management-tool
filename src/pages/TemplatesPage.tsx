@@ -48,8 +48,8 @@ function TemplateTabs({ initial, onUse }: { initial: TemplateDestination; onUse?
       // Radix activates the focused trigger and keeps focus out of hidden panels.
       if (!event.repeat) tabs[(index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length].focus();
     };
-    window.addEventListener("keydown", cycle);
-    return () => window.removeEventListener("keydown", cycle);
+    document.addEventListener("keydown", cycle);
+    return () => document.removeEventListener("keydown", cycle);
   }, [editing]);
 
   return (

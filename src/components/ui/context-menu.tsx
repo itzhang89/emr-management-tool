@@ -9,26 +9,34 @@ import { ChevronRight } from "lucide-react";
 // day a transitive dependency is pruned.
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
+import { useOverlayFocus } from "./overlayKeyboard";
 
 const ContextMenu = ContextMenuPrimitive.Root;
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
 const ContextMenuSub = ContextMenuPrimitive.Sub;
+const ContextMenuEscape = React.createContext<((event: KeyboardEvent) => void) | undefined>(undefined);
 
 const ContextMenuContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
->(({ className, ...props }, ref) => (
-  <ContextMenuPrimitive.Portal>
-    <ContextMenuPrimitive.Content
-      ref={ref}
-      className={cn(
-        "z-50 min-w-40 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
-        className
-      )}
-      {...props}
-    />
-  </ContextMenuPrimitive.Portal>
-));
+>(({ className, ...props }, ref) => {
+  const focus = useOverlayFocus(props);
+  return (
+    <ContextMenuEscape.Provider value={focus.onEscapeKeyDown}>
+      <ContextMenuPrimitive.Portal>
+        <ContextMenuPrimitive.Content
+          ref={ref}
+          className={cn(
+            "z-50 min-w-40 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
+            className
+          )}
+          {...props}
+          {...focus}
+        />
+      </ContextMenuPrimitive.Portal>
+    </ContextMenuEscape.Provider>
+  );
+});
 ContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName;
 
 const ContextMenuItem = React.forwardRef<
@@ -67,16 +75,23 @@ ContextMenuSubTrigger.displayName = ContextMenuPrimitive.SubTrigger.displayName;
 const ContextMenuSubContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.SubContent>
->(({ className, ...props }, ref) => (
-  <ContextMenuPrimitive.SubContent
-    ref={ref}
-    className={cn(
-      "z-50 min-w-40 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
-      className
-    )}
-    {...props}
-  />
-));
+>(({ className, onEscapeKeyDown, ...props }, ref) => {
+  const onMenuEscape = React.useContext(ContextMenuEscape);
+  return (
+    <ContextMenuPrimitive.SubContent
+      ref={ref}
+      className={cn(
+        "z-50 min-w-40 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
+        className
+      )}
+      {...props}
+      onEscapeKeyDown={(event) => {
+        onEscapeKeyDown?.(event);
+        if (!event.defaultPrevented) onMenuEscape?.(event);
+      }}
+    />
+  );
+});
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
 const ContextMenuSeparator = React.forwardRef<

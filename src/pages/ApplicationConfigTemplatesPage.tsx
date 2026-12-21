@@ -623,7 +623,7 @@ function JobConfigTemplateEditor({
         return;
       }
       if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        // Form controls retain their normal tab order. The view tabs cycle when focused.
+        // The shortcut applies to the view tabs and leaves form focus alone.
         if (pending || (event.target instanceof Element && event.target.closest("[data-template-form]"))) return;
         const views = blocked ? ["form", "json"] : ["form", "json", "preview"];
         const next = views[(views.indexOf(view) + (event.shiftKey ? -1 : 1) + views.length) % views.length];
@@ -639,8 +639,8 @@ function JobConfigTemplateEditor({
         if (!event.repeat) save();
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
   });
   function locateIssue({ target }: TemplateIssue) {
     if (!target || !form.current) return false;

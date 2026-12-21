@@ -28,7 +28,7 @@ import { useAwsAccounts } from "@/hooks/useAwsSettings";
 import { useT, type Translator } from "@/i18n";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import { formatModShortcut, getPageNavigationIndex, isAccountSwitchKey, isImeComposing, isPageCycleNextKey, isPageCyclePreviousKey, isSettingsShortcut, isShortcutsHelpKey, isSidebarToggleKey } from "@/lib/keyboardShortcut";
+import { formatModShortcut, getPageNavigationIndex, isAccountSwitchKey, isFocusTraversalKey, isImeComposing, isPageCycleNextKey, isPageCyclePreviousKey, isSettingsShortcut, isShortcutsHelpKey, isSidebarToggleKey } from "@/lib/keyboardShortcut";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { SubmitJobPage } from "@/pages/SubmitJobPage";
 import { bottomNavItems, navigationGroups, type NavItem, type PageId } from "@/pages/pageMeta";
@@ -296,6 +296,18 @@ export function AppShell() {
       setDownloadPercent(null);
     }
   }, [availableUpdate, installingUpdate, t]);
+
+  useEffect(() => {
+    function preventUnhandledTab(event: KeyboardEvent) {
+      if (event.defaultPrevented || isImeComposing(event) || !isFocusTraversalKey(event)) return;
+      if (document.querySelector("[data-control-navigation]")) return;
+      event.preventDefault();
+    }
+
+    // Page shortcuts run on document before the event reaches this fallback.
+    window.addEventListener("keydown", preventUnhandledTab);
+    return () => window.removeEventListener("keydown", preventUnhandledTab);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

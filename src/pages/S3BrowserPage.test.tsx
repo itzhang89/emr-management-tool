@@ -280,7 +280,7 @@ describe("S3BrowserPage", () => {
     }
   });
 
-  it("validates the same-name folder rename in Chinese and restores focus on Escape", async () => {
+  it("validates the same-name folder rename in Chinese and dismisses it on Escape without moving focus to the trigger", async () => {
     const language = getLanguagePreference();
     setLanguagePreference("zh");
     const user = userEvent.setup();
@@ -299,7 +299,7 @@ describe("S3BrowserPage", () => {
       expect(probe).not.toHaveBeenCalled();
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      await waitFor(() => expect(trigger).toHaveFocus());
+      await waitFor(() => expect(document.body).toHaveFocus());
     } finally {
       probe.mockRestore();
       view.unmount();
@@ -1091,7 +1091,7 @@ describe("S3BrowserPage", () => {
     const renameInput = screen.getByDisplayValue("readme.txt");
     await user.clear(renameInput);
     await user.type(renameInput, "notes.txt");
-    await user.tab();
+    await user.keyboard("{Enter}");
 
     expect(renameMutateAsync).toHaveBeenCalledWith({
       bucket: "logs-bucket",

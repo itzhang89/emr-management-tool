@@ -408,7 +408,7 @@ describe("JobHistoryPage", () => {
     expect(rowCount()).toBe(15);
   });
 
-  it("opens the drawer, copies the job id and restores the triggering row on Escape", async () => {
+  it("opens the drawer, copies the job id and closes on Escape without focusing the row action", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -430,7 +430,7 @@ describe("JobHistoryPage", () => {
     expect(more).toHaveFocus();
     expect(screen.getByRole("dialog", { name: /Job run details/i })).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    expect(within(screen.getByRole("row", { name: /running-etl RUNNING/i })).getByRole("button", { name: /Detail/i })).toHaveFocus();
+    expect(document.body).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: /Job run details/i })).not.toBeInTheDocument();
   });
 
@@ -622,7 +622,7 @@ describe("JobHistoryPage", () => {
     expect(history).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens details on row double-click and returns focus for keyboard navigation", async () => {
+  it("opens details on row double-click and keeps arrow navigation available after Escape", async () => {
     const user = userEvent.setup();
     jobs = jobs.filter((job) => job.id === "job-running" || job.id === "job-failed");
     renderJobHistoryPage();
@@ -644,7 +644,7 @@ describe("JobHistoryPage", () => {
     expect(screen.getByRole("dialog", { name: "Job run details" })).toBeInTheDocument();
     expect(describeJob).toHaveBeenLastCalledWith("job-running", "vc-1");
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(first).toHaveFocus());
+    expect(document.body).toHaveFocus();
 
     await user.keyboard("{ArrowDown}");
     expect(second).toHaveFocus();
@@ -935,11 +935,11 @@ describe("JobHistoryPage", () => {
     expect(screen.getByRole("tab", { name: "running-etl" })).toHaveAttribute("aria-selected", "true");
 
     // Brackets are userEvent descriptor syntax, so fire the events directly.
-    fireEvent.keyDown(window, { key: "]", code: "BracketRight", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(document.activeElement!, { key: "]", code: "BracketRight", metaKey: true, shiftKey: true });
     expect(screen.getByRole("tab", { name: "Job History" })).toHaveAttribute("aria-selected", "true");
 
     // Wrapping backwards from the first tab lands on the last one.
-    fireEvent.keyDown(window, { key: "[", code: "BracketLeft", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(document.activeElement!, { key: "[", code: "BracketLeft", metaKey: true, shiftKey: true });
     expect(screen.getByRole("tab", { name: "running-etl" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -962,7 +962,7 @@ describe("JobHistoryPage", () => {
 
     renderJobHistoryPage();
     const event = new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true });
-    window.dispatchEvent(event);
+    document.body.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(true);
     expect(screen.getByRole("tab", { name: "Job History" })).toBeInTheDocument();
@@ -994,13 +994,13 @@ describe("JobHistoryPage", () => {
     // is what has to move the ring.
     expect(screen.getByRole("tab", { name: "running-etl" })).not.toHaveFocus();
 
-    fireEvent.keyDown(window, { key: "]", code: "BracketRight", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(document.activeElement!, { key: "]", code: "BracketRight", metaKey: true, shiftKey: true });
 
     // The pane follows the value, but so must the ring — otherwise the user
     // sees the highlight sitting on the tab they just left.
     expect(screen.getByRole("tab", { name: "Job History" })).toHaveFocus();
 
-    fireEvent.keyDown(window, { key: "[", code: "BracketLeft", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(document.activeElement!, { key: "[", code: "BracketLeft", metaKey: true, shiftKey: true });
     expect(screen.getByRole("tab", { name: "running-etl" })).toHaveFocus();
   });
 

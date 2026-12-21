@@ -151,8 +151,8 @@ export function JobHistoryPage({
         closeTab(activeTabId);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [activeTabId, closeTab, controlNavigation, cycleTab, openDraft, t]);
 
   // A tab's snapshot handler has to keep its identity between renders: the tab
@@ -208,7 +208,7 @@ export function JobHistoryPage({
   const historyActive = activeTabId === HISTORY_TAB_ID;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div data-control-navigation={controlNavigation || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <Tabs
         value={activeTabId}
         onValueChange={selectTab}
