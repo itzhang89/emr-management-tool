@@ -30,7 +30,7 @@ pub fn remember_bucket_region(account_id: &str, bucket: &str, region: &str) {
     }
 }
 
-fn client_for_region(runtime: &AwsRuntime, region: &str) -> aws_sdk_s3::Client {
+pub(crate) fn client_for_region(runtime: &AwsRuntime, region: &str) -> aws_sdk_s3::Client {
     if runtime.account.region == region {
         return aws_sdk_s3::Client::new(&runtime.config);
     }
@@ -44,7 +44,7 @@ fn client_for_region(runtime: &AwsRuntime, region: &str) -> aws_sdk_s3::Client {
     aws_sdk_s3::Client::new(&regional_config)
 }
 
-async fn resolve_bucket_region(runtime: &AwsRuntime, bucket: &str) -> AppResult<String> {
+pub(crate) async fn resolve_bucket_region(runtime: &AwsRuntime, bucket: &str) -> AppResult<String> {
     if let Some(region) = cached_bucket_region(&runtime.account.id, bucket) {
         return Ok(region);
     }

@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod redact;
 pub mod runbooks;
 pub mod s3;
+pub mod s3_transfer;
 pub mod secrets_manager;
 pub mod system;
 pub mod templates;

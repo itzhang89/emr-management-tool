@@ -1056,6 +1056,7 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
     crate::db::redact::migrate(pool).await?;
     crate::db::dbhub::migrate(pool).await?;
     crate::db::runbooks::migrate(pool).await?;
+    crate::db::s3_transfers::migrate(pool).await?;
 
     Ok(())
 }

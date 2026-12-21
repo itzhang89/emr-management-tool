@@ -4,6 +4,7 @@ pub mod llm;
 pub mod redact;
 pub mod repository;
 pub mod runbooks;
+pub mod s3_transfers;
 
 use crate::error::{AppError, AppResult};
 use chrono::{DateTime, Utc};
