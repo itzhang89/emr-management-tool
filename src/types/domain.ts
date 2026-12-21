@@ -1702,6 +1702,7 @@ export interface HistoryProgress {
   // AWS scan boundaries are seconds. UI timers use epoch milliseconds.
   target: { start: number; end: number };
   coverage: [number, number][];
+  completed: { start: number; end: number }[];
   current: { start: number; end: number } | null;
   processed: number;
   startedAt: number;

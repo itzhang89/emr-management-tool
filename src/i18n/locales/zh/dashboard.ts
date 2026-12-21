@@ -15,7 +15,7 @@ const dashboard: TranslationDictionary = {
   "Retry in {seconds}s": "{seconds} 秒后重试",
   "Some history is missing": "部分历史数据尚未同步",
   "{count} records processed": "已处理 {count} 条记录",
-  "Time covered · {percent}%": "时间覆盖率 · {percent}%",
+  "This sync · {percent}%": "本次同步 · {percent}%",
   "Elapsed {minutes}m {seconds}s": "已用 {minutes} 分 {seconds} 秒",
   "Scanning {range}": "正在同步 {range}",
   "You can keep working.": "同步期间可继续操作。",

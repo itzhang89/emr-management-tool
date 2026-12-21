@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { HistorySync } from "./HistorySync";
-import { connectHistorySync, coveragePercent, useHistorySyncStore } from "@/stores/historySyncStore";
+import { connectHistorySync, syncPercent, useHistorySyncStore } from "@/stores/historySyncStore";
 import type { HistoryProgress } from "@/types/domain";
 
 let emit: (event: { payload: HistoryProgress }) => void;
@@ -17,6 +17,7 @@ vi.mock("@/services/tauriClient", () => ({ tauriClient: { listHistorySyncProgres
 const sample: HistoryProgress = {
   accountId: "a", region: "us-east-1", virtualClusterId: "cluster",
   target: { start: 100, end: 200 }, coverage: [[0, 120], [160, 230]], current: { start: 120, end: 160 },
+  completed: [{ start: 160, end: 180 }],
   processed: 45, revision: 1, status: "scanning", startedAt: Date.now(), retryAt: null
 };
 const accounts = ["a", "b"].map((id) => ({
@@ -29,10 +30,23 @@ afterEach(() => {
 });
 
 describe("history sync", () => {
-  it("clips disjoint coverage to the selected time range", () => {
-    expect(coveragePercent(sample)).toBe(60);
-    expect(coveragePercent(sample, 150)).toBe(80);
-    expect(coveragePercent(sample, 160)).toBe(100);
+  it("excludes cached time and clips both completed and pending windows to the dashboard", () => {
+    expect(syncPercent([{ ...sample, completed: [] }])).toBe(0);
+    expect(syncPercent([sample])).toBe(33); // 20 done, 40 missing, 40 cached
+    expect(syncPercent([sample], 150)).toBe(66);
+    expect(syncPercent([sample], 160)).toBe(100);
+    expect(syncPercent([{ ...sample, status: "waiting" }])).toBe(33);
+  });
+
+  it("counts only newly missing time when extending the target and weights concurrent runs by work", () => {
+    const expanded = { ...sample, target: { start: -20, end: 230 } };
+    expect(syncPercent([expanded])).toBe(25); // 20 done, 60 missing
+    const complete: HistoryProgress = {
+      ...sample, accountId: "b", status: "complete", coverage: [[100, 200]],
+      completed: [{ start: 100, end: 120 }]
+    };
+    expect(syncPercent([complete])).toBe(100);
+    expect(syncPercent([sample, complete])).toBe(50); // 40 done, 40 missing
   });
 
   it("ignores stale snapshots, suppresses fast scans and expires completion", async () => {
@@ -65,6 +79,7 @@ describe("history sync", () => {
     </TooltipProvider></QueryClientProvider>);
     fireEvent.click(screen.getByRole("button", { name: "History sync · 2" }));
     const panel = within(await screen.findByRole("dialog"));
+    expect(panel.getAllByText("This sync · 33%")).toHaveLength(2);
     expect(panel.getAllByText(/Profile /).map((el) => el.textContent)).toEqual(["Profile a", "Profile b"]);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();

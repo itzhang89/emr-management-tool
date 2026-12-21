@@ -54,6 +54,8 @@ pub struct HistoryProgress {
     key: SyncKey,
     target: Window,
     coverage: Vec<(i64, i64)>,
+    // Only windows committed by this worker, excluding cached history and foreground refreshes.
+    completed: Vec<Window>,
     current: Option<Window>,
     processed: usize,
     started_at: i64,
@@ -252,6 +254,7 @@ impl JobSync {
             key: self.key.clone(),
             target: Window { start: 0, end: 0 },
             coverage: vec![],
+            completed: vec![],
             current: None,
             processed: 0,
             started_at: Utc::now().timestamp_millis(),
@@ -418,6 +421,12 @@ impl JobSync {
                     window.end,
                 )
                 .await?;
+                if let Some(report) = progress.as_deref_mut() {
+                    // Keep both counters consistent even if a dense window was split and
+                    // the next page fails before the worker reloads SQLite coverage.
+                    report.completed.push(window);
+                    report.coverage.push((window.start, window.end));
+                }
             } else if window.end - window.start > 1 {
                 // Keep the same fixed bounds on each page. Split dense windows newest first.
                 let mid = window.start + (window.end - window.start) / 2;
@@ -519,6 +528,10 @@ mod tests {
                 end: 200,
             },
             coverage: vec![(120, 200)],
+            completed: vec![Window {
+                start: 120,
+                end: 140,
+            }],
             current: Some(Window {
                 start: 100,
                 end: 120,
@@ -537,6 +550,7 @@ mod tests {
         assert_eq!(payload["retryAt"], 260_000);
         assert_eq!(payload["startedAt"], 200_000);
         assert_eq!(payload["coverage"][0][0], 120);
+        assert_eq!(payload["completed"][0]["end"], 140);
         assert_eq!(payload["target"]["end"], 200);
     }
 

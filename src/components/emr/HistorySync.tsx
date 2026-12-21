@@ -9,7 +9,7 @@ import { useLocale, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { emrService } from "@/services/emrService";
 import { tauriClient } from "@/services/tauriClient";
-import { connectHistorySync, coveragePercent, syncKey, useHistorySyncStore } from "@/stores/historySyncStore";
+import { connectHistorySync, syncPercent, syncKey, useHistorySyncStore } from "@/stores/historySyncStore";
 import type { AwsAccountSummary, HistoryProgress, ListVirtualClustersResponse } from "@/types/domain";
 
 type Props = {
@@ -59,7 +59,7 @@ export function HistorySync({ accounts, onHistory, collapsed, dashboard }: Props
   const tasks = useHistorySyncStore((state) => state.tasks);
   const active = accounts.find((account) => account.isActive);
   const relevant = tasks.filter((task) => dashboard
-    ? matches(task, active) && dashboard.cluster === task.virtualClusterId && coveragePercent(task, dashboard.since) < 100
+    ? matches(task, active) && dashboard.cluster === task.virtualClusterId && syncPercent([task], dashboard.since) < 100
     : task.status !== "failed" && accounts.some((a) => matches(task, a))
   ).sort((a, b) => Number(matches(b, active)) - Number(matches(a, active)) || a.startedAt - b.startedAt);
   if (!relevant.length) return null;
@@ -85,7 +85,7 @@ function SyncPopover({ tasks, accounts, collapsed, dashboard, onHistory }: Props
   const waiting = first.status === "waiting" && !multiple;
   const complete = tasks.every((task) => task.status === "complete");
   const failed = first.status === "failed";
-  const percent = Math.floor(tasks.reduce((sum, task) => sum + coveragePercent(task, dashboard?.since), 0) / tasks.length);
+  const percent = syncPercent(tasks, dashboard?.since);
   const Icon = complete ? Check : waiting ? Clock3 : RefreshCw;
   const label = failed ? t("Some history is missing") : complete ? t("History synced") :
     multiple ? t("History sync") : waiting ? t("Waiting to retry") : t("Syncing history");
@@ -137,7 +137,7 @@ function SyncPopover({ tasks, accounts, collapsed, dashboard, onHistory }: Props
           const clusters = client.getQueryData<ListVirtualClustersResponse>(["virtual-clusters", task.accountId, task.region, undefined]);
           const cluster = clusters?.clusters.find((c) => c.id === task.virtualClusterId);
           const seconds = Math.max(0, Math.floor((now - task.startedAt) / 1000));
-          const progress = coveragePercent(task, dashboard?.since);
+          const progress = syncPercent([task], dashboard?.since);
           const start = Math.max(task.target.start, dashboard?.since ?? 0);
           const date = (time: number) => new Date(time * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
           return <section key={syncKey(task)} className="space-y-2.5 p-4 text-xs text-muted-foreground tabular-nums">
@@ -151,7 +151,7 @@ function SyncPopover({ tasks, accounts, collapsed, dashboard, onHistory }: Props
             <div className="space-y-1.5">
               <div className="flex justify-between text-foreground">
                 <span>{date(start)} – {date(task.target.end)}</span>
-                <span>{t("Time covered · {percent}%", { percent: progress })}</span>
+                <span>{t("This sync · {percent}%", { percent: progress })}</span>
               </div>
               <Bar percent={progress} waiting={task.status === "waiting"} />
             </div>

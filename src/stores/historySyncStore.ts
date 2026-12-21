@@ -8,14 +8,26 @@ export function syncKey(task: HistoryProgress) {
   return JSON.stringify([task.accountId, task.region, task.virtualClusterId]);
 }
 
-// Coverage intervals in SQLite are disjoint and merged. Clip them to the visible range.
-export function coveragePercent(task: HistoryProgress, since = task.target.start) {
-  const { start, end } = task.target;
-  const from = Math.max(start, since);
-  if (from >= end) return 100;
-  const covered = task.coverage.reduce((total, [a, b]) =>
-    total + Math.max(0, Math.min(b, end) - Math.max(a, from)), 0);
-  return Math.min(100, Math.floor(100 * covered / (end - from)));
+// Compare windows committed by this run with gaps still pending. Cached time
+// contributes to neither side, including when the target expands mid-run.
+function syncWork(task: HistoryProgress, since = task.target.start) {
+  const from = Math.max(task.target.start, since);
+  const end = task.target.end;
+  const duration = (a: number, b: number) => Math.max(0, Math.min(b, end) - Math.max(a, from));
+  const covered = task.coverage.reduce((sum, [a, b]) => sum + duration(a, b), 0);
+  const done = task.completed.reduce((sum, window) => sum + duration(window.start, window.end), 0);
+  return { done, remaining: Math.max(0, end - from - covered) };
+}
+
+export function syncPercent(tasks: HistoryProgress[], since?: number) {
+  let done = 0;
+  let remaining = 0;
+  for (const task of tasks) {
+    const work = syncWork(task, since);
+    done += work.done;
+    remaining += work.remaining;
+  }
+  return remaining === 0 ? 100 : Math.floor(100 * done / (done + remaining));
 }
 
 export const useHistorySyncStore = create<{ tasks: HistoryProgress[] }>(() => ({ tasks: [] }));
