@@ -1,4 +1,4 @@
-function isMacPlatform() {
+export function isMacPlatform() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPod|iPad/i.test(navigator.platform);
 }
 

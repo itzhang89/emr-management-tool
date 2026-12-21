@@ -1,7 +1,10 @@
-import { Copy, Download, Ellipsis, FolderInput, Pencil, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { Copy, Download, Ellipsis, FolderInput, Link2, Pencil, Trash2 } from "lucide-react";
+import { useRef, type ReactElement } from "react";
+import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { useOverlayFocus } from "@/components/ui/overlayKeyboard";
+import { isMacPlatform } from "@/lib/keyboardShortcut";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { S3ObjectEntry } from "@/types/domain";
@@ -16,98 +19,92 @@ export interface ObjectActions {
   transferPending: boolean;
   deletePending: boolean;
 }
-export function S3ObjectActions({
-  entry,
-  actions,
-  row = false,
-  dirty
-}: {
+
+const menuStyle = "z-50 w-48 rounded-md border bg-popover p-1 text-popover-foreground shadow-md";
+const itemStyle = "flex h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2 text-table outline-none data-[highlighted]:bg-accent data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-[15px] [&_svg]:text-muted-foreground";
+
+type ActionProps = {
   entry: S3ObjectEntry;
   actions: ObjectActions;
-  row?: boolean;
   dirty: boolean;
+};
+
+function ActionItems({ entry, actions, dirty, context, returnFocus }: ActionProps & {
+  context?: boolean;
+  returnFocus: () => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const Item = context ? ContextMenuItem : DropdownMenu.Item;
   const file = entry.kind === "file";
-  const run = (action: (entry: S3ObjectEntry) => void) => {
-    setOpen(false);
-    action(entry);
-  };
-  const transfer = (operation: S3TransferOperation) => {
-    setOpen(false);
-    actions.transfer(entry, operation, () => trigger.current?.focus());
-  };
+  const transfer = (operation: S3TransferOperation) => actions.transfer(entry, operation, returnFocus);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          ref={trigger}
-          size="icon"
-          variant="ghost"
+    <>
+      <Item className={itemStyle} onSelect={() => actions.copy(entry)}>
+        <Link2 />{t("Copy S3 path")}
+      </Item>
+      {file && (
+        <Item className={itemStyle} disabled={actions.transferPending} onSelect={() => actions.download(entry)}>
+          <Download />{t("Download")}
+        </Item>
+      )}
+      <div role="separator" className="my-1 h-px bg-border" />
+      <Item className={itemStyle} onSelect={() => transfer(file ? "copy" : "move")}>
+        {file ? <Copy /> : <FolderInput />}{t(file ? "Copy to…" : "Move to…")}
+      </Item>
+      <Item className={itemStyle} disabled={file && dirty} title={dirty ? t("Save changes first") : undefined}
+        onSelect={() => file ? actions.rename(entry) : transfer("rename")}>
+        <Pencil />{t(file ? "Rename" : "Rename…")}
+        <kbd aria-hidden className="ml-auto font-sans text-xs text-muted-foreground">F2</kbd>
+      </Item>
+      <div role="separator" className="my-1 h-px bg-border" />
+      <Item disabled={actions.deletePending} onSelect={() => actions.remove(entry)}
+        className={cn(itemStyle, "text-destructive focus:text-destructive data-[highlighted]:bg-destructive/10 [&_svg]:text-destructive")}>
+        <Trash2 />{t("Delete")}
+        <kbd aria-hidden className="ml-auto font-sans text-xs opacity-80">{isMacPlatform() ? "⌫" : "Del"}</kbd>
+      </Item>
+    </>
+  );
+}
+
+function preserveEditorFocus(event: Event) {
+  if (document.activeElement?.closest("input, [role=dialog]")) event.preventDefault();
+}
+
+export function S3RowMenu({ children, ...props }: ActionProps & { children: ReactElement }) {
+  const row = useRef<HTMLDivElement>(null);
+  return (
+    <ContextMenu modal={false}>
+      <ContextMenuTrigger asChild ref={row}>{children}</ContextMenuTrigger>
+      <ContextMenuContent className={menuStyle} onCloseAutoFocus={preserveEditorFocus}>
+        <ActionItems {...props} context returnFocus={() => row.current?.querySelector("button")?.focus()} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+export function S3ObjectActions({ row, ...props }: ActionProps & { row?: boolean }) {
+  const t = useT();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const focus = useOverlayFocus({ onCloseAutoFocus: preserveEditorFocus });
+  return (
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <Button ref={trigger} size="icon" variant="ghost"
           className={cn(
-            "size-7 shrink-0 text-muted-foreground",
-            row &&
-              "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+            "size-7 shrink-0 text-muted-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground",
+            row && "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
           )}
-          aria-label={row ? t("Actions for {name}", { name: entry.key }) : t("More actions")}
+          aria-label={row ? t("Actions for {name}", { name: props.entry.key }) : t("More actions")}
           title={t("More actions")}
         >
           <Ellipsis className="size-4" />
         </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="flex w-44 flex-col p-1 [&_button]:h-8 [&_button]:justify-start [&_button]:px-2 [&_button]:text-table [&_svg]:size-4"
-        onCloseAutoFocus={(event) => {
-          if (document.activeElement?.tagName === "INPUT") event.preventDefault();
-        }}
-      >
-        <Button variant="ghost" onClick={() => run(actions.copy)}>
-          <Copy />
-          {t("Copy S3 path")}
-        </Button>
-        {row && (
-          <Button variant="ghost" onClick={() => transfer(file ? "copy" : "move")}>
-            {file ? <Copy /> : <FolderInput />}
-            {t(file ? "Copy to…" : "Move")}
-          </Button>
-        )}
-        {row && !file && (
-          <Button variant="ghost" onClick={() => transfer("rename")}>
-            <Pencil />
-            {t("Rename")}
-          </Button>
-        )}
-        {row && file && (
-          <Button variant="ghost" disabled={actions.transferPending} onClick={() => run(actions.download)}>
-            <Download />
-            {t("Download")}
-          </Button>
-        )}
-        {file && (
-          <Button
-            variant="ghost"
-            disabled={dirty}
-            title={dirty ? t("Save changes first") : undefined}
-            onClick={() => run(actions.rename)}
-          >
-            <Pencil />
-            {t("Rename")}
-          </Button>
-        )}
-        <div className="my-1 border-t" />
-        <Button
-          variant="ghost"
-          className="text-job-failed hover:text-job-failed"
-          disabled={actions.deletePending}
-          onClick={() => run(actions.remove)}
-        >
-          <Trash2 />
-          {t("Delete")}
-        </Button>
-      </PopoverContent>
-    </Popover>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className={menuStyle} {...focus}>
+          <ActionItems {...props} returnFocus={() => trigger.current?.focus()} />
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }

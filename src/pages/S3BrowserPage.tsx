@@ -549,6 +549,7 @@ export function S3BrowserPage({
         accountId,
         operation,
         source: { bucket: selectedBucket, key: entry.key },
+        sourceSize: entry.size,
         prefix: operation === "rename" ? sourceParent : prefix,
         returnFocus: () => {
           returnFocus();
@@ -747,7 +748,11 @@ export function S3BrowserPage({
     if (!current) return;
     if (event.key === "F2") {
       event.preventDefault();
-      actions.rename(current);
+      if (current.kind === "folder") {
+        actions.transfer(current, "rename", () => objectListRef.current?.focus());
+      } else {
+        actions.rename(current);
+      }
       return;
     }
     if (event.key === "ArrowRight" || event.key === "Enter") {

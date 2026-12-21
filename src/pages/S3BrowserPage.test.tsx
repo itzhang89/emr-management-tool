@@ -170,20 +170,19 @@ describe("S3BrowserPage", () => {
       renderS3BrowserPage();
       expect(screen.queryByRole("button", { name: /S3 transfers/ })).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Actions for logs/" }));
-      await user.click(screen.getByRole("button", { name: "Move" }));
+      await user.click(screen.getByRole("menuitem", { name: "Move to…" }));
       const picker = screen.getByRole("dialog", { name: "Move S3 folder" });
       expect(within(picker).getByRole("button", { name: "logs/" })).toBeDisabled();
       expect(within(picker).getByRole("checkbox", { name: "Detailed verification" })).not.toBeChecked();
       await user.click(within(picker).getByRole("button", { name: "Buckets" }));
       await user.click(within(picker).getByRole("button", { name: "data-bucket" }));
       await user.click(within(picker).getByRole("button", { name: "Create folder" }));
-      await user.type(within(picker).getByRole("textbox", { name: "Folder name" }), "归档");
+      await user.type(within(picker).getByRole("textbox", { name: "New subfolder name" }), "归档");
       await user.click(within(picker).getByRole("button", { name: "Select new folder" }));
-      await user.click(within(picker).getByRole("checkbox", { name: "Use a new name after moving" }));
-      const name = within(picker).getByRole("textbox", { name: "New folder name" });
+      const name = within(picker).getByRole("textbox", { name: "Folder name" });
       await user.clear(name);
       await user.type(name, "合并");
-      const preview = within(picker).getByRole("button", { name: "Review transfer" });
+      const preview = within(picker).getByRole("button", { name: "Review move" });
       await waitFor(() => expect(preview).toBeEnabled());
       await user.click(preview);
       expect(review).toHaveBeenCalledWith(expect.objectContaining({
@@ -192,7 +191,7 @@ describe("S3BrowserPage", () => {
       }));
       expect(await within(picker).findByText("Cross-region transfers can incur data transfer charges.")).toBeVisible();
       expect(control).not.toHaveBeenCalled();
-      await user.click(within(picker).getByRole("button", { name: "Move into this folder" }));
+      await user.click(within(picker).getByRole("button", { name: "Confirm move" }));
       expect(control).toHaveBeenCalledWith({ accountId: "acct-test", id: "plan-test", action: "start" });
 
       const status = await screen.findByRole("region", { name: "Active S3 transfers" });
@@ -242,12 +241,12 @@ describe("S3BrowserPage", () => {
     try {
       renderS3BrowserPage();
       await user.click(screen.getByRole("button", { name: "Actions for logs/" }));
-      await user.click(screen.getByRole("button", { name: "Rename" }));
+      await user.click(screen.getByRole("menuitem", { name: "Rename…" }));
       const picker = screen.getByRole("dialog", { name: "Rename S3 folder" });
       const name = within(picker).getByRole("textbox", { name: "New folder name" });
       await user.type(name, "-archive");
       await user.click(within(picker).getByRole("checkbox", { name: "Detailed verification" }));
-      const button = within(picker).getByRole("button", { name: "Review transfer" });
+      const button = within(picker).getByRole("button", { name: "Review rename" });
       await waitFor(() => expect(button).toBeEnabled());
       await user.click(button);
       expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
@@ -268,13 +267,13 @@ describe("S3BrowserPage", () => {
     try {
       renderS3BrowserPage();
       await user.click(screen.getByRole("button", { name: "Actions for readme.txt" }));
-      await user.click(screen.getByRole("button", { name: "Copy to…" }));
+      await user.click(screen.getByRole("menuitem", { name: "Copy to…" }));
       const picker = screen.getByRole("dialog", { name: "Copy S3 file" });
       const keepBoth = await within(picker).findByRole("button", { name: "Keep both" });
-      expect(within(picker).getByRole("button", { name: "Review transfer" })).toBeEnabled();
+      expect(within(picker).getByRole("button", { name: "Review copy" })).toBeEnabled();
       await user.click(keepBoth);
-      expect(await within(picker).findByText("s3://logs-bucket/readme (1).txt")).toBeVisible();
-      expect(within(picker).getByRole("button", { name: "Review transfer" })).toBeEnabled();
+      expect(await within(picker).findByTitle("s3://logs-bucket/readme (1).txt")).toBeVisible();
+      expect(within(picker).getByRole("button", { name: "Review copy" })).toBeEnabled();
     } finally {
       probe.mockRestore();
     }
@@ -289,13 +288,13 @@ describe("S3BrowserPage", () => {
     try {
       const trigger = screen.getByRole("button", { name: "logs/ 的操作" });
       await user.click(trigger);
-      await user.click(screen.getByRole("button", { name: "重命名" }));
+      await user.click(screen.getByRole("menuitem", { name: "重命名…" }));
       const picker = screen.getByRole("dialog", { name: "重命名 S3 目录" });
       const name = within(picker).getByRole("textbox", { name: "新目录名" });
       expect(name).toHaveFocus();
       expect(name).toHaveValue("logs");
-      expect(within(picker).getByText("请输入与原目录不同的名称。")).toBeVisible();
-      expect(within(picker).getByRole("button", { name: "预览迁移" })).toBeDisabled();
+      expect(within(picker).queryByText("请输入与原目录不同的名称。")).not.toBeInTheDocument();
+      expect(within(picker).getByRole("button", { name: "预览重命名" })).toBeDisabled();
       expect(probe).not.toHaveBeenCalled();
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -850,7 +849,7 @@ describe("S3BrowserPage", () => {
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
     await user.click(within(browser).getByRole("button", { name: "readme.txt" }));
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    await user.click(screen.getByRole("button", { name: /^Delete$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Delete$/i }));
 
     const dialog = screen.getByRole("dialog", { name: /Delete S3 object/i });
     await user.click(within(dialog).getByRole("button", { name: /^Delete$/i }));
@@ -964,7 +963,7 @@ describe("S3BrowserPage", () => {
     const browser = screen.getByRole("navigation", { name: /S3 objects/i });
     await user.click(within(browser).getByRole("button", { name: /^logs\/$/i }));
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    await user.click(screen.getByRole("button", { name: /^Delete$/i }));
+    await user.click(screen.getByRole("menuitem", { name: /^Delete$/i }));
 
     expect(describePrefixDeletion).toHaveBeenCalledWith("acct-test", "logs-bucket", "logs/");
     expect(await screen.findByText("Expected deletion summary")).toBeInTheDocument();
@@ -1055,11 +1054,46 @@ describe("S3BrowserPage", () => {
     expectActiveListing("logs-bucket", "");
   });
 
+  it("opens the row context menu and navigates actions without opening the file", async () => {
+    const user = userEvent.setup();
+    renderS3BrowserPage();
+    const row = screen.getByRole("button", { name: "readme.txt" });
+    fireEvent.contextMenu(row, { clientX: 100, clientY: 100 });
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Copy to…" })).toBeVisible();
+    await user.keyboard("{Home}{ArrowDown}{Enter}");
+    expect(downloadS3ObjectToDisk).toHaveBeenCalledWith("logs-bucket", "readme.txt");
+    expect(useS3TextObject).not.toHaveBeenCalledWith("logs-bucket", "readme.txt");
+  });
+
+  it("opens folder rename with F2, selects the name and previews on Enter", async () => {
+    const user = userEvent.setup();
+    const probe = vi.spyOn(tauriClient, "probeS3Transfer").mockResolvedValue({
+      target: { bucket: "logs-bucket", key: "backup/" }, occupied: false
+    });
+    const prepare = vi.spyOn(tauriClient, "prepareS3Transfer").mockRejectedValue(new Error("test preview"));
+    try {
+      renderS3BrowserPage();
+      await user.click(screen.getByRole("button", { name: "logs/" }));
+      await user.keyboard("{F2}");
+      const name = screen.getByRole("textbox", { name: "New folder name" });
+      expect(name).toHaveValue("logs");
+      await user.keyboard("backup");
+      expect(name).toHaveValue("backup");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review rename" })).toBeEnabled());
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ name: "backup" })));
+    } finally {
+      probe.mockRestore();
+      prepare.mockRestore();
+    }
+  });
+
   it("targets a row without opening its file and isolates rename keystrokes", async () => {
     const user = userEvent.setup();
     renderS3BrowserPage();
     await user.click(screen.getByRole("button", { name: "Actions for readme.txt" }));
-    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(screen.getByRole("menuitem", { name: "Download" }));
     expect(downloadS3ObjectToDisk).toHaveBeenCalledWith("logs-bucket", "readme.txt");
     expect(useS3TextObject).not.toHaveBeenCalledWith("logs-bucket", "readme.txt");
     await user.click(screen.getByRole("button", { name: "readme.txt" }));

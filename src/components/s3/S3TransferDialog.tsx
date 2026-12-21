@@ -1,28 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Folder, FolderPlus } from "lucide-react";
+import { ChevronRight, Copy, File, Folder, FolderInput, Info, Pencil, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useS3Buckets, useS3Objects } from "@/hooks/useS3";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isImeComposing } from "@/lib/keyboardShortcut";
+import { cn } from "@/lib/utils";
+import { S3DestinationPicker, nameAllowed, type Parent } from "./S3DestinationPicker";
 import { useT } from "@/i18n";
 import { formatAppError } from "@/services/appErrorMessage";
 import { tauriClient } from "@/services/tauriClient";
 import type { S3TransferLocation, S3TransferOperation, S3TransferRequest, S3TransferReview } from "@/types/s3Transfer";
-import { formatBytes } from "./s3Format";
+import { formatUploadBytes as formatBytes } from "@/services/s3UploadProgress";
 
 export interface S3TransferIntent {
   operation: S3TransferOperation;
   source: S3TransferLocation;
+  sourceSize: number;
   returnFocus: () => void;
-}
-
-type Parent = { bucket: string; prefix: string };
-
-function nameAllowed(name: string) {
-  return Boolean(name.trim()) && !name.includes("/") && name !== "." && name !== "..";
 }
 
 function s3Path(bucket: string, key = "") {
@@ -47,13 +45,12 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
   const queryClient = useQueryClient();
   const { operation, source } = intent;
   const originalName = (source.key.endsWith("/") ? source.key.slice(0, -1) : source.key).split("/").at(-1) ?? "";
-  const initialName = operation === "rename" ? originalName : "";
+  const rename = operation === "rename";
   const [parent, setParent] = useState<Parent | null>(initial);
   const [draftFolder, setDraftFolder] = useState<string>();
-  const [newFolder, setNewFolder] = useState<Parent>();
-  const [rename, setRename] = useState(operation === "rename");
-  const [name, setName] = useState(initialName);
-  const [checkedName, setCheckedName] = useState(initialName);
+  const [newFolder, setNewFolder] = useState(false);
+  const [name, setName] = useState(originalName);
+  const [checkedName, setCheckedName] = useState(originalName);
   useEffect(() => {
     const timer = window.setTimeout(() => setCheckedName(name), 250);
     return () => window.clearTimeout(timer);
@@ -64,23 +61,20 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
   const backRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const copy = operation === "copy";
-  const title = t(copy ? "Copy S3 file" : operation === "move" ? "Move S3 folder" : "Rename S3 folder");
-  const confirmLabel = t(copy ? "Copy to this folder" : operation === "move" ? "Move into this folder" : "Rename folder");
-  const selectedName = rename ? name : originalName;
-  const targetKey = parent ? parent.prefix + selectedName + (copy ? "" : "/") : "";
-  const sameName = operation === "rename" && selectedName === originalName;
-  const blocked = Boolean(!copy && parent && targetKey && overlaps(source, parent, targetKey));
+  const Icon = copy ? Copy : rename ? Pencil : FolderInput;
+  const title = t(copy ? "Copy S3 file" : rename ? "Rename S3 folder" : "Move S3 folder");
+  const previewLabel = t(copy ? "Review copy" : rename ? "Review rename" : "Review move");
+  const confirmLabel = t(copy ? "Confirm copy" : rename ? "Confirm rename" : "Confirm move");
+  const targetKey = parent ? parent.prefix + name + (copy ? "" : "/") : "";
+  const unchanged = parent?.bucket === source.bucket && targetKey === source.key;
+  const blocked = Boolean(!copy && parent && overlaps(source, parent, targetKey));
   const tooLong = new TextEncoder().encode(targetKey).length > 1024;
   const request: S3TransferRequest | null = parent ? {
     accountId, operation, source, parentPrefix: parent.prefix, targetBucket: parent.bucket,
-    name: rename ? name : undefined, keepBoth
+    name: copy ? undefined : name, keepBoth
   } : null;
-
-  const buckets = useS3Buckets();
-  const browse = operation !== "rename" && !review && !newFolder;
-  const objects = useS3Objects(browse ? parent?.bucket : undefined, parent?.prefix);
-  const waitingForName = rename && name !== checkedName;
-  const canProbe = Boolean(request && (copy || nameAllowed(selectedName)) && !sameName && !blocked && !tooLong);
+  const waitingForName = name !== checkedName;
+  const canProbe = Boolean(request && (copy || nameAllowed(name)) && !blocked && !tooLong && draftFolder === undefined);
   const probe = useQuery({
     queryKey: ["s3-transfer-destination", request],
     queryFn: () => tauriClient.probeS3Transfer(request!),
@@ -104,33 +98,34 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
     }
   });
 
-  const navigate = (value: Parent | null) => {
+  const navigate = (value: Parent | null, create = false) => {
     setParent(value);
     setKeepBoth(false);
     setDraftFolder(undefined);
-    setNewFolder(undefined);
+    setNewFolder(create);
     prepare.reset();
   };
 
   const busy = prepare.isPending || start.isPending;
   const slot = canProbe && !waitingForName ? probe.data?.target : undefined;
-  const loadError = parent ? objects.error : buckets.error;
-  const loading = parent ? objects.isLoading : buckets.isLoading;
-  const allowedBuckets = (buckets.data ?? []).filter((item) => !item.name.endsWith("--x-s3"));
-  const folders = (objects.data ?? []).filter((item) => item.kind === "folder");
-  const pathParts = parent?.prefix ? parent.prefix.slice(0, -1).split("/") : [];
-  const saveNewFolder = () => {
-    if (!parent || draftFolder === undefined || !nameAllowed(draftFolder)) return;
-    const folder = { bucket: parent.bucket, prefix: `${parent.prefix}${draftFolder}/` };
-    if (!copy && folder.bucket === source.bucket && folder.prefix.startsWith(source.key)) return;
-    navigate(folder);
-    if (!folders.some((item) => item.key === folder.prefix)) setNewFolder(folder);
+  const canReview = canProbe && !waitingForName && !busy && probe.data && !probe.isFetching && !probe.error;
+  const preview = () => {
+    if (canReview && request) prepare.mutate({ ...request, detailedVerification });
   };
-
+  const sourcePrefix = source.key.slice(0, source.key.length - originalName.length - (copy ? 0 : 1));
+  const error = start.error ?? prepare.error ?? (canProbe && !waitingForName ? probe.error : null);
+  let validation = "";
+  if (!copy && name && !nameAllowed(name)) validation = t("Enter a folder name without slashes. '.' and '..' are reserved.");
+  else if (tooLong) validation = t("S3 object keys are limited to 1,024 UTF-8 bytes.");
+  else if (blocked && name && !unchanged) validation = t("Source and destination folders overlap.");
+  const verificationHelp = t("Quick verification checks object counts and sizes. Detailed verification also checks metadata and content, and may download files.");
   return (
     <Dialog open onOpenChange={(open) => !open && !start.isPending && onClose()}>
       <DialogContent
-        className="flex h-[min(42rem,calc(100dvh-2rem))] max-w-xl flex-col overflow-hidden"
+        className={cn(
+          "flex max-h-[calc(100dvh-2rem)] max-w-[600px] flex-col gap-0 overflow-hidden p-0 text-table",
+          review || copy ? "h-[500px]" : rename ? "h-[264px] max-w-[520px]" : "h-[540px]"
+        )}
         onEscapeKeyDown={(event) => {
           if (start.isPending) event.preventDefault();
         }}
@@ -141,156 +136,93 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
         }}
         showCloseButton={!start.isPending}
       >
-        <DialogHeader className="shrink-0">
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{t(copy
-            ? "The file will be copied to the selected folder. The original file will be kept."
-            : "All files and subfolders will be transferred. The original files will be deleted after verification."
-          )}</DialogDescription>
+        <DialogHeader className="shrink-0 px-5 pt-4 pb-3">
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+            <Icon className="size-[18px] text-muted-foreground" />{review ? previewLabel : title}
+          </DialogTitle>
+          <DialogDescription className={review ? "truncate text-xs" : "sr-only"}>
+            {review ? accountName + " · " + review.owner : s3Path(source.bucket, source.key)}
+          </DialogDescription>
         </DialogHeader>
-        <div ref={bodyRef} className="workspace-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-1">
-          {review ? <ReviewDetails accountName={accountName} review={review} /> : (
-            <div className="min-w-0 space-y-3">
-              <p className="break-all font-mono text-xs text-muted-foreground">{s3Path(source.bucket, source.key)}</p>
-              {operation !== "rename" && (
-                <div className="rounded-md border">
-                  <nav aria-label={t("Destination parent folder")}
-                    className="workspace-scroll flex h-12 items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b p-2 text-xs"
-                  >
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => navigate(null)}>{t("Buckets")}</Button>
-                    {parent && (
-                      <>
-                        <ChevronRight aria-hidden className="size-3 shrink-0" />
-                        <Button variant="ghost" size="sm" title={parent.bucket}
-                          className="shrink-0"
-                          disabled={busy} onClick={() => navigate({ bucket: parent.bucket, prefix: "" })}>{parent.bucket}</Button>
-                        {pathParts.map((part, index) => (
-                          <div key={index} className="flex shrink-0 items-center gap-0.5">
-                            <ChevronRight aria-hidden className="size-3 shrink-0" />
-                            <Button variant="ghost" size="sm" title={part || "/"}
-                              className="max-w-48"
-                              disabled={busy} aria-current={index === pathParts.length - 1 ? "location" : undefined}
-                              onClick={() => navigate({ bucket: parent.bucket, prefix: pathParts.slice(0, index + 1).join("/") + "/" })}
-                            ><span className="truncate">{part || "/"}</span></Button>
-                          </div>
-                        ))}
-                      </>
-                    )}
-                  </nav>
-                  <div key={parent ? s3Path(parent.bucket, parent.prefix) : "buckets"}
-                    className="workspace-scroll h-36 overflow-auto p-2"
-                  >
-                    {newFolder ? (
-                      <p className="px-2 py-1 text-sm text-muted-foreground">{t("This folder will be created by the transfer.")}</p>
-                    ) : loading ? (
-                      <p className="px-2 py-1 text-sm text-muted-foreground">{t("Loading...")}</p>
-                    ) : loadError ? (
-                      <p role="alert" className="px-2 py-1 text-sm text-destructive">{formatAppError(loadError, "Failed to load S3 objects.")}</p>
-                    ) : parent ? (
-                      folders.length ? folders.map((entry) => {
-                        const unavailable = !copy && parent.bucket === source.bucket && entry.key.startsWith(source.key);
-                        return (
-                          <div key={entry.key} className="flex flex-col">
-                            <Button variant="ghost" size="sm" className="justify-start" disabled={busy || unavailable}
-                              onClick={() => navigate({ bucket: parent.bucket, prefix: entry.key })}>
-                              <Folder aria-hidden className="size-4 shrink-0" />
-                              <span className="truncate font-mono" title={entry.key}>{entry.key.slice(parent.prefix.length)}</span>
-                            </Button>
-                            {unavailable && <p className="px-3 pb-1 text-xs text-muted-foreground">{t("The source folder and its subfolders are unavailable.")}</p>}
-                          </div>
-                        );
-                      }) : <p className="px-2 py-1 text-sm text-muted-foreground">{t("No matching folders under this prefix.")}</p>
-                    ) : allowedBuckets.length ? allowedBuckets.map((entry) => (
-                      <Button key={entry.name} variant="ghost" size="sm" className="flex w-full justify-start" disabled={busy}
-                        onClick={() => navigate({ bucket: entry.name, prefix: "" })}>
-                        <Folder aria-hidden className="size-4 shrink-0" /><span className="truncate font-mono">{entry.name}</span>
-                        {entry.region && <small className="ml-auto shrink-0 text-muted-foreground">{entry.region}</small>}
-                      </Button>
-                    )) : <p className="px-2 py-1 text-sm text-muted-foreground">{t("No matching buckets.")}</p>}
-                  </div>
-                  <div className="min-h-14 border-t p-2">
-                    {draftFolder === undefined ? (
-                      <Button variant="ghost" size="sm" disabled={busy || !parent || Boolean(newFolder || loadError) || loading} onClick={() => setDraftFolder("")}>
-                        <FolderPlus aria-hidden />{t("Create folder")}
-                      </Button>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <Input autoFocus aria-label={t("Folder name")} className="min-w-40 flex-1" value={draftFolder}
-                          disabled={busy} onChange={(event) => setDraftFolder(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                              event.preventDefault();
-                              saveNewFolder();
-                            }
-                          }} />
-                        <Button variant="outline" size="sm" disabled={busy || !nameAllowed(draftFolder)}
-                          onClick={saveNewFolder}>{t("Select new folder")}</Button>
-                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDraftFolder(undefined)}>{t("Cancel")}</Button>
-                      </div>
-                    )}
-                  </div>
+        <div ref={bodyRef} className="workspace-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-3">
+          {review ? <ReviewDetails review={review} /> : (
+            <div className={cn("flex flex-1 flex-col", rename ? "gap-3" : "min-h-0 gap-2 [&>div]:shrink-0")}>
+              {rename ? (
+                <div className="flex items-center gap-3">
+                  <span className="shrink-0 text-muted-foreground">{t("Location")}</span>
+                  <S3Path bucket={source.bucket} path={sourcePrefix} />
                 </div>
-              )}
-              {operation === "move" && (
-                <Label className="flex items-center gap-2">
-                  <Checkbox checked={rename} disabled={busy} onCheckedChange={(checked) => {
-                    setRename(checked === true);
-                    setName(checked === true ? originalName : "");
-                    prepare.reset();
-                  }} />
-                  {t("Use a new name after moving")}
-                </Label>
-              )}
-              {rename && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="s3-transfer-name">{t("New folder name")}</Label>
-                  <Input id="s3-transfer-name" autoFocus value={name} disabled={busy}
-                    aria-invalid={Boolean(name && (!nameAllowed(name) || sameName || tooLong))}
-                    onChange={(event) => { setName(event.target.value); prepare.reset(); }} />
-                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-3 rounded-md bg-muted/50 px-3 py-1.5">
+                    {copy ? <File className="size-5 shrink-0 text-muted-foreground" /> :
+                      <Folder className="size-5 shrink-0 fill-amber-100 text-amber-600" />}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium" title={originalName}>{originalName}</div>
+                      <S3Path bucket={source.bucket} path={sourcePrefix} />
+                    </div>
+                    {copy && <span className="text-xs tabular-nums text-muted-foreground">{formatBytes(intent.sourceSize)}</span>}
+                  </div>
+                  <S3DestinationPicker parent={parent} sourceFolder={copy ? undefined : source} busy={busy}
+                    draft={draftFolder} setDraft={setDraftFolder} newFolder={newFolder} navigate={navigate} />
+                </>
               )}
               {!copy && (
-                <Label className="flex items-center gap-2">
-                  <Checkbox checked={detailedVerification} disabled={busy}
-                    onCheckedChange={(checked) => {
-                      setDetailedVerification(checked === true);
-                      prepare.reset();
+                <div className={rename ? "space-y-1.5" : "flex items-center gap-3"}>
+                  <Label className="shrink-0 text-table" htmlFor="s3-transfer-name">{t(rename ? "New folder name" : "Folder name")}</Label>
+                  <Input id="s3-transfer-name" className="h-8 text-sm" autoFocus={rename} value={name} disabled={busy}
+                    aria-invalid={Boolean(validation)} onFocus={(event) => { if (rename) event.target.select(); }}
+                    onChange={(event) => { setName(event.target.value); prepare.reset(); }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !isImeComposing(event)) {
+                        event.preventDefault();
+                        preview();
+                      }
                     }} />
-                  {t("Detailed verification")}
-                </Label>
-              )}
-              {parent && (
-                <div className="space-y-1.5 text-sm" aria-live="polite">
-                  <p className="font-medium">{t("Final S3 path")}</p>
-                  <p className="break-all font-mono text-xs">{s3Path(parent.bucket, slot?.key ?? targetKey)}</p>
-                  {sameName && <p className="text-destructive">{t("Enter a different folder name.")}</p>}
-                  {blocked && !sameName && <p className="text-destructive">{t("Source and destination folders overlap.")}</p>}
-                  {tooLong && <p className="text-destructive">{t("S3 object keys are limited to 1,024 UTF-8 bytes.")}</p>}
-                  {name && !nameAllowed(name) && <p className="text-destructive">{t("Enter a folder name without slashes. '.' and '..' are reserved.")}</p>}
-                  {canProbe && (waitingForName || probe.isFetching) && <p className="text-muted-foreground">{t("Checking destination…")}</p>}
-                  {canProbe && !waitingForName && probe.data?.occupied && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-muted-foreground">{t(copy
-                        ? "A file with this name already exists."
-                        : "Existing destination objects will be checked during the transfer."
-                      )}</p>
-                      {copy && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setKeepBoth(true); prepare.reset(); }}>
-                        {t("Keep both")}
-                      </Button>}
-                    </div>
-                  )}
                 </div>
               )}
+              <div className="space-y-1" aria-live="polite">
+                <div className="flex h-5 items-center gap-3">
+                  <span className="shrink-0 text-muted-foreground">{t("Final S3 path")}</span>
+                  {parent && name ? <S3Path bucket={parent.bucket} path={slot?.key ?? targetKey} highlight /> : "—"}
+                </div>
+                <div className="flex min-h-5 items-center justify-between gap-2 text-xs text-muted-foreground">
+                  {validation ? <span className="text-destructive">{validation}</span>
+                    : canProbe && (waitingForName || probe.isFetching) ? t("Checking destination…")
+                    : slot && probe.data?.occupied ? (
+                      <>
+                        <span>{t(copy ? "A file with this name already exists." : "Existing destination objects will be checked during the transfer.")}</span>
+                        {copy && <Button variant="ghost" className="h-5 px-1 text-xs text-primary" disabled={busy}
+                          onClick={() => { setKeepBoth(true); prepare.reset(); }}>{t("Keep both")}</Button>}
+                      </>
+                    ) : !rename && !copy && unchanged ? t("Choose another folder or change the name.") : null}
+                </div>
+              </div>
             </div>
           )}
-          {(probe.error || prepare.error || start.error) && (
-            <div role="alert" className="space-y-2 break-words text-sm text-destructive">
-              <p>{formatAppError(start.error ?? prepare.error ?? probe.error, "S3 transfer failed.")}</p>
-              {!review && probe.error && <Button size="sm" variant="outline" onClick={() => void probe.refetch()}>{t("Retry")}</Button>}
+          {error && (
+            <div role="alert" className="mt-1 shrink-0 break-words text-xs text-destructive">
+              {formatAppError(error, "S3 transfer failed.")}
+              {!review && probe.error && <Button size="sm" variant="ghost" onClick={() => void probe.refetch()}>{t("Retry")}</Button>}
             </div>
           )}
         </div>
-        <DialogFooter className="shrink-0 flex-wrap">
+        <DialogFooter className="shrink-0 items-center border-t px-5 py-3 [&>button]:h-8 [&>button]:text-table">
+          {!copy && !review && (
+            <div className="mr-auto flex items-center gap-1">
+              <Label className="flex items-center gap-2 text-table font-normal">
+                <Checkbox checked={detailedVerification} disabled={busy}
+                  onCheckedChange={(checked) => { setDetailedVerification(checked === true); prepare.reset(); }} />
+                {t("Detailed verification")}
+              </Label>
+              <Tooltip>
+                <TooltipTrigger aria-label={verificationHelp} className="rounded p-1 text-muted-foreground hover:text-foreground">
+                  <Info className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">{verificationHelp}</TooltipContent>
+              </Tooltip>
+            </div>
+          )}
           <Button variant="outline" disabled={start.isPending} onClick={onClose}>{t("Cancel")}</Button>
           {review ? (
             <>
@@ -302,14 +234,24 @@ export function S3TransferDialog({ accountId, accountName, initial, intent, onCl
               </Button>
             </>
           ) : (
-            <Button disabled={!canProbe || waitingForName || busy || !probe.data || probe.isFetching || Boolean(probe.error)}
-              onClick={() => request && prepare.mutate({ ...request, detailedVerification })}>
-              {prepare.isPending ? t("Inspecting S3 objects…") : t("Review transfer")}
+            <Button disabled={!canReview} onClick={preview}>
+              {prepare.isPending ? t("Inspecting S3 objects…") : previewLabel}
             </Button>
           )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function S3Path({ bucket, path, highlight }: { bucket: string; path: string; highlight?: boolean }) {
+  const full = s3Path(bucket, path);
+  const last = path.replace(/\/$/, "").lastIndexOf("/") + 1;
+  return (
+    <span title={full} aria-label={full} className="flex min-w-0 font-mono text-xs text-muted-foreground">
+      <span className="truncate">{s3Path(bucket, path.slice(0, last))}</span>
+      <span className={cn("max-w-[65%] shrink-0 truncate", highlight && "text-foreground")}>{path.slice(last)}</span>
+    </span>
   );
 }
 
@@ -321,7 +263,7 @@ const settingLabels: Record<string, string> = {
   "Public grants": "Public grants", "No public grants": "No public grants"
 };
 
-function ReviewDetails({ review, accountName }: { review: S3TransferReview; accountName: string }) {
+function ReviewDetails({ review }: { review: S3TransferReview }) {
   const t = useT();
   const copy = review.operation === "copy";
   const cross = review.sourceRegion !== review.targetRegion;
@@ -339,45 +281,72 @@ function ReviewDetails({ review, accountName }: { review: S3TransferReview; acco
     settings.objectLock === "Default retention" && t("Default retention may prevent cleanup of new destination copies."),
     !copy && review.sourceVersioning !== "Disabled" && t("Versioned source objects receive delete markers. Previous versions and storage charges may remain.")
   ].filter(Boolean);
+  const stats = [
+    [t("Objects"), review.total.toLocaleString()],
+    [t("Total size"), formatBytes(review.bytes)],
+    [t("Verification"), t(review.verification === "detailed" ? "Detailed verification" : "Quick verification")]
+  ];
   return (
-    <div className="min-w-0 space-y-3 text-sm">
-      <p className="font-medium">{accountName} · {review.owner}</p>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2">
-        <dt>{t("Source path")}</dt><dd className="break-all font-mono text-xs">{s3Path(review.source.bucket, review.source.key)} · {review.sourceRegion}</dd>
-        <dt>{t("Destination path")}</dt><dd className="break-all font-mono text-xs">{s3Path(review.target.bucket, review.target.key)} · {review.targetRegion}</dd>
-        {!copy && <><dt>{t("Example mapping")}</dt><dd className="break-all font-mono text-xs">{review.exampleSource} → {review.exampleTarget}</dd></>}
-        <dt>{t("Objects and size")}</dt><dd>{t("{count} objects · {size}", { count: review.total, size: formatBytes(review.bytes) })}</dd>
-        <dt>{t("Verification")}</dt>
-        <dd>{t(review.verification === "detailed" ? "Detailed verification" : "Quick verification")}</dd>
-        <dt>{t("Streaming downloads")}</dt>
-        <dd>{review.streamBytes === null ? t("Estimated after object checks") : formatBytes(review.streamBytes)}</dd>
-        <dt>{t("Destination encryption")}</dt>
-        <dd>{cross
-          ? t("Bucket default ({algorithm})", { algorithm: settings.encryption?.algorithm ?? t("Unknown") })
-          : t("Source encryption and same-region KMS key")}</dd>
-      </dl>
-      <div className="rounded-md border bg-muted/30 p-3">
-        <p className="mb-1 font-medium">{t("Destination Bucket settings")}</p>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-          <dt>{t("Versioning")}</dt><dd>{setting(settings.versioning)}</dd>
-          <dt>Object Lock</dt><dd>{setting(settings.objectLock)}</dd>
-          <dt>{t("Bucket policy")}</dt><dd>{setting(settings.policy)}</dd>
-          <dt>ACL</dt><dd>{setting(settings.acl)}</dd>
-          <dt>{t("Object ownership")}</dt><dd>{setting(settings.ownership)}</dd>
-        </dl>
-        <p className="mt-2 text-xs text-muted-foreground">{t("Object ACLs are not carried over. The destination Bucket controls lifecycle, replication and notifications.")}</p>
+    <div className="space-y-3">
+      <div className="divide-y rounded-md border bg-muted/30 px-3">
+        {[review.source, review.target].map((location, index) => (
+          <div key={index} className="flex items-center gap-3 py-2">
+            <span className="w-28 shrink-0 font-medium">{t(index ? "Destination path" : "Source path")}</span>
+            <div className="min-w-0">
+              <S3Path bucket={location.bucket} path={location.key} highlight />
+              <p className="text-xs text-muted-foreground">{index ? review.targetRegion : review.sourceRegion}</p>
+            </div>
+          </div>
+        ))}
       </div>
+      <dl className="grid grid-cols-[1fr_1fr_1.3fr] gap-2 px-3">
+        {stats.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="text-base font-semibold tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
       {warnings.length > 0 && (
-        <ul className="list-disc space-y-1 rounded-md border border-amber-500/35 bg-amber-500/10 py-2 pr-2 pl-7 text-foreground">
-          {warnings.map((warning) => <li key={String(warning)}>{warning}</li>)}
+        <ul className="space-y-1 rounded-md border border-amber-500/35 bg-amber-500/10 p-2 text-xs">
+          {warnings.map((warning) => (
+            <li key={String(warning)} className="flex gap-2">
+              <TriangleAlert className="size-4 shrink-0 text-amber-600" />{warning}
+            </li>
+          ))}
         </ul>
       )}
       {!copy && (
-        <div className="space-y-1 text-muted-foreground">
-          <p>{t("Source objects are deleted automatically after every object passes verification. Pause writes to both prefixes during the transfer.")}</p>
-          <p>{t("An empty source parent folder without a folder marker will disappear from the browser.")}</p>
+        <div className="space-y-1 text-xs">
+          <p className="font-medium">{t("Verified source objects will be deleted. Skipped objects will remain at the source. Pause writes to both prefixes during the transfer.")}</p>
+          <p className="text-muted-foreground">{t("An empty source parent folder without a folder marker will disappear from the browser.")}</p>
         </div>
       )}
+      <div className="divide-y border-y [&_summary]:flex [&_summary]:cursor-pointer [&_summary]:items-center [&_summary]:gap-1.5 [&_summary]:py-2 [&_summary]:font-medium">
+        <details className="group open:pb-2">
+          <summary><ChevronRight className="size-4 group-open:rotate-90" />{t("Destination Bucket settings")}</summary>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 pl-5 text-xs [&>dt]:text-muted-foreground">
+            <dt>{t("Destination encryption")}</dt>
+            <dd>{cross
+              ? t("Bucket default ({algorithm})", { algorithm: settings.encryption?.algorithm ?? t("Unknown") })
+              : t("Source encryption and same-region KMS key")}</dd>
+            <dt>{t("Streaming downloads")}</dt>
+            <dd>{review.streamBytes === null ? t("Estimated after object checks") : formatBytes(review.streamBytes)}</dd>
+            <dt>{t("Versioning")}</dt><dd>{setting(settings.versioning)}</dd>
+            <dt>Object Lock</dt><dd>{setting(settings.objectLock)}</dd>
+            <dt>{t("Bucket policy")}</dt><dd>{setting(settings.policy)}</dd>
+            <dt>ACL</dt><dd>{setting(settings.acl)}</dd>
+            <dt>{t("Object ownership")}</dt><dd>{setting(settings.ownership)}</dd>
+          </dl>
+          <p className="mt-2 text-xs text-muted-foreground">{t("Object ACLs are not carried over. The destination Bucket controls lifecycle, replication and notifications.")}</p>
+        </details>
+        {!copy && (
+          <details className="group open:pb-2">
+            <summary><ChevronRight className="size-4 group-open:rotate-90" />{t("Example mapping")}</summary>
+            <p className="break-all pl-5 font-mono text-xs">{review.exampleSource} → {review.exampleTarget}</p>
+          </details>
+        )}
+      </div>
     </div>
   );
 }
