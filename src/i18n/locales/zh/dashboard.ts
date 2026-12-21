@@ -5,6 +5,21 @@ import type { TranslationDictionary } from "@/i18n/types";
  * empty-state hint they share). Keys are the exact English source text.
  */
 const dashboard: TranslationDictionary = {
+  "History sync": "历史任务同步",
+  "Syncing history": "同步历史任务",
+  "History synced": "历史任务已同步",
+  "History sync failed for {name}": "{name} 历史任务同步失败",
+  "The account or region has changed.": "账号或区域已变更。",
+  "Waiting to retry": "等待重试",
+  "{seconds}s": "{seconds} 秒",
+  "Retry in {seconds}s": "{seconds} 秒后重试",
+  "Some history is missing": "部分历史数据尚未同步",
+  "{count} records processed": "已处理 {count} 条记录",
+  "Time covered · {percent}%": "时间覆盖率 · {percent}%",
+  "Elapsed {minutes}m {seconds}s": "已用 {minutes} 分 {seconds} 秒",
+  "Scanning {range}": "正在同步 {range}",
+  "You can keep working.": "同步期间可继续操作。",
+  "View job history": "查看历史任务",
   // Dashboard KPIs and range control.
   "Select a virtual cluster to view job statistics.": "请选择虚拟集群以查看作业统计。",
   "Running": "运行中",

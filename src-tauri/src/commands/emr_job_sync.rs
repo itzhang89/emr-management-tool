@@ -33,7 +33,7 @@ struct SyncKey {
     virtual_cluster_id: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 struct Window {
     start: i64,
     end: i64,
@@ -44,6 +44,69 @@ struct SyncState {
     // A pending range also indicates that this scope already has a background worker.
     pending: Option<Window>,
     last_old_refresh: Option<Instant>,
+}
+
+// Only expose time ranges and counters, never AWS responses or job contents.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryProgress {
+    #[serde(flatten)]
+    key: SyncKey,
+    target: Window,
+    coverage: Vec<(i64, i64)>,
+    current: Option<Window>,
+    processed: usize,
+    started_at: i64,
+    retry_at: Option<i64>,
+    status: SyncPhase,
+    revision: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum SyncPhase {
+    Scanning,
+    Waiting,
+    Failed,
+    Complete,
+}
+
+static PROGRESS: LazyLock<Mutex<HashMap<SyncKey, HistoryProgress>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[tauri::command]
+pub fn list_history_sync_progress() -> Vec<HistoryProgress> {
+    PROGRESS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .cloned()
+        .collect()
+}
+
+impl HistoryProgress {
+    fn publish(&mut self, app: &AppHandle, phase: SyncPhase) {
+        static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.revision = REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.status = phase;
+        if phase != SyncPhase::Waiting {
+            self.retry_at = None;
+        }
+        {
+            let mut entries = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+            if phase == SyncPhase::Complete {
+                entries.remove(&self.key);
+            } else {
+                entries.insert(self.key.clone(), self.clone());
+            }
+        }
+        let _ = app.emit("job-history-sync-progress", &*self);
+    }
+
+    fn wait(&mut self, app: &AppHandle, delay: Duration) {
+        self.retry_at = Some(Utc::now().timestamp_millis() + delay.as_millis() as i64);
+        self.publish(app, SyncPhase::Waiting);
+    }
 }
 
 struct JobSync {
@@ -88,7 +151,7 @@ pub(super) async fn sync(
         &coverage,
         active.iter().filter_map(|job| timestamp(&job.created_at)),
     );
-    let count = sync.scan(recent).await?;
+    let count = sync.scan(recent, None).await?;
     repository::prune_job_history(&sync.pool, Some(&sync.key.account_id)).await?;
 
     let days = created_after_days
@@ -185,10 +248,31 @@ impl JobSync {
     }
 
     async fn run_background(self, state: Arc<AsyncMutex<SyncState>>) {
+        let mut progress = HistoryProgress {
+            key: self.key.clone(),
+            target: Window { start: 0, end: 0 },
+            coverage: vec![],
+            current: None,
+            processed: 0,
+            started_at: Utc::now().timestamp_millis(),
+            retry_at: None,
+            status: SyncPhase::Scanning,
+            revision: 0,
+        };
         let mut retries = 0;
         loop {
             tokio::time::sleep(BACKFILL_DELAY).await;
             let mut guard = state.lock().await;
+            let Some(target) = guard.pending else { return };
+            progress.target = target;
+            let coverage = self.coverage().await;
+            if let Ok(ranges) = &coverage {
+                progress.coverage.clone_from(ranges);
+                progress.current = newest_gap(target, ranges);
+                if progress.current.is_some() {
+                    progress.publish(&self.app, SyncPhase::Scanning);
+                }
+            }
             if guard
                 .last_old_refresh
                 .is_none_or(|last| last.elapsed() >= OLD_REFRESH_INTERVAL)
@@ -203,21 +287,40 @@ impl JobSync {
                         &error.message,
                     );
                     if error.retryable {
+                        if progress.current.is_some() {
+                            progress.wait(&self.app, OLD_REFRESH_INTERVAL);
+                        }
                         tokio::time::sleep(OLD_REFRESH_INTERVAL).await;
                     }
                 }
                 guard = state.lock().await;
+                if progress.retry_at.is_some() {
+                    progress.publish(&self.app, SyncPhase::Scanning);
+                }
             }
-            let Some(target) = guard.pending else { return };
-            let result = match self.coverage().await {
-                Ok(coverage) => match newest_gap(target, &coverage) {
+            // A foreground refresh may have extended the requested range while unlocked.
+            if guard.pending != Some(target) {
+                continue;
+            }
+            let result = match coverage {
+                Ok(_) => match progress.current {
                     Some(gap) => {
-                        // A foreground refresh can start while an older window is being paginated.
                         drop(guard);
-                        self.scan(gap).await
+                        self.scan(gap, Some(&mut progress)).await
                     }
                     None => {
                         guard.pending = None;
+                        // A previously failed window can be filled by a foreground refresh.
+                        let resolved_failure = PROGRESS
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(&self.key)
+                            .is_some_and(|previous| {
+                                newest_gap(previous.target, &progress.coverage).is_none()
+                            });
+                        if progress.revision != 0 || resolved_failure {
+                            progress.publish(&self.app, SyncPhase::Complete);
+                        }
                         return;
                     }
                 },
@@ -236,7 +339,9 @@ impl JobSync {
                         &error.message,
                     );
                     if retries == 3 {
-                        state.lock().await.pending = None;
+                        let mut guard = state.lock().await;
+                        guard.pending = None;
+                        progress.publish(&self.app, SyncPhase::Failed);
                         return;
                     }
                     retries += 1;
@@ -245,6 +350,7 @@ impl JobSync {
                     } else {
                         Duration::from_secs(5)
                     };
+                    progress.wait(&self.app, delay);
                     tokio::time::sleep(delay).await;
                 }
             }
@@ -292,11 +398,15 @@ impl JobSync {
         failure.map_or(Ok(()), Err)
     }
 
-    async fn scan(&self, window: Window) -> AppResult<usize> {
+    async fn scan(
+        &self,
+        window: Window,
+        mut progress: Option<&mut HistoryProgress>,
+    ) -> AppResult<usize> {
         let mut remaining = vec![window];
         let mut count = 0;
         while let Some(window) = remaining.pop() {
-            let (written, complete) = self.scan_pages(window).await?;
+            let (written, complete) = self.scan_pages(window, progress.as_deref_mut()).await?;
             count += written;
             if complete {
                 repository::record_job_run_coverage(
@@ -328,7 +438,11 @@ impl JobSync {
         Ok(count)
     }
 
-    async fn scan_pages(&self, window: Window) -> AppResult<(usize, bool)> {
+    async fn scan_pages(
+        &self,
+        window: Window,
+        mut progress: Option<&mut HistoryProgress>,
+    ) -> AppResult<(usize, bool)> {
         use aws_smithy_types::DateTime as AwsDateTime;
 
         let mut written = 0;
@@ -369,6 +483,11 @@ impl JobSync {
                 );
                 written += usize::from(repository::upsert_job_history(&self.pool, &job).await?);
             }
+            if let Some(report) = progress.as_deref_mut() {
+                report.processed += response.job_runs().len();
+                report.current = Some(window);
+                report.publish(&self.app, SyncPhase::Scanning);
+            }
             if written > before {
                 self.notify();
             }
@@ -386,6 +505,40 @@ impl JobSync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_payload_keeps_scope_and_time_units_for_the_frontend() {
+        let progress = HistoryProgress {
+            key: SyncKey {
+                account_id: "profile".into(),
+                region: "eu-west-1".into(),
+                virtual_cluster_id: "vc".into(),
+            },
+            target: Window {
+                start: 100,
+                end: 200,
+            },
+            coverage: vec![(120, 200)],
+            current: Some(Window {
+                start: 100,
+                end: 120,
+            }),
+            processed: 42,
+            started_at: 200_000,
+            retry_at: Some(260_000),
+            status: SyncPhase::Waiting,
+            revision: 4,
+        };
+        let payload = serde_json::to_value(progress).unwrap();
+        assert_eq!(payload["accountId"], "profile");
+        assert_eq!(payload["virtualClusterId"], "vc");
+        assert_eq!(payload["region"], "eu-west-1");
+        assert_eq!(payload["status"], "waiting");
+        assert_eq!(payload["retryAt"], 260_000);
+        assert_eq!(payload["startedAt"], 200_000);
+        assert_eq!(payload["coverage"][0][0], 120);
+        assert_eq!(payload["target"]["end"], 200);
+    }
 
     #[test]
     fn reopening_after_a_day_prioritizes_recent_jobs_and_leaves_a_gap() {

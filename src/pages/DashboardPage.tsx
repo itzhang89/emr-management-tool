@@ -30,7 +30,8 @@ import {
   type DashboardHistoryQuery,
   type StatsRangeDays
 } from "@/services/jobRunStats";
-import type { DashboardJobRun } from "@/types/domain";
+import { HistorySync } from "@/components/emr/HistorySync";
+import type { AwsAccountSummary, DashboardJobRun } from "@/types/domain";
 
 const emptyJobList: DashboardJobRun[] = [];
 const rollingRange = "last-24-hours";
@@ -41,7 +42,9 @@ export function preloadDashboardCharts() {
   void loadTrendChart().catch(() => undefined);
 }
 
-export function DashboardPage({ onOpenFailedJob, initialView }: {
+export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistory }: {
+  accounts?: AwsAccountSummary[];
+  onHistory?: () => void;
   initialView?: DashboardView;
   onOpenFailedJob?: (query: DashboardHistoryQuery) => void;
 }) {
@@ -180,7 +183,9 @@ export function DashboardPage({ onOpenFailedJob, initialView }: {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 id="recent-jobs-title" className="text-sm font-semibold">{t("Recent activity")}</h2>
-                {jobsQuery.isFetching && (
+                {accounts && onHistory && <HistorySync accounts={accounts} onHistory={onHistory}
+                  dashboard={{ cluster: virtualClusterId, since: Date.parse(createdAfter) / 1000 }} />}
+                {jobsQuery.isFetching && !jobsQuery.data && (
                   <span role="status" className="text-xs text-muted-foreground">{t("Syncing…")}</span>
                 )}
               </div>

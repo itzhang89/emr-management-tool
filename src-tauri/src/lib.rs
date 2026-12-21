@@ -64,6 +64,7 @@ pub fn run() {
             commands::emr::list_job_runs,
             commands::emr::list_dashboard_job_runs,
             commands::emr::sync_job_runs,
+            commands::emr_job_sync::list_history_sync_progress,
             commands::emr::list_submission_history,
             commands::emr::describe_job_run,
             commands::emr::describe_job_run_json,

@@ -1,3 +1,4 @@
+import { HistorySyncSidebar } from "@/components/emr/HistorySync";
 import { useDiscardChanges } from "@/components/layout/DiscardChanges";
 import { WorkspaceDraft } from "@/components/layout/WorkspaceDraft";
 import type { TemplateDestination } from "@/components/templates/JobTemplatePicker";
@@ -383,7 +384,7 @@ export function AppShell() {
   const activePageContent = useMemo(() => {
     switch (activePage) {
       case "dashboard":
-        return <DashboardPage initialView={failureHistoryIntent?.accountId === activeAccount?.id ? failureHistoryIntent?.view : undefined} onOpenFailedJob={openFailedJobHistory} />;
+        return <DashboardPage accounts={accountList} onHistory={() => navigateToPage("history")} initialView={failureHistoryIntent?.accountId === activeAccount?.id ? failureHistoryIntent?.view : undefined} onOpenFailedJob={openFailedJobHistory} />;
       case "submit":
         return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
       case "history":
@@ -416,7 +417,7 @@ export function AppShell() {
       default:
         return <SubmitJobPage onOpenClusters={() => navigateToPage("clusters")} onManage={manageTemplates} onOpenS3={openS3Object} onOpenLogs={openLogsPage} onOpenAiAssistant={openAiAssistantPage} />;
     }
-  }, [activeAccount?.id, activeAccount?.region, glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
+  }, [accounts.data, navigateToPage, activeAccount?.id, activeAccount?.region, glueDrafts, activePage, destination, manageTemplates, applyTemplate, dbHubTabIntent, failureHistoryIntent, logTabIntent, openFailedJobHistory, openLogsPage, openSubmitPage, openAiAssistantPage,
     s3ObjectIntent, openS3Object, openS3Folder, consumeS3ObjectIntent]);
 
   return (
@@ -516,6 +517,9 @@ export function AppShell() {
             </div>
           ))}
         </nav>
+        <div className="shrink-0 px-3 has-[button]:pb-2">
+          <HistorySyncSidebar accounts={accountList} collapsed={sidebarCollapsed} onHistory={() => navigateToPage("history")} />
+        </div>
         {/* Pinned below the scrolling list, so the entry stays put no matter how
             many pages (or DBHub connections) the nav above grows to hold. */}
         <div className="shrink-0 space-y-0.5 border-t px-3 py-3">

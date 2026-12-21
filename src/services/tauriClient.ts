@@ -30,6 +30,7 @@ import type {
   AwsCredentialsInput,
   AwsIdentity,
   AwsSettings,
+  HistoryProgress,
   ImportAwsCliProfileRequest,
   JobLogConfiguration,
   JobLogStreamsRequest,
@@ -222,6 +223,7 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     }) => call<JobRunSummary[]>("list_job_runs", request),
     listDashboardJobRuns: (request: { accountId: string; virtualClusterId: string; createdAfter: string }) =>
       call<DashboardJobRun[]>("list_dashboard_job_runs", request),
+    listHistorySyncProgress: () => call<HistoryProgress[]>("list_history_sync_progress"),
     syncJobRuns: (request: {
       accountId?: string;
       virtualClusterId?: string;

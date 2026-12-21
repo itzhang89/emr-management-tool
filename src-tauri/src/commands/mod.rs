@@ -7,7 +7,7 @@ pub mod diagnostics;
 pub mod dialogs;
 pub mod emr;
 pub mod jar;
-mod emr_job_sync;
+pub mod emr_job_sync;
 pub mod files;
 pub mod glue;
 pub mod job_config_templates;

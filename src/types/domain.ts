@@ -1694,3 +1694,18 @@ export interface DbCatalogEntry {
 }
 
 
+
+export interface HistoryProgress {
+  accountId: string;
+  region: string;
+  virtualClusterId: string;
+  // AWS scan boundaries are seconds. UI timers use epoch milliseconds.
+  target: { start: number; end: number };
+  coverage: [number, number][];
+  current: { start: number; end: number } | null;
+  processed: number;
+  startedAt: number;
+  retryAt: number | null;
+  status: "scanning" | "waiting" | "failed" | "complete";
+  revision: number;
+}
