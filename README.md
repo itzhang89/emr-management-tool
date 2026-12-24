@@ -476,6 +476,18 @@ Known safe fixtures can be listed in `.secretsallowlist`. Bypass once with `git 
 
 ## Release Channels
 
+The Release workflow generates Chinese release notes from commit subjects. Stable tags
+compare against the previous reachable stable version. Betas use the preceding beta
+of the same version, falling back to the previous stable version. Manual stable builds
+compare the selected commit against the latest reachable stable tag.
+
+For Copilot summaries, add a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+from a Copilot Free account with **Copilot Requests → Read** as the Actions secret
+`COPILOT_GITHUB_TOKEN`. The CLI uses the token owner's Copilot allowance. Missing
+credentials, exhausted quota, or an invalid response trigger a linked commit list.
+Reruns preserve existing notes. Clear the release body before rerunning the notes job
+to regenerate it.
+
 - `stable`: release build. Stable Windows and macOS releases support automatic updates when signing keys are configured.
 - `beta`: release builds of the next version (`v0.2.2-beta1`, `beta2`, …), derived from the newest stable tag. Opt in with **Settings → Beta updates** to be offered them; leave it off to stay on stable releases. Each beta also publishes debug-profile packages for troubleshooting, which never self-update.
 - `development`: the value local `npm run tauri -- dev` builds carry — debug build, local credential store, no automatic updates.

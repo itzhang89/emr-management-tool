@@ -15,7 +15,7 @@ export const BETA_TAG = /^v?(\d+)\.(\d+)\.(\d+)-beta(\d+)$/;
 const STABLE_TAG = /^v?(\d+)\.(\d+)\.(\d+)$/;
 
 /** Compares two `[major, minor, patch]` triples. */
-function compareCore(left, right) {
+export function compareCore(left, right) {
   for (let index = 0; index < 3; index += 1) {
     if (left[index] !== right[index]) return left[index] - right[index];
   }

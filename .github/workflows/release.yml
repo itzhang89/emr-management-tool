@@ -79,10 +79,7 @@ jobs:
             # A beta is always published: the updater fetches its assets from
             # public URLs, which a draft release does not serve.
             [[ "$RELEASE_DRAFT" == "true" ]] && echo "::warning::Beta releases are always published; ignoring draft=true."
-            # --generate-notes appends the auto-generated changelog (commits and
-            # merged PRs since the previous tag) after this header line, so the
-            # release notes update themselves each beta rather than staying static.
-            args=(--title "$NAME" --notes "Beta build for $VERSION. Release-profile packages update in place; the -debug packages install side by side for troubleshooting." --generate-notes --prerelease)
+            args=(--title "$NAME" --notes "Beta build for $VERSION. Release-profile packages update in place; the -debug packages install side by side for troubleshooting." --prerelease)
           else
             TAG="${RELEASE_CHANNEL}-build-${GITHUB_RUN_NUMBER}"
             NAME="EMR Management Tool ${RELEASE_CHANNEL} build ${GITHUB_RUN_NUMBER}"
@@ -721,6 +718,54 @@ jobs:
           releaseDraft:       false
           includeUpdaterJson: false
           args:               ${{ matrix.build_args }}
+
+  release-notes:
+    name: Generate release notes
+    needs: [prepare-release, stable-release]
+    if: >-
+      !cancelled() && (needs.prepare-release.result == 'success' ||
+      needs.stable-release.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag || github.ref_name }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check existing notes
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_COPILOT: ${{ secrets.COPILOT_GITHUB_TOKEN != '' }}
+        run: |
+          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > "$RUNNER_TEMP/current.md"
+          node scripts/release-notes.mjs check
+          echo "copilot=$HAS_COPILOT" >> "$GITHUB_OUTPUT"
+      - name: Install Copilot CLI
+        if: steps.current.outputs.generate == 'true' && steps.current.outputs.copilot == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund @github/copilot@1.0.129
+      - name: Summarize commits between tags
+        if: steps.current.outputs.generate == 'true'
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          COPILOT_AUTO_UPDATE: 'false'
+        run: node scripts/release-notes.mjs generate
+      - name: Publish notes unless edited during generation
+        if: steps.current.outputs.generate == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > "$RUNNER_TEMP/latest.md"
+          if cmp -s "$RUNNER_TEMP/current.md" "$RUNNER_TEMP/latest.md"; then
+            gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            echo "::notice::Release notes changed during generation. Preserving edits."
+          fi
 
   publish-tag-updater-manifest:
     name: Publish tag updater manifest
