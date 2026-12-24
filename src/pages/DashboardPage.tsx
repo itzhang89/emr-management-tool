@@ -242,7 +242,7 @@ export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistor
             </div>
 
             <div className="grid min-w-0 gap-3 @min-[44rem]/dashboard:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <Card className="min-w-0 p-3 shadow-none">
+              <Card className="flex min-w-0 flex-col p-3 shadow-none">
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <CardTitle className="text-sm">{t("By hour")}</CardTitle>
                   {jobsQuery.data && (
@@ -262,7 +262,7 @@ export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistor
                 </Suspense>
               </Card>
 
-              <Card className="min-w-0 p-3 shadow-none">
+              <Card className="flex min-w-0 flex-col p-3 shadow-none">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <CardTitle className="text-sm">{rankingTitle}</CardTitle>
                   <span className="shrink-0 text-xs text-muted-foreground">{t("Top {limit}", { limit: FAILED_JOB_RANKING_LIMIT })}</span>
@@ -327,7 +327,7 @@ export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistor
                       </TableBody>
                     </Table>
                     {onOpenFailedJob && (
-                      <p className="border-t px-2 pt-2 text-xs text-muted-foreground">
+                      <p className="mt-auto border-t px-2 pt-2 text-xs leading-5 text-muted-foreground">
                         {t("Click a job name for its run history or the failure count for failed runs.")}
                       </p>
                     )}
@@ -339,7 +339,7 @@ export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistor
             </div>
           </section>
 
-          <Card className="min-w-0 p-3 shadow-none">
+          <Card className="flex min-w-0 flex-col p-3 shadow-none">
             <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-sm">{t("Daily trend")}</CardTitle>
               <div className="flex flex-wrap items-center gap-3">

@@ -89,7 +89,7 @@ export const JobRunTrendChart = memo(function JobRunTrendChart({
   }
 
   return (
-    <div className={cn("relative flex min-w-0 select-none flex-col", hourly ? "h-54" : "h-44")}>
+    <div className={cn("relative flex min-w-0 flex-1 select-none flex-col", hourly ? "min-h-54" : "min-h-44")}>
       <ChartContainer config={config} className="min-h-0 flex-1 aspect-auto w-full cursor-pointer">
         <Chart<Bucket>
           throttledEvents={[]}
@@ -149,7 +149,7 @@ export const JobRunTrendChart = memo(function JobRunTrendChart({
           {hourly ? t("No runs in this range.") : t("No completed or failed runs in this range.")}
         </p>
       )}
-      <p className="text-right text-xs leading-5 text-muted-foreground">{hint}</p>
+      <p className="shrink-0 text-right text-xs leading-5 text-muted-foreground">{hint}</p>
     </div>
   );
 });
