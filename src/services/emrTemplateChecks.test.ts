@@ -24,7 +24,7 @@ describe("EMR template diagnostics", () => {
   });
 
   it("detects duplicate keys before formatting and retains the first value on repair", () => {
-    const text = sample.replace("{", '{"name":"first",');
+    const text = sample.replace(/^\{/, '{"name":"first",');
     expect(checks(text).format).toBe(false);
     const change = errors(text)[0].fix!;
     const fixed = EditorState.create({ doc: text }).update({ changes: change }).state.doc.toString();
@@ -39,7 +39,7 @@ describe("EMR template diagnostics", () => {
     sample.replace("${template_name}", "space here"),
     sample.replace("[]", "false"),
     sample.replace("s3://", "http://"),
-    sample.replace("{", '{"resources":{},'),
+    sample.replace(/^\{/, '{"resources":{},'),
     '{"name":123}',
     "null",
     "[]",
@@ -53,7 +53,7 @@ describe("EMR template diagnostics", () => {
     for (const text of [
       sample.replace("persistentAppUI", "persistentAppUi").replace("ENABLED", "Enabled"),
       sample.replace("releaseLabel", "ReleaseLabel"),
-      sample.replace("{", '{"resources":{},'),
+      sample.replace(/^\{/, '{"resources":{},'),
       sample.replace(/"name".*\n/, "")
     ]) {
       const issue = checks(text).issues[0];
@@ -74,7 +74,7 @@ describe("EMR template diagnostics", () => {
 describe("EMR completion", () => {
   async function options(doc: string) {
     const pos = doc.indexOf("|");
-    const state = EditorState.create({ doc: doc.replace("|", ""), extensions: [json()] });
+    const state = EditorState.create({ doc: doc.replace(/\|/g, ""), extensions: [json()] });
     const result = await emrCompletions(new CompletionContext(state, pos, true));
     return result?.options.map((option) => option.label);
   }
@@ -84,7 +84,7 @@ describe("EMR completion", () => {
     ['{"rele|ase":"custom"}', "releaseLabel", '{"releaseLabel":"custom"}']
   ])("inserts a completion into %s without corrupting JSON", async (doc, key, expected) => {
     const pos = doc.indexOf("|");
-    const view = new EditorView({ doc: doc.replace("|", ""), extensions: [json()] });
+    const view = new EditorView({ doc: doc.replace(/\|/g, ""), extensions: [json()] });
     try {
       const result = await emrCompletions(new CompletionContext(view.state, pos, true));
       const option = result?.options.find((item) => item.label === key);
