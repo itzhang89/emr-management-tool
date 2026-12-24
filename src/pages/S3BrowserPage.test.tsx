@@ -623,7 +623,7 @@ describe("S3BrowserPage", () => {
     expect(downloadS3ObjectToDisk).toHaveBeenCalledWith("logs-bucket", "readme.txt");
   });
 
-  it("shows upload progress while a large upload is in flight", async () => {
+  it("keeps large upload progress inside the toolbar until completion", async () => {
     const user = userEvent.setup();
     prepareS3UploadFromDisk.mockResolvedValue({
       localPath: "/tmp/big.bin",
@@ -645,7 +645,10 @@ describe("S3BrowserPage", () => {
     await user.click(screen.getByRole("button", { name: /^Upload$/i }));
 
     expect(await screen.findByRole("button", { name: /Uploading 0%/i })).toBeDisabled();
-    expect(screen.getByRole("progressbar", { name: /Upload progress/i })).toBeInTheDocument();
+    const header = within(screen.getByRole("banner"));
+    expect(header.getByRole("progressbar", { name: /Upload progress/i })).toHaveAttribute("aria-valuenow", "0");
+    expect(header.getByTitle("big.bin")).toHaveTextContent("Preparing · big.bin");
+    expect(header.getByText("0 B / 19.1 MB")).toBeInTheDocument();
 
     resolveUpload({
       bucket: "logs-bucket",

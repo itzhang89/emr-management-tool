@@ -10,7 +10,6 @@ import { formatBytes } from "@/components/s3/s3Format";
 import { type FormEvent, type KeyboardEvent, useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -806,6 +805,19 @@ export function S3BrowserPage({
     >
       <header className="flex shrink-0 items-center gap-2">
         <h1 className="mr-auto shrink-0 text-xl font-bold tracking-tight">{t("S3 Browser")}</h1>
+        {uploadProgress && (
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
+            <span className="truncate" title={uploadProgress.fileName}>
+              {t(formatUploadPhase(uploadProgress.phase))}
+              {uploadProgress.fileName && uploadProgress.fileName !== "…" ? ` · ${uploadProgress.fileName}` : ""}
+            </span>
+            <span className="shrink-0 tabular-nums">
+              {uploadProgress.totalBytes > 0
+                ? `${formatUploadBytes(uploadProgress.bytesUploaded)} / ${formatUploadBytes(uploadProgress.totalBytes)}`
+                : t("Waiting for file…")}
+            </span>
+          </div>
+        )}
         <S3TransferStatusStrip tasks={transferStatuses.data} onOpen={openTransferTasks} />
         {accountId && (
           <S3TransferTasks
@@ -831,15 +843,26 @@ export function S3BrowserPage({
           <FolderPlus className="size-4" />
           {t("Create folder")}
         </Button>
-        <Button
-          size="sm"
-          className="h-8 shrink-0 text-[13px]"
-          disabled={!selectedBucket || transferPending}
-          onClick={upload}
-        >
-          <Upload className="size-4" />
-          {uploadProgress ? t("Uploading {percent}%", { percent: uploadProgress.percent }) : t("Upload")}
-        </Button>
+        <div className="relative w-24 shrink-0">
+          <Button
+            size="sm"
+            className="h-8 w-full text-[13px] tabular-nums"
+            disabled={!selectedBucket || transferPending}
+            onClick={upload}
+            aria-label={uploadProgress ? t("Uploading {percent}%", { percent: uploadProgress.percent }) : undefined}
+          >
+            <Upload className="size-4" />
+            {uploadProgress ? `${uploadProgress.percent}%` : t("Upload")}
+          </Button>
+          {uploadProgress && (
+            <Progress
+              className="absolute inset-x-2 bottom-0.5 h-0.5 w-auto bg-primary-foreground/50"
+              value={uploadProgress.percent}
+              aria-label={t("Upload progress")}
+              aria-valuenow={uploadProgress.percent}
+            />
+          )}
+        </div>
       </header>
       {activeTransfer && accountId && (
         <S3TransferDialog
@@ -852,25 +875,6 @@ export function S3BrowserPage({
           onStarted={() => setTransferIntent(undefined)}
         />
       )}
-      {uploadProgress ? (
-        <Card className="shrink-0 border-primary/20 bg-primary/5 py-3">
-          <CardContent className="space-y-2 px-4 py-0">
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <p className="min-w-0 truncate font-medium">
-                {formatUploadPhase(uploadProgress.phase)}
-                {uploadProgress.fileName && uploadProgress.fileName !== "…" ? ` · ${uploadProgress.fileName}` : ""}
-              </p>
-              <p className="shrink-0 tabular-nums text-muted-foreground">
-                {uploadProgress.totalBytes > 0
-                  ? `${formatUploadBytes(uploadProgress.bytesUploaded)} / ${formatUploadBytes(uploadProgress.totalBytes)} · ${uploadProgress.percent}%`
-                  : t("Waiting for file…")}
-              </p>
-            </div>
-            <Progress value={uploadProgress.percent} aria-label={t("Upload progress")} />
-          </CardContent>
-        </Card>
-      ) : null}
-
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card shadow-xs">
         <S3Breadcrumb
           key={currentS3Path}
