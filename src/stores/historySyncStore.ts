@@ -8,35 +8,26 @@ export function syncKey(task: HistoryProgress) {
   return JSON.stringify([task.accountId, task.region, task.virtualClusterId]);
 }
 
-// Compare windows committed by this run with gaps still pending. Cached time
-// contributes to neither side, including when the target expands mid-run.
-function syncWork(task: HistoryProgress, since = task.target.start) {
-  const from = Math.max(task.target.start, since);
-  const end = task.target.end;
-  const duration = (a: number, b: number) => Math.max(0, Math.min(b, end) - Math.max(a, from));
-  const covered = task.coverage.reduce((sum, [a, b]) => sum + duration(a, b), 0);
-  const done = task.completed.reduce((sum, window) => sum + duration(window.start, window.end), 0);
-  return { done, remaining: Math.max(0, end - from - covered) };
-}
-
-export function syncPercent(tasks: HistoryProgress[], since?: number) {
-  let done = 0;
+// Weight clusters by their initial missing time. Page filters never change a batch.
+export function syncPercent(tasks: HistoryProgress[]) {
+  let total = 0;
   let remaining = 0;
-  for (const task of tasks) {
-    const work = syncWork(task, since);
-    done += work.done;
-    remaining += work.remaining;
+  for (const { target, coverage, pendingSeconds } of tasks) {
+    const covered = coverage.reduce((sum, [a, b]) =>
+      sum + Math.max(0, Math.min(b, target.end) - Math.max(a, target.start)), 0);
+    total += pendingSeconds;
+    remaining += Math.max(0, Math.min(pendingSeconds, target.end - target.start - covered));
   }
-  return remaining === 0 ? 100 : Math.floor(100 * done / (done + remaining));
+  return total === 0 ? 100 : Math.floor(100 * (total - remaining) / total);
 }
 
 export const useHistorySyncStore = create<{ tasks: HistoryProgress[] }>(() => ({ tasks: [] }));
 
-export function connectHistorySync(onFailure: (task: HistoryProgress) => void) {
+export function connectHistorySync() {
   const revisions = new Map<string, number>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
-  function accept(task: HistoryProgress, live: boolean) {
+  function accept(task: HistoryProgress) {
     const key = syncKey(task);
     // Listener registration precedes the snapshot. A late snapshot must never revive a completed job.
     if (disposed || (revisions.get(key) ?? 0) >= task.revision) return;
@@ -50,12 +41,13 @@ export function connectHistorySync(onFailure: (task: HistoryProgress) => void) {
         return { tasks: remove ? rest : [...rest, task] };
       });
     }
-    if (task.status === "complete") {
+    if (task.status === "removed") {
+      update(true);
+    } else if (task.status === "complete") {
       update(!visible);
       if (visible) timers.set(key, setTimeout(() => update(true), 1500));
     } else if (task.status === "failed") {
       update();
-      if (live) onFailure(task);
     } else {
       const delay = task.startedAt + 800 - Date.now();
       if (visible || delay <= 0) update();
@@ -63,9 +55,9 @@ export function connectHistorySync(onFailure: (task: HistoryProgress) => void) {
     }
   }
   if (!isTauriRuntime()) return;
-  const subscription = listen<HistoryProgress>("job-history-sync-progress", ({ payload }) => accept(payload, true));
+  const subscription = listen<HistoryProgress>("job-history-sync-progress", ({ payload }) => accept(payload));
   void subscription.then(async () => {
-    if (!disposed) (await tauriClient.listHistorySyncProgress()).forEach((task) => accept(task, false));
+    if (!disposed) (await tauriClient.listHistorySyncProgress()).forEach(accept);
   }).catch((error) => console.warn("History sync status unavailable", error));
   return () => {
     disposed = true;

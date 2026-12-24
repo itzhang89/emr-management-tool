@@ -1,24 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  readJobHistoryAutoRefreshPreference,
-  writeJobHistoryAutoRefreshPreference
-} from "@/services/jobHistoryPreferences";
 import { isInFlightJobState, submissionInterval } from "@/services/jobRunState";
-
-describe("jobHistoryPreferences", () => {
-  it("defaults job history auto refresh to enabled", () => {
-    localStorage.clear();
-    expect(readJobHistoryAutoRefreshPreference()).toBe(true);
-  });
-
-  it("persists job history auto refresh preference", () => {
-    localStorage.clear();
-    writeJobHistoryAutoRefreshPreference(false);
-    expect(readJobHistoryAutoRefreshPreference()).toBe(false);
-    writeJobHistoryAutoRefreshPreference(true);
-    expect(readJobHistoryAutoRefreshPreference()).toBe(true);
-  });
-});
 
 describe("jobRunState", () => {
   it("treats pending, submitted, and running as in-flight", () => {

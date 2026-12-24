@@ -160,6 +160,42 @@ describe("useAwsSettings account scoping helpers", () => {
     expect(awsCredentialsService.refreshSession).not.toHaveBeenCalled();
   });
 
+  it("serializes switches from different controls while the first session renews", async () => {
+    const a: AwsAccountSummary = {
+      id: "a", name: "A", region: "us-east-1", authMethod: "assumeRole", accessKeyIdMasked: "", isActive: false
+    };
+    const b: AwsAccountSummary = { ...a, id: "b", name: "B", authMethod: "accessKey" };
+    const client = new QueryClient();
+    client.setQueryData(["aws-accounts"], [a, b]);
+    vi.mocked(awsCredentialsService.getAuthStatus).mockResolvedValue({
+      accountId: a.id, authMethod: "assumeRole", status: "signedIn"
+    });
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    vi.mocked(awsCredentialsService.refreshSession).mockImplementation(async () => {
+      await gate;
+      return {
+        accountId: a.id, identity: { account: "123456789012", userId: "id", arn: "arn" },
+        sessionExpiresAt: new Date(Date.now() + 3600000).toISOString()
+      };
+    });
+    vi.mocked(awsCredentialsService.setActiveAccount).mockImplementation(async (id) => ({
+      ...(id === a.id ? a : b), isActive: true
+    }));
+    const { result } = renderHook(() => [useSetActiveAwsAccount(), useSetActiveAwsAccount()], {
+      wrapper: wrapper(client)
+    });
+    const first = result.current[0].mutateAsync("a");
+    const last = result.current[1].mutateAsync("b");
+    await waitFor(() => expect(awsCredentialsService.refreshSession).toHaveBeenCalledOnce());
+    expect(awsCredentialsService.setActiveAccount).not.toHaveBeenCalled();
+    resume();
+    await Promise.all([first, last]);
+    expect(vi.mocked(awsCredentialsService.setActiveAccount).mock.calls).toEqual([["a"], ["b"]]);
+    expect(client.getQueryData<AwsAccountSummary[]>(["aws-accounts"])?.filter((item) => item.isActive)
+      .map((item) => item.id)).toEqual(["b"]);
+  });
+
   it.each([false, true])("tries to renew an expired SSO session before activation (rejected token: %s)", async (tokenRejected) => {
     const account: AwsAccountSummary = {
       id: "acct-b", name: "B", region: "us-west-2", accessKeyIdMasked: "ASIA****", isActive: false, authMethod: "sso"

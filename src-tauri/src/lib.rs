@@ -63,7 +63,6 @@ pub fn run() {
             commands::emr::list_virtual_clusters,
             commands::emr::list_job_runs,
             commands::emr::list_dashboard_job_runs,
-            commands::emr::sync_job_runs,
             commands::emr_job_sync::list_history_sync_progress,
             commands::emr::list_submission_history,
             commands::emr::describe_job_run,
@@ -246,6 +245,7 @@ pub fn run() {
                         &format!("Failed to migrate the legacy credential store: {error}"),
                     );
                 }
+                commands::emr_job_sync::start(app.handle().clone());
                 if distribution::is_portable() {
                     if let Ok(exe) = std::env::current_exe() {
                         if let Some(parent) = exe.parent() {

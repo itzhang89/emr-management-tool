@@ -224,11 +224,6 @@ export function createTauriClient(invoke: InvokeFunction = defaultInvoke) {
     listDashboardJobRuns: (request: { accountId: string; virtualClusterId: string; createdAfter: string }) =>
       call<DashboardJobRun[]>("list_dashboard_job_runs", request),
     listHistorySyncProgress: () => call<HistoryProgress[]>("list_history_sync_progress"),
-    syncJobRuns: (request: {
-      accountId?: string;
-      virtualClusterId?: string;
-      createdAfterDays?: number;
-    }) => call<number>("sync_job_runs", request),
     listSubmissionHistory: (request: { accountId?: string; virtualClusterId?: string }) =>
       call<JobRunSummary[]>("list_submission_history", request),
     describeJobRun: (request: { accountId?: string; id: string; virtualClusterId: string }) =>

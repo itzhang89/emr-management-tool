@@ -12,8 +12,6 @@ export const emrService = {
   ) => tauriClient.listJobRuns({ virtualClusterId, accountId, keyword, createdAfterDays, historyFilter }),
   listDashboardJobRuns: (accountId: string, virtualClusterId: string, createdAfter: string) =>
     tauriClient.listDashboardJobRuns({ accountId, virtualClusterId, createdAfter }),
-  syncJobRuns: (virtualClusterId: string, accountId?: string, createdAfterDays?: number) =>
-    tauriClient.syncJobRuns({ virtualClusterId, accountId, createdAfterDays }),
   listSubmissionHistory: (virtualClusterId?: string, accountId?: string) =>
     tauriClient.listSubmissionHistory({ virtualClusterId, accountId }),
   describeJobRun: (id: string, virtualClusterId: string, accountId?: string) =>

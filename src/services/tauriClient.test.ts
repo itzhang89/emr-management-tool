@@ -166,20 +166,10 @@ describe("createTauriClient", () => {
     });
   });
 
-  it("invokes sync_job_runs for background AWS sync", async () => {
-    const invoke = vi.fn().mockResolvedValue(12);
-    const client = createTauriClient(invoke);
-
-    const synced = await client.syncJobRuns({
-      accountId: "acct-test",
-      virtualClusterId: "vc-1",
-      createdAfterDays: 15
-    });
-
-    expect(synced).toBe(12);
-    expect(invoke).toHaveBeenCalledWith("sync_job_runs", {
-      request: { accountId: "acct-test", virtualClusterId: "vc-1", createdAfterDays: 15 }
-    });
+  it("reads progress without starting a page-driven sync", async () => {
+    const invoke = vi.fn().mockResolvedValue([]);
+    await createTauriClient(invoke).listHistorySyncProgress();
+    expect(invoke.mock.calls[0][0]).toBe("list_history_sync_progress");
   });
 
   it("loads a read-only S3 job log object without using the editable text object command", async () => {

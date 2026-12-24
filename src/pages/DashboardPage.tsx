@@ -58,7 +58,7 @@ export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistor
   const localDate = toLocalDateKey(new Date(clock));
   const dayStart = useMemo(() => parseLocalDateKey(localDate), [localDate]);
   const createdAfter = rangeStartDate(dayStart, rangeDays).toISOString();
-  const jobsQuery = useDashboardJobRuns(virtualClusterId, createdAfter, rangeDays);
+  const jobsQuery = useDashboardJobRuns(virtualClusterId, createdAfter);
   const jobs = jobsQuery.data ?? emptyJobList;
   const now = useMemo(
     () => new Date(jobsQuery.data ? Math.max(clock, Date.now()) : clock),
@@ -184,7 +184,7 @@ export function DashboardPage({ onOpenFailedJob, initialView, accounts, onHistor
               <div className="flex items-center gap-2">
                 <h2 id="recent-jobs-title" className="text-sm font-semibold">{t("Recent activity")}</h2>
                 {accounts && onHistory && <HistorySync accounts={accounts} onHistory={onHistory}
-                  dashboard={{ cluster: virtualClusterId, since: Date.parse(createdAfter) / 1000 }} />}
+                  dashboard={{ cluster: virtualClusterId }} />}
                 {jobsQuery.isFetching && !jobsQuery.data && (
                   <span role="status" className="text-xs text-muted-foreground">{t("Syncing…")}</span>
                 )}

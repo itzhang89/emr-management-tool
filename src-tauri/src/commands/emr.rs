@@ -119,7 +119,7 @@ pub async fn list_job_runs(request: JobRunRequest) -> AppResult<Vec<JobRunSummar
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let virtual_cluster_id = normalized_virtual_cluster_id(request.virtual_cluster_id);
-    // Local-first: never block the UI on AWS pagination. Callers trigger sync_job_runs separately.
+    // Local-first: never block the UI on AWS pagination. The application scheduler owns AWS sync.
     repository::list_job_history(
         &pool,
         Some(&account.id),
@@ -127,39 +127,6 @@ pub async fn list_job_runs(request: JobRunRequest) -> AppResult<Vec<JobRunSummar
         virtual_cluster_id.as_deref(),
         keyword,
         request.history_filter.as_ref(),
-    )
-    .await
-}
-
-#[tauri::command]
-pub async fn sync_job_runs(app: AppHandle, request: JobRunRequest) -> AppResult<usize> {
-    let runtime = runtime_for_context(
-        &app,
-        AwsCommandContext {
-            account_id: request.account_id.clone(),
-        },
-    )
-    .await?;
-    let Some(virtual_cluster_id) = normalized_virtual_cluster_id(request.virtual_cluster_id) else {
-        return Err(AppError::validation(
-            "virtualClusterId is required to sync job runs from AWS.",
-        ));
-    };
-    if request
-        .keyword
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|value| !value.is_empty())
-    {
-        return Ok(0);
-    }
-
-    super::emr_job_sync::sync(
-        app,
-        runtime,
-        virtual_cluster_id,
-        request.created_after_days,
-        request.max_results,
     )
     .await
 }
@@ -213,15 +180,21 @@ pub async fn describe_job_run(app: AppHandle, request: JobRunRequest) -> AppResu
 
     let pool = repository::pool().await?;
     let virtual_cluster_id = normalized_virtual_cluster_id(request.virtual_cluster_id);
-    let cached = repository::get_job_history(&pool, &id)
-        .await?
-        .filter(|job| {
-            job.account_id.as_deref() == Some(runtime.account.id.as_str())
-                && job.region.as_deref() == Some(runtime.account.region.as_str())
-                && virtual_cluster_id
-                    .as_ref()
-                    .is_none_or(|id| &job.virtual_cluster_id == id)
-        });
+    let cached = repository::scoped_job_history(
+        &pool,
+        &id,
+        &runtime.account.id,
+        &runtime.account.region,
+        virtual_cluster_id.as_deref(),
+    )
+    .await?
+    .filter(|job| {
+        job.account_id.as_deref() == Some(runtime.account.id.as_str())
+            && job.region.as_deref() == Some(runtime.account.region.as_str())
+            && virtual_cluster_id
+                .as_ref()
+                .is_none_or(|id| &job.virtual_cluster_id == id)
+    });
     let Some(virtual_cluster_id) = virtual_cluster_id else {
         return cached.ok_or_else(|| {
             AppError::validation(format!("Job {id} was not found in local history."))
@@ -554,28 +527,34 @@ pub async fn cancel_job_run(app: AppHandle, request: JobRunRequest) -> AppResult
         })?;
 
     let pool = repository::pool().await?;
-    let mut job = repository::get_job_history(&pool, &id)
-        .await?
-        .filter(|job| {
-            job.account_id.as_deref() == Some(runtime.account.id.as_str())
-                && job.region.as_deref() == Some(runtime.account.region.as_str())
-                && job.virtual_cluster_id == virtual_cluster_id
-        })
-        .unwrap_or_else(|| JobRunSummary {
-            id: id.clone(),
-            name: id,
-            state: "CANCEL_PENDING".to_string(),
-            account_id: Some(runtime.account.id.clone()),
-            region: Some(runtime.account.region.clone()),
-            virtual_cluster_id,
-            virtual_cluster_name: None,
-            created_at: Utc::now().to_rfc3339(),
-            started_at: None,
-            finished_at: None,
-            duration_seconds: None,
-            source_request: None,
-            describe_details: None,
-        });
+    let mut job = repository::scoped_job_history(
+        &pool,
+        &id,
+        &runtime.account.id,
+        &runtime.account.region,
+        Some(&virtual_cluster_id),
+    )
+    .await?
+    .filter(|job| {
+        job.account_id.as_deref() == Some(runtime.account.id.as_str())
+            && job.region.as_deref() == Some(runtime.account.region.as_str())
+            && job.virtual_cluster_id == virtual_cluster_id
+    })
+    .unwrap_or_else(|| JobRunSummary {
+        id: id.clone(),
+        name: id,
+        state: "CANCEL_PENDING".to_string(),
+        account_id: Some(runtime.account.id.clone()),
+        region: Some(runtime.account.region.clone()),
+        virtual_cluster_id,
+        virtual_cluster_name: None,
+        created_at: Utc::now().to_rfc3339(),
+        started_at: None,
+        finished_at: None,
+        duration_seconds: None,
+        source_request: None,
+        describe_details: None,
+    });
     if is_terminal_job_state(&job.state) {
         return Ok(job);
     }
@@ -1020,9 +999,15 @@ async fn store_and_read_job_run(
     job: JobRunSummary,
 ) -> AppResult<JobRunSummary> {
     repository::upsert_job_history(pool, &job).await?;
-    Ok(repository::get_job_history(pool, &job.id)
-        .await?
-        .unwrap_or(job))
+    Ok(repository::scoped_job_history(
+        pool,
+        &job.id,
+        job.account_id.as_deref().unwrap_or_default(),
+        job.region.as_deref().unwrap_or_default(),
+        Some(&job.virtual_cluster_id),
+    )
+    .await?
+    .unwrap_or(job))
 }
 
 fn duration_seconds(started_at: &str, finished_at: Option<&str>) -> Option<i64> {

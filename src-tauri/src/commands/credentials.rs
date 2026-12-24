@@ -230,7 +230,8 @@ async fn create_assume_role_account(
             account.identity = Some(result.identity);
             account.session_expires_at = Some(result.session_expires_at);
             account.updated_at = Utc::now();
-            repository::upsert_aws_account(&pool, &account).await?;
+            repository::save_account_session(&pool, &mut account).await?;
+            super::emr_job_sync::changed(&account.id);
             Ok(account)
         }
         Err(_) => Ok(saved),
@@ -368,6 +369,7 @@ async fn persist_account(app: &AppHandle, mut account: AwsAccount) -> AppResult<
     }
 
     repository::upsert_aws_account(&pool, &account).await?;
+    super::emr_job_sync::changed(&account.id);
     if account.is_active {
         crate::chat::agent::source::account_changed();
     }
@@ -383,6 +385,7 @@ pub async fn set_active_aws_account(request: serde_json::Value) -> AppResult<Aws
         .ok_or_else(|| AppError::validation("accountId is required."))?;
     let pool = repository::pool().await?;
     repository::set_active_aws_account(&pool, account_id).await?;
+    super::emr_job_sync::activated(account_id);
     crate::chat::agent::source::account_changed();
     repository::get_aws_account(&pool, account_id)
         .await?
@@ -495,6 +498,7 @@ pub async fn update_aws_account(
     }
 
     repository::upsert_aws_account(&pool, &account).await?;
+    super::emr_job_sync::changed(&account.id);
     if switched_region {
         crate::chat::agent::source::account_changed();
     }
@@ -618,7 +622,8 @@ pub async fn start_aws_sso_login(
     account.identity = result.identity.clone();
     account.session_expires_at = result.session_expires_at;
     account.updated_at = Utc::now();
-    repository::upsert_aws_account(&pool, &account).await?;
+    repository::save_account_session(&pool, &mut account).await?;
+    super::emr_job_sync::changed(&account.id);
 
     Ok(result)
 }
@@ -661,7 +666,8 @@ pub async fn sign_out_aws_sso(
     account.identity = None;
     account.session_expires_at = None;
     account.updated_at = Utc::now();
-    repository::upsert_aws_account(&pool, &account).await?;
+    repository::save_account_session(&pool, &mut account).await?;
+    super::emr_job_sync::revoked(&account.id);
     Ok(AwsAccountSummary::from(account))
 }
 
@@ -702,7 +708,8 @@ pub async fn refresh_aws_account_session(
     account.identity = Some(result.identity.clone());
     account.session_expires_at = Some(result.session_expires_at);
     account.updated_at = Utc::now();
-    repository::upsert_aws_account(&pool, &account).await?;
+    repository::save_account_session(&pool, &mut account).await?;
+    super::emr_job_sync::changed(&account.id);
     Ok(result)
 }
 
@@ -736,7 +743,8 @@ pub async fn submit_aws_mfa_code(
     account.identity = Some(result.identity.clone());
     account.session_expires_at = Some(result.session_expires_at);
     account.updated_at = Utc::now();
-    repository::upsert_aws_account(&pool, &account).await?;
+    repository::save_account_session(&pool, &mut account).await?;
+    super::emr_job_sync::changed(&account.id);
     Ok(result)
 }
 
@@ -750,6 +758,7 @@ pub async fn delete_aws_account(
         .and_then(|value| value.as_str())
         .ok_or_else(|| AppError::validation("accountId is required."))?;
     let pool = repository::pool().await?;
+    super::emr_job_sync::revoked(account_id);
     let _ = clear_account_credentials(&app, account_id);
 
     if let Ok((connection_ids, profile_ids)) =
@@ -774,6 +783,7 @@ pub async fn delete_aws_account(
         if let Some(first) = accounts.first_mut() {
             first.is_active = true;
             repository::upsert_aws_account(&pool, first).await?;
+            super::emr_job_sync::activated(&first.id);
         }
     }
 
@@ -789,7 +799,9 @@ pub async fn clear_aws_account_credentials(
         .get("accountId")
         .and_then(|value| value.as_str())
         .ok_or_else(|| AppError::validation("accountId is required."))?;
-    clear_account_credentials(&app, account_id)
+    clear_account_credentials(&app, account_id)?;
+    super::emr_job_sync::revoked(account_id);
+    Ok(())
 }
 
 #[tauri::command]

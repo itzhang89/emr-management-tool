@@ -94,7 +94,7 @@ describe("DashboardPage", () => {
     const oldestDay = new Date();
     oldestDay.setDate(oldestDay.getDate() - 6);
     oldestDay.setHours(0, 0, 0, 0);
-    expect(useDashboardJobRuns).toHaveBeenCalledWith("vc-1", oldestDay.toISOString(), 7);
+    expect(useDashboardJobRuns).toHaveBeenCalledWith("vc-1", oldestDay.toISOString());
   });
 
   it("keeps the recent range independent until a daily bucket is selected, and passes that window to history", async () => {
@@ -105,7 +105,7 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Click a job name for its run history or the failure count for failed runs.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "15d" }));
 
-    expect(useDashboardJobRuns).toHaveBeenLastCalledWith("vc-1", expect.any(String), 15);
+    expect(useDashboardJobRuns).toHaveBeenLastCalledWith("vc-1", expect.any(String));
     expect(await screen.findByTestId("daily-chart")).toHaveTextContent("15 buckets");
     expect(screen.getByTestId("hourly-chart")).toHaveTextContent("1 failures");
     expect(screen.getByText("Success Rate (15d)")).toBeInTheDocument();

@@ -121,6 +121,32 @@ pub async fn resolve_aws_auth(app: &AppHandle, account: &AwsAccount) -> AppResul
     }
 }
 
+/// Background history reads must never mint a new session or start an interactive login.
+pub(crate) async fn history_config(
+    app: &AppHandle,
+    account: &AwsAccount,
+) -> AppResult<(aws_config::SdkConfig, Option<chrono::DateTime<Utc>>)> {
+    if account.auth_method == AwsAuthMethod::AccessKey {
+        let keys = read_account_credentials(app, &account.id)?;
+        if !keys.access_key_id.trim().is_empty() && !keys.secret_access_key.trim().is_empty() {
+            return Ok((sdk_config_from_static(&keys, &account.region).await, None));
+        }
+    } else if let Some(session) = read_cached_session(app, &account.id)?
+        .filter(|s| s.expires_at > Utc::now())
+    {
+        // Match explicit activation: the refresh skew is not an expiry timestamp.
+        return Ok((
+            session::sdk_config_from_session(&session, &account.region).await,
+            Some(session.expires_at),
+        ));
+    }
+    Err(AppError::auth_required(
+        "AuthRequired",
+        &account.id,
+        "No usable history session.",
+    ))
+}
+
 pub fn auth_status(app: &AppHandle, account: &AwsAccount) -> AppResult<AwsAccountAuthStatus> {
     let cached = read_cached_session(app, &account.id)?;
     let usable = cached.as_ref().is_some_and(|session| session.is_usable());

@@ -91,6 +91,9 @@ export function useSetActiveAwsAccount() {
   const resetAccountScopedSession = useSessionStore((state) => state.resetAccountScopedSession);
 
   return useMutation({
+    // Settings and the sidebar can both activate profiles. Preserve selection order
+    // even when an earlier activation is waiting for a session refresh.
+    scope: { id: "activate-aws-account" },
     mutationFn: async (accountId: string) => {
       const account = queryClient
         .getQueryData<AwsAccountSummary[]>(["aws-accounts"])
@@ -100,7 +103,8 @@ export function useSetActiveAwsAccount() {
         const remaining = getSessionRemaining(auth.sessionExpiresAt);
         // The backend starts treating credentials as stale before they expire.
         // Only start an interactive login once they have actually expired.
-        if (auth.status !== "signedIn" && (!remaining || remaining.tone === "expired")) {
+        const missingRoleSession = auth.authMethod === "assumeRole" && auth.status === "signedIn" && !auth.sessionExpiresAt;
+        if (missingRoleSession || (auth.status !== "signedIn" && (!remaining || remaining.tone === "expired"))) {
           if (auth.status === "needsMfa" || auth.status === "needsLogin") {
             throw {
               kind: "auth",

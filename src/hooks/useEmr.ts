@@ -1,31 +1,16 @@
 import { isInFlightJobState } from "@/services/jobRunState";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { toast } from "sonner";
 import type { AwsDescribedJobRun, JobHistoryFilter, JobRunSummary, ListVirtualClustersRequest, StartJobRunRequest } from "@/types/domain";
 import { isTauriRuntime } from "@/lib/tauriRuntime";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
-import { formatAppError, isAwsThrottleError } from "@/services/appErrorMessage";
 import { emrService } from "@/services/emrService";
-import {
-  SUBMISSION_HISTORY_LIMIT,
-  AWS_THROTTLE_PAUSE_MS,
-  JOB_HISTORY_REFRESH_INTERVAL_MS
-} from "@/services/jobHistoryConstants";
+import { SUBMISSION_HISTORY_LIMIT } from "@/services/jobHistoryConstants";
 
 function useActiveAccountId() {
   const activeAccount = useActiveAwsAccount();
   return activeAccount.data?.id;
-}
-
-function noteThrottlePause(throttleUntilRef: { current: number }, error: unknown, toastId: string) {
-  if (!isAwsThrottleError(error)) return false;
-  throttleUntilRef.current = Date.now() + AWS_THROTTLE_PAUSE_MS;
-  toast.error(formatAppError(error, "AWS rate limit reached. Pausing auto-refresh briefly."), {
-    id: toastId
-  });
-  return true;
 }
 
 export function useVirtualClusters(request: ListVirtualClustersRequest = {}) {
@@ -61,17 +46,14 @@ export function useJobRuns(
     enabled: enabled && Boolean(accountId && normalizedVirtualClusterId),
     staleTime: autoRefresh ? 0 : undefined,
     structuralSharing: !autoRefresh,
-    // Local reads only; AWS sync runs in a separate effect so the table stays interactive.
+    // AWS synchronization is owned by the application scheduler.
     refetchInterval: false
   });
   useJobRunCacheUpdates(accountId, region, normalizedVirtualClusterId, enabled);
-  const backgroundSyncing = useJobRunSync(
-    accountId, region, normalizedVirtualClusterId, enabled && !normalizedKeyword && !historyFilter, autoRefresh, createdAfterDays
-  );
-  return { ...query, isFetching: query.isFetching || backgroundSyncing };
+  return query;
 }
 
-export function useDashboardJobRuns(virtualClusterId: string | undefined, createdAfter: string, backfillDays: number) {
+export function useDashboardJobRuns(virtualClusterId: string | undefined, createdAfter: string) {
   const { data: account } = useActiveAwsAccount();
   const accountId = account?.id;
   const region = account?.region;
@@ -82,6 +64,7 @@ export function useDashboardJobRuns(virtualClusterId: string | undefined, create
       ? () => emrService.listDashboardJobRuns(accountId, virtualClusterId, createdAfter)
       : skipToken,
     enabled,
+    staleTime: 0,
     placeholderData: (previous, previousQuery) => {
       const key = previousQuery?.queryKey;
       return key && key[1] === accountId && key[2] === virtualClusterId && key[4] === region
@@ -90,8 +73,7 @@ export function useDashboardJobRuns(virtualClusterId: string | undefined, create
     }
   });
   useJobRunCacheUpdates(accountId, region, virtualClusterId, enabled, 450);
-  const backgroundSyncing = useJobRunSync(accountId, region, virtualClusterId, enabled, false, backfillDays);
-  return { ...query, isFetching: query.isFetching || backgroundSyncing };
+  return query;
 }
 
 function useJobRunCacheUpdates(
@@ -132,95 +114,6 @@ function useJobRunCacheUpdates(
       void subscription.then((unlisten) => unlisten?.());
     };
   }, [accountId, delay, enabled, virtualClusterId, queryClient, region]);
-}
-
-function useJobRunSync(
-  accountId: string | undefined,
-  region: string | undefined,
-  virtualClusterId: string | undefined,
-  enabled: boolean,
-  autoRefresh: boolean,
-  createdAfterDays?: number
-) {
-  const queryClient = useQueryClient();
-  const [backgroundSyncing, setBackgroundSyncing] = useState(false);
-  const throttleUntilRef = useRef(0);
-  useEffect(() => {
-    if (!enabled || !accountId || !virtualClusterId) {
-      setBackgroundSyncing(false);
-      return;
-    }
-
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-
-    const scheduleNext = () => {
-      if (!autoRefresh || cancelled) return;
-      if (timeoutId) clearTimeout(timeoutId);
-      const remainingThrottle = throttleUntilRef.current - Date.now();
-      const waitMs =
-        remainingThrottle > 0
-          ? Math.max(remainingThrottle, JOB_HISTORY_REFRESH_INTERVAL_MS)
-          : JOB_HISTORY_REFRESH_INTERVAL_MS;
-      timeoutId = setTimeout(() => {
-        void syncFromAws();
-      }, waitMs);
-    };
-
-    const syncFromAws = async () => {
-      if (cancelled || inFlight) return;
-      if (Date.now() < throttleUntilRef.current) {
-        scheduleNext();
-        return;
-      }
-
-      inFlight = true;
-      setBackgroundSyncing(true);
-      try {
-        const written = await emrService.syncJobRuns(virtualClusterId, accountId, createdAfterDays);
-        if (!cancelled && written > 0) {
-          await queryClient.invalidateQueries({
-            queryKey: ["job-runs", accountId, virtualClusterId]
-          });
-        }
-      } catch (error) {
-        if (!cancelled) {
-          const throttled = noteThrottlePause(
-            throttleUntilRef,
-            error,
-            `job-runs-sync-throttle:${accountId}:${virtualClusterId}`
-          );
-          if (!throttled) {
-            toast.error(formatAppError(error, "Failed to sync job runs from AWS."), {
-              id: `job-runs-sync:${accountId}:${virtualClusterId}`
-            });
-          }
-        }
-      } finally {
-        inFlight = false;
-        if (!cancelled) setBackgroundSyncing(false);
-        scheduleNext();
-      }
-    };
-
-    void syncFromAws();
-
-    return () => {
-      cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [
-    accountId,
-    autoRefresh,
-    createdAfterDays,
-    enabled,
-    virtualClusterId,
-    queryClient,
-    region
-  ]);
-
-  return backgroundSyncing;
 }
 
 function submissionKey(accountId?: string, region?: string, cluster?: string) {

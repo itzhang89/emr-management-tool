@@ -1,18 +1,19 @@
 use super::emr::{fetch_job_run, map_job_run, normalize_pagination_token};
-use crate::aws::runtime::AwsRuntime;
+mod scheduler;
 use crate::db::repository;
 use crate::diagnostics;
 use crate::error::{AppError, AppResult};
 use crate::models::JobRunSummary;
 use aws_sdk_emrcontainers::Client;
 use chrono::{DateTime, Utc};
-use futures_util::{stream, StreamExt};
+use scheduler::Admission;
+pub(crate) use scheduler::{activated, changed, revoked, start};
+
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Mutex as AsyncMutex;
 
 const DISCOVERY_OVERLAP_SECONDS: i64 = 10 * 60;
 const RECENT_JOB_SECONDS: i64 = 60 * 60;
@@ -21,9 +22,6 @@ const MAX_PAGES_PER_WINDOW: usize = 100;
 const OLD_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const BACKFILL_DELAY: Duration = Duration::from_millis(250);
 const JOB_RUNS_CHANGED: &str = "job-runs-changed";
-
-static SCOPES: LazyLock<Mutex<HashMap<SyncKey, Arc<AsyncMutex<SyncState>>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,13 +37,6 @@ struct Window {
     end: i64,
 }
 
-#[derive(Default)]
-struct SyncState {
-    // A pending range also indicates that this scope already has a background worker.
-    pending: Option<Window>,
-    last_old_refresh: Option<Instant>,
-}
-
 // Only expose time ranges and counters, never AWS responses or job contents.
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,8 +45,8 @@ pub struct HistoryProgress {
     key: SyncKey,
     target: Window,
     coverage: Vec<(i64, i64)>,
-    // Only windows committed by this worker, excluding cached history and foreground refreshes.
-    completed: Vec<Window>,
+    // Fixed for this round even when a recent scan fills part of the gap.
+    pending_seconds: i64,
     current: Option<Window>,
     processed: usize,
     started_at: i64,
@@ -69,7 +60,9 @@ pub struct HistoryProgress {
 enum SyncPhase {
     Scanning,
     Waiting,
-    Failed,
+    Queued,
+    Finished,
+    Removed,
     Complete,
 }
 
@@ -96,7 +89,7 @@ impl HistoryProgress {
         }
         {
             let mut entries = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
-            if phase == SyncPhase::Complete {
+            if matches!(phase, SyncPhase::Complete | SyncPhase::Removed) {
                 entries.remove(&self.key);
             } else {
                 entries.insert(self.key.clone(), self.clone());
@@ -116,69 +109,7 @@ struct JobSync {
     key: SyncKey,
     client: Client,
     pool: SqlitePool,
-    max_results: Option<i32>,
-}
-
-pub(super) async fn sync(
-    app: AppHandle,
-    runtime: AwsRuntime,
-    virtual_cluster_id: String,
-    created_after_days: Option<i32>,
-    max_results: Option<i32>,
-) -> AppResult<usize> {
-    let key = SyncKey {
-        account_id: runtime.account.id,
-        region: runtime.account.region,
-        virtual_cluster_id,
-    };
-    let state = SCOPES
-        .lock()
-        .map_err(|_| AppError::storage("Could not lock job run sync scopes."))?
-        .entry(key.clone())
-        .or_default()
-        .clone();
-    let sync = JobSync {
-        app,
-        key,
-        client: Client::new(&runtime.config),
-        pool: repository::pool().await?,
-        max_results,
-    };
-    let mut guard = state.lock().await;
-    let now = Utc::now().timestamp();
-    let coverage = sync.coverage().await?;
-    let active = sync.active_jobs().await?;
-    let recent = recent_window(
-        now,
-        &coverage,
-        active.iter().filter_map(|job| timestamp(&job.created_at)),
-    );
-    let count = sync.scan(recent, None).await?;
-    repository::prune_job_history(&sync.pool, Some(&sync.key.account_id)).await?;
-
-    let days = created_after_days
-        .filter(|days| *days > 0)
-        .map(i64::from)
-        .unwrap_or(repository::JOB_HISTORY_RETENTION_DAYS)
-        .min(repository::JOB_HISTORY_RETENTION_DAYS);
-    let requested = Window {
-        start: now - days * DAY_SECONDS,
-        end: now,
-    };
-    let start_worker = guard.pending.is_none();
-    guard.pending = Some(match guard.pending {
-        Some(pending) => Window {
-            start: pending.start.min(requested.start),
-            end: pending.end.max(requested.end),
-        },
-        None => requested,
-    });
-    drop(guard);
-
-    if start_worker {
-        tauri::async_runtime::spawn(sync.run_background(state));
-    }
-    Ok(count)
+    admission: Admission,
 }
 
 fn timestamp(value: &str) -> Option<i64> {
@@ -199,6 +130,14 @@ fn recent_window(now: i64, coverage: &[(i64, i64)], active: impl Iterator<Item =
         .filter(|&created| (floor..now).contains(&created))
         .fold(discovery_start, i64::min);
     Window { start, end: now }
+}
+
+fn missing_seconds(target: Window, coverage: &[(i64, i64)]) -> i64 {
+    let covered: i64 = coverage
+        .iter()
+        .map(|&(start, end)| (target.end.min(end) - target.start.max(start)).max(0))
+        .sum();
+    (target.end - target.start - covered).max(0)
 }
 
 fn newest_gap(target: Window, coverage: &[(i64, i64)]) -> Option<Window> {
@@ -249,125 +188,14 @@ impl JobSync {
         let _ = self.app.emit(JOB_RUNS_CHANGED, &self.key);
     }
 
-    async fn run_background(self, state: Arc<AsyncMutex<SyncState>>) {
-        let mut progress = HistoryProgress {
-            key: self.key.clone(),
-            target: Window { start: 0, end: 0 },
-            coverage: vec![],
-            completed: vec![],
-            current: None,
-            processed: 0,
-            started_at: Utc::now().timestamp_millis(),
-            retry_at: None,
-            status: SyncPhase::Scanning,
-            revision: 0,
-        };
-        let mut retries = 0;
-        loop {
-            tokio::time::sleep(BACKFILL_DELAY).await;
-            let mut guard = state.lock().await;
-            let Some(target) = guard.pending else { return };
-            progress.target = target;
-            let coverage = self.coverage().await;
-            if let Ok(ranges) = &coverage {
-                progress.coverage.clone_from(ranges);
-                progress.current = newest_gap(target, ranges);
-                if progress.current.is_some() {
-                    progress.publish(&self.app, SyncPhase::Scanning);
-                }
-            }
-            if guard
-                .last_old_refresh
-                .is_none_or(|last| last.elapsed() >= OLD_REFRESH_INTERVAL)
-            {
-                guard.last_old_refresh = Some(Instant::now());
-                drop(guard);
-                if let Err(error) = self.refresh_old_jobs().await {
-                    diagnostics::log_aws_failure(
-                        "emr-containers",
-                        "DescribeJobRun",
-                        Some(&self.key.account_id),
-                        &error.message,
-                    );
-                    if error.retryable {
-                        if progress.current.is_some() {
-                            progress.wait(&self.app, OLD_REFRESH_INTERVAL);
-                        }
-                        tokio::time::sleep(OLD_REFRESH_INTERVAL).await;
-                    }
-                }
-                guard = state.lock().await;
-                if progress.retry_at.is_some() {
-                    progress.publish(&self.app, SyncPhase::Scanning);
-                }
-            }
-            // A foreground refresh may have extended the requested range while unlocked.
-            if guard.pending != Some(target) {
+    async fn refresh_old_jobs(&self) -> AppResult<()> {
+        let floor = Utc::now().timestamp() - RECENT_JOB_SECONDS;
+        for job in self.active_jobs().await? {
+            if timestamp(&job.created_at).is_some_and(|created| created >= floor) {
                 continue;
             }
-            let result = match coverage {
-                Ok(_) => match progress.current {
-                    Some(gap) => {
-                        drop(guard);
-                        self.scan(gap, Some(&mut progress)).await
-                    }
-                    None => {
-                        guard.pending = None;
-                        // A previously failed window can be filled by a foreground refresh.
-                        let resolved_failure = PROGRESS
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(&self.key)
-                            .is_some_and(|previous| {
-                                newest_gap(previous.target, &progress.coverage).is_none()
-                            });
-                        if progress.revision != 0 || resolved_failure {
-                            progress.publish(&self.app, SyncPhase::Complete);
-                        }
-                        return;
-                    }
-                },
-                Err(error) => {
-                    drop(guard);
-                    Err(error)
-                }
-            };
-            match result {
-                Ok(_) => retries = 0,
-                Err(error) => {
-                    diagnostics::log_aws_failure(
-                        "emr-containers",
-                        "Job history backfill",
-                        Some(&self.key.account_id),
-                        &error.message,
-                    );
-                    if retries == 3 {
-                        let mut guard = state.lock().await;
-                        guard.pending = None;
-                        progress.publish(&self.app, SyncPhase::Failed);
-                        return;
-                    }
-                    retries += 1;
-                    let delay = if error.retryable {
-                        OLD_REFRESH_INTERVAL
-                    } else {
-                        Duration::from_secs(5)
-                    };
-                    progress.wait(&self.app, delay);
-                    tokio::time::sleep(delay).await;
-                }
-            }
-        }
-    }
-
-    async fn refresh_old_jobs(&self) -> AppResult<()> {
-        let recent_floor = Utc::now().timestamp() - RECENT_JOB_SECONDS;
-        let old =
-            self.active_jobs().await?.into_iter().filter(|job| {
-                timestamp(&job.created_at).is_none_or(|created| created < recent_floor)
-            });
-        let mut responses = stream::iter(old.map(|job| async move {
-            fetch_job_run(
+            let _slot = self.admission.enter().await?;
+            match fetch_job_run(
                 &self.client,
                 &job.id,
                 &self.key.virtual_cluster_id,
@@ -375,30 +203,22 @@ impl JobSync {
                 &self.key.region,
             )
             .await
-        }))
-        .buffer_unordered(3);
-
-        let mut changed = false;
-        let mut failure = None;
-        while let Some(result) = responses.next().await {
-            match result {
-                Ok(job) => changed |= repository::upsert_job_history(&self.pool, &job).await?,
-                Err(error) if error.retryable => {
-                    failure = Some(error);
-                    break;
+            {
+                Ok(job) => {
+                    if repository::upsert_job_history(&self.pool, &job).await? {
+                        self.notify();
+                    }
                 }
-                Err(error) => diagnostics::log_aws_failure(
+                Err(e) if scheduler::auth_failure(&e) || e.retryable => return Err(e),
+                Err(e) => diagnostics::log_aws_failure(
                     "emr-containers",
                     "DescribeJobRun",
                     Some(&self.key.account_id),
-                    &error.message,
+                    &e.message,
                 ),
             }
         }
-        if changed {
-            self.notify();
-        }
-        failure.map_or(Ok(()), Err)
+        Ok(())
     }
 
     async fn scan(
@@ -422,9 +242,7 @@ impl JobSync {
                 )
                 .await?;
                 if let Some(report) = progress.as_deref_mut() {
-                    // Keep both counters consistent even if a dense window was split and
-                    // the next page fails before the worker reloads SQLite coverage.
-                    report.completed.push(window);
+                    // Each committed subwindow was disjoint from the original coverage.
                     report.coverage.push((window.start, window.end));
                 }
             } else if window.end - window.start > 1 {
@@ -458,6 +276,7 @@ impl JobSync {
         let mut next_token = None;
         let mut seen_tokens = HashSet::new();
         for _ in 0..MAX_PAGES_PER_WINDOW {
+            let _slot = self.admission.enter().await?;
             let response = self
                 .client
                 .list_job_runs()
@@ -466,7 +285,6 @@ impl JobSync {
                 .created_after(AwsDateTime::from_secs(window.start - 1))
                 .created_before(AwsDateTime::from_secs(window.end))
                 .set_next_token(next_token)
-                .set_max_results(self.max_results)
                 .send()
                 .await
                 .map_err(|error| {
@@ -528,10 +346,7 @@ mod tests {
                 end: 200,
             },
             coverage: vec![(120, 200)],
-            completed: vec![Window {
-                start: 120,
-                end: 140,
-            }],
+            pending_seconds: 40,
             current: Some(Window {
                 start: 100,
                 end: 120,
@@ -550,8 +365,21 @@ mod tests {
         assert_eq!(payload["retryAt"], 260_000);
         assert_eq!(payload["startedAt"], 200_000);
         assert_eq!(payload["coverage"][0][0], 120);
-        assert_eq!(payload["completed"][0]["end"], 140);
+        assert_eq!(payload["pendingSeconds"], 40);
         assert_eq!(payload["target"]["end"], 200);
+    }
+
+    #[test]
+    fn initial_work_excludes_cached_time_outside_the_target() {
+        let target = Window {
+            start: 100,
+            end: 200,
+        };
+        assert_eq!(
+            missing_seconds(target, &[(180, 300), (130, 150), (10, 120)]),
+            40
+        );
+        assert_eq!(missing_seconds(target, &[(0, 300)]), 0);
     }
 
     #[test]

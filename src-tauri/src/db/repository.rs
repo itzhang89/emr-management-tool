@@ -731,8 +731,31 @@ pub async fn list_submission_history(
         .collect()
 }
 
+pub async fn scoped_job_history(
+    pool: &SqlitePool,
+    id: &str,
+    account: &str,
+    region: &str,
+    cluster: Option<&str>,
+) -> AppResult<Option<JobRunSummary>> {
+    let row = sqlx::query(
+        "select payload from job_history where id=?1 and account_id=?2 and region=?3
+        and (?4 is null or virtual_cluster_id=?4) order by created_at desc limit 1",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(region)
+    .bind(cluster)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| AppError::storage(e.to_string()))?;
+    row.map(|row| from_payload(row.get::<String, _>("payload")))
+        .transpose()
+}
+
 pub async fn get_job_history(pool: &SqlitePool, id: &str) -> AppResult<Option<JobRunSummary>> {
-    let row = sqlx::query("select payload from job_history where id = ?1")
+    let row = sqlx::query("select payload from job_history where id = ?1
+        order by exists(select 1 from aws_accounts a where a.is_active=1 and a.id=job_history.account_id and a.region=job_history.region) desc, created_at desc limit 1")
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -885,7 +908,7 @@ pub async fn upsert_job_history(pool: &SqlitePool, job: &JobRunSummary) -> AppRe
     let result = sqlx::query(
         "insert into job_history (id, account_id, region, virtual_cluster_id, created_at, payload)
          values (?1, ?2, ?3, ?4, ?5, ?6)
-         on conflict(id) do update set
+         on conflict(account_id, region, virtual_cluster_id, id) do update set
            account_id = excluded.account_id,
            region = excluded.region,
            virtual_cluster_id = excluded.virtual_cluster_id,
@@ -983,6 +1006,54 @@ pub async fn upsert_aws_account(pool: &SqlitePool, account: &AwsAccount) -> AppR
     Ok(())
 }
 
+// Authentication may finish after a switch. Write only the session fields and
+// never reinsert a deleted profile or restore its old active flag.
+pub async fn save_account_session(pool: &SqlitePool, account: &mut AwsAccount) -> AppResult<()> {
+    let storage = |e: sqlx::Error| AppError::storage(e.to_string());
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+    let current = sqlx::query_scalar::<_, String>("select payload from aws_accounts where id=?")
+        .bind(&account.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?
+        .ok_or_else(|| AppError::validation("Account removed during authentication."))?;
+    let mut saved: AwsAccount = from_payload(current)?;
+    if saved.region != account.region
+        || saved.auth_method != account.auth_method
+        || saved.updated_at > account.updated_at
+    {
+        return Err(AppError::validation(
+            "Account changed during authentication.",
+        ));
+    }
+    saved.session_expires_at = account.session_expires_at;
+    saved.identity = account.identity.clone();
+    saved.updated_at = account.updated_at;
+    let payload = serde_json::to_string(&saved).map_err(|e| AppError::storage(e.to_string()))?;
+    sqlx::query("update aws_accounts set payload=? where id=?")
+        .bind(payload)
+        .bind(&saved.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    if saved.session_expires_at.is_none() {
+        sqlx::query("insert or ignore into history_auth_paused(account_id) values (?)")
+            .bind(&saved.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+    } else if saved.is_active {
+        sqlx::query("delete from history_auth_paused where account_id=?")
+            .bind(&saved.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+    }
+    tx.commit().await.map_err(storage)?;
+    *account = saved;
+    Ok(())
+}
+
 pub async fn delete_aws_account(pool: &SqlitePool, id: &str) -> AppResult<()> {
     sqlx::query("delete from aws_accounts where id = ?1")
         .bind(id)
@@ -993,16 +1064,28 @@ pub async fn delete_aws_account(pool: &SqlitePool, id: &str) -> AppResult<()> {
 }
 
 pub async fn set_active_aws_account(pool: &SqlitePool, id: &str) -> AppResult<()> {
-    let mut accounts = list_aws_accounts(pool).await?;
-    let mut found = false;
-    for account in &mut accounts {
-        account.is_active = account.id == id;
-        found |= account.is_active;
-        upsert_aws_account(pool, account).await?;
-    }
+    // Keep the indexed flag and JSON in one atomic statement. Concurrent switches
+    // must never expose two active accounts or overwrite a newer session payload.
+    let storage = |e: sqlx::Error| AppError::storage(e.to_string());
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let result = sqlx::query(
+        "update aws_accounts set is_active = (id = ?1),
+         payload = json_set(payload, '$.isActive', json(case when id = ?1 then 'true' else 'false' end))
+         where (is_active = 1 or id = ?1) and exists(select 1 from aws_accounts where id = ?1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| AppError::storage(e.to_string()))?;
 
-    if found {
-        Ok(())
+    if result.rows_affected() > 0 {
+        // Crash-safe resume intent. Startup still checks local credentials before admission.
+        sqlx::query("delete from history_auth_paused where account_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        tx.commit().await.map_err(storage)
     } else {
         Err(AppError::validation(format!(
             "AWS account {id} was not found."
@@ -1017,11 +1100,41 @@ pub async fn active_aws_account(pool: &SqlitePool) -> AppResult<Option<AwsAccoun
         .find(|account| account.is_active))
 }
 
+// Serialize the one-time legacy table rebuild across concurrent pool initializations.
+async fn migrate_history(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    const CREATE: &str = "create table if not exists job_history (id text not null, account_id text, region text, virtual_cluster_id text, created_at text not null, payload text not null, primary key(account_id,region,virtual_cluster_id,id))";
+    sqlx::query(CREATE).execute(pool).await?;
+    let legacy = "select count(*) from pragma_table_info('job_history') where name='id' and pk=1";
+    if sqlx::query_scalar::<_, i64>(legacy).fetch_one(pool).await? != 0 {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        if sqlx::query_scalar::<_, i64>(legacy)
+            .fetch_one(&mut *tx)
+            .await?
+            != 0
+        {
+            sqlx::query("alter table job_history rename to legacy_job_history")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(CREATE).execute(&mut *tx).await?;
+            sqlx::query("insert into job_history (id,account_id,region,virtual_cluster_id,created_at,payload) select id,account_id,region,virtual_cluster_id,created_at,payload from legacy_job_history").execute(&mut *tx).await?;
+            sqlx::query("drop table legacy_job_history")
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn migrate(pool: &SqlitePool) -> AppResult<()> {
+    migrate_history(pool)
+        .await
+        .map_err(|e| AppError::storage(e.to_string()))?;
     for statement in [
         "create table if not exists application_templates (id text primary key, name text not null, payload text not null)",
         "create table if not exists resource_templates (id text primary key, name text not null, payload text not null)",
-        "create table if not exists job_history (id text primary key, account_id text, region text, virtual_cluster_id text, created_at text not null, payload text not null)",
+        "create table if not exists history_auth_paused (account_id text primary key references aws_accounts(id) on delete cascade)",
+        "create index if not exists job_history_by_id on job_history(id)",
         "create index if not exists job_history_scope_state_created_at
          on job_history (account_id, region, virtual_cluster_id, json_extract(payload, '$.state'), julianday(created_at))",
         "create table if not exists job_run_coverage (
@@ -1972,6 +2085,46 @@ mod tests {
                 .unwrap(),
             [(0, 200)]
         );
+    }
+
+    #[tokio::test]
+    async fn history_migration_preserves_data_and_isolates_reused_job_ids() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query("create table job_history (id text primary key, account_id text, region text, virtual_cluster_id text, created_at text not null, payload text not null)")
+            .execute(&pool).await.unwrap();
+        let now = Utc::now().to_rfc3339();
+        let original = job("same", "original", "COMPLETED", "a", "vc", &now);
+        sqlx::query("insert into job_history values ('same','a','us-east-1','vc',?,?)")
+            .bind(&now)
+            .bind(serde_json::to_string(&original).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        migrate(&pool).await.unwrap();
+        for (account, region, cluster) in [
+            ("b", "us-east-1", "vc"),
+            ("a", "us-west-2", "vc"),
+            ("a", "us-east-1", "other"),
+        ] {
+            let mut run = job("same", "new", "RUNNING", account, cluster, &now);
+            run.region = Some(region.into());
+            assert!(upsert_job_history(&pool, &run).await.unwrap());
+            let saved = super::scoped_job_history(&pool, "same", account, region, Some(cluster))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.state, "RUNNING");
+        }
+        let saved = super::scoped_job_history(&pool, "same", "a", "us-east-1", Some("vc"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.name, "original");
     }
 
     #[tokio::test]

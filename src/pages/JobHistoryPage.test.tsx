@@ -805,20 +805,10 @@ describe("JobHistoryPage", () => {
     expect(screen.queryByText(/No jobs match the current filters/i)).not.toBeInTheDocument();
   });
 
-  it("enables 15 second auto refresh by default and allows turning it off", async () => {
-    const user = userEvent.setup();
-    localStorage.removeItem("emr-eks:job-history-auto-refresh");
-
+  it("leaves periodic refresh to the background scheduler", () => {
     renderJobHistoryPage();
-
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", true, undefined);
-    expect(screen.getByText("15s")).toBeInTheDocument();
-    expect(screen.queryByText("Auto refresh (15s)")).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("switch", { name: /Auto refresh job history/i }));
-
-    expect(useJobRuns).toHaveBeenCalledWith("vc-1", false, undefined);
-    expect(window.localStorage.getItem("emr-eks:job-history-auto-refresh")).toBe("false");
+    expect(screen.queryByRole("switch", { name: /Auto refresh job history/i })).toBeNull();
+    expect(screen.queryByText("15s")).toBeNull();
   });
 
   it("focuses the job search input with Mod+F", async () => {
@@ -1218,12 +1208,12 @@ describe("JobHistoryPage", () => {
     await user.click(screen.getByRole("button", { name: /previous month/i }));
     await user.hover(day(previous));
     expect(screen.getByText("2 days selected")).toBeInTheDocument();
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+    expect(useJobRuns.mock.calls.filter((args) => args[3] === true).at(-1)?.[5]).toEqual({
       createdWithinHours: 168
     });
     await user.click(day(previous));
     expect(screen.queryByRole("grid")).not.toBeInTheDocument();
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+    expect(useJobRuns.mock.calls.filter((args) => args[3] === true).at(-1)?.[5]).toEqual({
       createdAfter: previous.toISOString(), createdBefore: endOfDay(first).toISOString()
     });
 
@@ -1231,7 +1221,7 @@ describe("JobHistoryPage", () => {
     await user.click(screen.getByRole("button", { name: /Start date/ }));
     const earlier = subDays(previous, 1);
     await user.click(day(earlier));
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+    expect(useJobRuns.mock.calls.filter((args) => args[3] === true).at(-1)?.[5]).toEqual({
       createdAfter: earlier.toISOString(), createdBefore: endOfDay(first).toISOString()
     });
   });
@@ -1249,7 +1239,7 @@ describe("JobHistoryPage", () => {
     expect(screen.getByText("Select a start date")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Today" }));
     expect(trigger).toHaveTextContent(format(today, "MM/dd"));
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+    expect(useJobRuns.mock.calls.filter((args) => args[3] === true).at(-1)?.[5]).toEqual({
       createdAfter: today.toISOString(), createdBefore: endOfDay(today).toISOString()
     });
     await user.click(trigger);
@@ -1257,7 +1247,7 @@ describe("JobHistoryPage", () => {
     const lastDay = subDays(startOfMonth(today), 1);
     await user.click(screen.getByRole("button", { name: new RegExp(format(lastDay, "PPPP")) }));
     await user.keyboard("{Enter}");
-    expect(useJobRuns).toHaveBeenLastCalledWith("vc-1", true, undefined, true, undefined, {
+    expect(useJobRuns.mock.calls.filter((args) => args[3] === true).at(-1)?.[5]).toEqual({
       createdAfter: lastDay.toISOString(), createdBefore: endOfDay(lastDay).toISOString()
     });
   });

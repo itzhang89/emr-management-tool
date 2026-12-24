@@ -1,57 +1,27 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, Clock3, RefreshCw, X } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLocale, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { emrService } from "@/services/emrService";
-import { tauriClient } from "@/services/tauriClient";
 import { connectHistorySync, syncPercent, syncKey, useHistorySyncStore } from "@/stores/historySyncStore";
 import type { AwsAccountSummary, HistoryProgress, ListVirtualClustersResponse } from "@/types/domain";
 
 type Props = {
   accounts: AwsAccountSummary[];
-  onHistory: () => void;
+  onHistory?: () => void;
   collapsed?: boolean;
-  dashboard?: { cluster: string; since: number };
+  dashboard?: { cluster: string };
 };
 
 function matches(task: HistoryProgress, account?: AwsAccountSummary) {
   return account?.id === task.accountId && account.region === task.region;
 }
 
-function days(task: HistoryProgress) {
-  return Math.max(1, Math.round((task.target.end - task.target.start) / 86400));
-}
-
 export function HistorySyncSidebar(props: Props) {
-  const t = useT();
-  const failure = useEffectEvent((task: HistoryProgress) => {
-    const name = props.accounts.find((a) => matches(task, a))?.name ?? task.accountId;
-    toast.error(t("History sync failed for {name}", { name }), {
-      id: syncKey(task),
-      description: [task.region, task.virtualClusterId].join(" · "),
-      action: {
-        label: t("Retry"),
-        onClick: async () => {
-          try {
-            const accounts = await tauriClient.listAwsAccounts();
-            if (!accounts.some((a) => matches(task, a))) {
-              toast.error(t("The account or region has changed."));
-              return;
-            }
-            await emrService.syncJobRuns(task.virtualClusterId, task.accountId, days(task));
-          } catch {
-            toast.error(t("History sync failed for {name}", { name }));
-          }
-        }
-      }
-    });
-  });
-  useEffect(() => connectHistorySync(failure), []);
+  useEffect(connectHistorySync, []);
   return <HistorySync {...props} />;
 }
 
@@ -59,7 +29,7 @@ export function HistorySync({ accounts, onHistory, collapsed, dashboard }: Props
   const tasks = useHistorySyncStore((state) => state.tasks);
   const active = accounts.find((account) => account.isActive);
   const relevant = tasks.filter((task) => dashboard
-    ? matches(task, active) && dashboard.cluster === task.virtualClusterId && syncPercent([task], dashboard.since) < 100
+    ? matches(task, active) && dashboard.cluster === task.virtualClusterId && syncPercent([task]) < 100
     : task.status !== "failed" && accounts.some((a) => matches(task, a))
   ).sort((a, b) => Number(matches(b, active)) - Number(matches(a, active)) || a.startedAt - b.startedAt);
   if (!relevant.length) return null;
@@ -81,17 +51,23 @@ function SyncPopover({ tasks, accounts, collapsed, dashboard, onHistory }: Props
   const [now, setNow] = useState(Date.now);
   const active = accounts.find((a) => a.isActive);
   const first = tasks[0];
-  const multiple = tasks.length > 1;
-  const waiting = first.status === "waiting" && !multiple;
+  const groups = new Map<string, HistoryProgress[]>();
+  for (const task of tasks) {
+    const group = groups.get(task.accountId) ?? [];
+    group.push(task);
+    groups.set(task.accountId, group);
+  }
+  const multiple = groups.size > 1;
+  const waiting = tasks.every((task) => task.status === "waiting");
   const complete = tasks.every((task) => task.status === "complete");
   const failed = first.status === "failed";
-  const percent = syncPercent(tasks, dashboard?.since);
+  const percent = syncPercent(tasks);
   const Icon = complete ? Check : waiting ? Clock3 : RefreshCw;
   const label = failed ? t("Some history is missing") : complete ? t("History synced") :
     multiple ? t("History sync") : waiting ? t("Waiting to retry") : t("Syncing history");
   const remaining = (task: HistoryProgress) => Math.max(0, Math.ceil(((task.retryAt ?? now) - now) / 1000));
   const countdown = (task: HistoryProgress) => t("Retry in {seconds}s", { seconds: remaining(task) });
-  const value = multiple ? String(tasks.length) : waiting ? t("{seconds}s", { seconds: remaining(first) }) : percent + "%";
+  const value = multiple ? String(groups.size) : waiting ? t("{seconds}s", { seconds: remaining(first) }) : percent + "%";
   useEffect(() => {
     if (!open && !waiting) return;
     setNow(Date.now());
@@ -132,43 +108,50 @@ function SyncPopover({ tasks, accounts, collapsed, dashboard, onHistory }: Props
         <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={t("Close")} onClick={() => setOpen(false)}><X className="size-4" /></Button>
       </div>
       <div className="min-h-0 divide-y overflow-y-auto">
-        {tasks.map((task) => {
-          const account = accounts.find((a) => matches(task, a));
-          const clusters = client.getQueryData<ListVirtualClustersResponse>(["virtual-clusters", task.accountId, task.region, undefined]);
-          const cluster = clusters?.clusters.find((c) => c.id === task.virtualClusterId);
-          const seconds = Math.max(0, Math.floor((now - task.startedAt) / 1000));
-          const progress = syncPercent([task], dashboard?.since);
-          const start = Math.max(task.target.start, dashboard?.since ?? 0);
-          const date = (time: number) => new Date(time * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
-          return <section key={syncKey(task)} className="space-y-2.5 p-4 text-xs text-muted-foreground tabular-nums">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <strong className="truncate text-sm font-medium text-foreground" title={account?.name}>{account?.name}</strong>
-                {account?.isActive && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5">{t("Current account")}</span>}
+        {Array.from(groups, ([id, group]) => <div key={id}>
+          {group.length > 1 && <div className="flex justify-between gap-2 bg-muted px-4 py-2 text-xs font-medium">
+            <span className="truncate">{accounts.find((a) => a.id === id)?.name}</span>
+            <span>{syncPercent(group)}%</span>
+          </div>}
+          {group.map((task) => {
+            const account = accounts.find((a) => matches(task, a));
+            const clusters = client.getQueryData<ListVirtualClustersResponse>(["virtual-clusters", task.accountId, task.region, undefined]);
+            const cluster = clusters?.clusters.find((c) => c.id === task.virtualClusterId);
+            const seconds = Math.max(0, Math.floor((now - task.startedAt) / 1000));
+            const progress = syncPercent([task]);
+            const start = task.target.start;
+            const date = (time: number) => new Date(time * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
+            return <section key={syncKey(task)} className="space-y-2.5 p-4 text-xs text-muted-foreground tabular-nums">
+              <div>
+                {group.length === 1 && <div className="flex items-center justify-between gap-2">
+                  <strong className="truncate text-sm font-medium text-foreground" title={account?.name}>{account?.name}</strong>
+                  {account?.isActive && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5">{t("Current account")}</span>}
+                </div>}
+                <p className="mt-1 truncate" title={task.virtualClusterId}>{task.region} · {cluster?.name ?? task.virtualClusterId}</p>
               </div>
-              <p className="mt-1 truncate" title={task.virtualClusterId}>{task.region} · {cluster?.name ?? task.virtualClusterId}</p>
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-foreground">
-                <span>{date(start)} – {date(task.target.end)}</span>
-                <span>{t("This sync · {percent}%", { percent: progress })}</span>
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-foreground">
+                  <span>{date(start)} – {date(task.target.end)}</span>
+                  <span>{t("This sync · {percent}%", { percent: progress })}</span>
+                </div>
+                <Bar percent={progress} waiting={task.status === "waiting"} />
               </div>
-              <Bar percent={progress} waiting={task.status === "waiting"} />
-            </div>
-            <div className="flex justify-between">
-              <span>{t("{count} records processed", { count: task.processed.toLocaleString(locale) })}</span>
-              <span>{t("Elapsed {minutes}m {seconds}s", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })}</span>
-            </div>
-            {task.status === "waiting" ? <p className="text-amber-700">{countdown(task)}</p>
-              : task.status === "failed" ? <p className="text-destructive">{t("Some history is missing")}</p>
-              : task.status === "complete" ? <p className="text-job-success">{t("History synced")}</p>
-              : task.current && <p>{t("Scanning {range}", { range: date(task.current.start) + " – " + date(task.current.end) })}</p>}
-          </section>;
-        })}
+              <div className="flex justify-between">
+                <span>{t("{count} records processed", { count: task.processed.toLocaleString(locale) })}</span>
+                <span>{t("Elapsed {minutes}m {seconds}s", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })}</span>
+              </div>
+              {task.status === "waiting" ? <p className="text-amber-700">{countdown(task)}</p>
+                : task.status === "failed" ? <p className="text-destructive">{t("Some history is missing")}</p>
+                : task.status === "queued" ? <p>{t("Queued")}</p>
+                : task.status === "finished" || task.status === "complete" ? <p className="text-job-success">{t("History synced")}</p>
+                : task.current && <p>{t("Scanning {range}", { range: date(task.current.start) + " – " + date(task.current.end) })}</p>}
+            </section>;
+          })}
+        </div>)}
       </div>
       <div className="flex items-center justify-between gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
         <span>{t("You can keep working.")}</span>
-        {tasks.some((task) => matches(task, active)) && <Button type="button" size="sm" variant="ghost" className="h-7 px-1 text-xs text-foreground"
+        {onHistory && tasks.some((task) => matches(task, active)) && <Button type="button" size="sm" variant="ghost" className="h-7 px-1 text-xs text-foreground"
           onClick={() => { setOpen(false); onHistory(); }}>{t("View job history")}<ArrowRight className="size-3" /></Button>}
       </div>
     </PopoverContent>

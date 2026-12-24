@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { JobAutoRefreshToggle } from "@/components/emr/JobAutoRefreshToggle";
+import { HistorySync } from "@/components/emr/HistorySync";
 import {
   activeStates, historyFilterStates, JobHistoryStatusFilter, JobHistoryTimeFilter,
   type HistoryStatus, type HistoryTimeRange
@@ -11,12 +11,10 @@ import { VirtualClusterSelect, useEffectiveVirtualClusterId } from "@/components
 import { RecentSearchInput, type RecentSearchInputHandle } from "@/components/search/RecentSearchInput";
 import { useActiveAwsAccount } from "@/hooks/useAwsSettings";
 import { useJobRuns } from "@/hooks/useEmr";
-import { useJobHistoryAutoRefresh } from "@/hooks/useJobHistoryAutoRefresh";
 import { useT } from "@/i18n";
 import { formatModShortcut, isFocusSearchKey } from "@/lib/keyboardShortcut";
 import { jobGroupName, jobTitleKey } from "@/services/aiAnalyzeJob";
 import { isLikelyEmrJobRunId, normalizeEmrJobRunId } from "@/services/emrJobId";
-import { JOB_HISTORY_REFRESH_INTERVAL_SECONDS } from "@/services/jobHistoryConstants";
 import type { DashboardHistoryIntent } from "@/services/jobRunStats";
 import {
   readJobHistorySearchHistory,
@@ -104,10 +102,7 @@ export function JobHistoryTab({
   const backToDashboard = initialFailureQuery?.bucket && initialFailureQuery.accountId === accountId &&
     initialFailureQuery.virtualClusterId === effectiveVirtualClusterId ? onBackToDashboard : undefined;
   const back = previous?.scope === scope ? goBack : backToDashboard;
-  const { autoRefresh, setAutoRefresh, refreshCountdown, setRefreshCountdown } = useJobHistoryAutoRefresh({
-    liveUntil: backToDashboard && "hourly" in timeRange && timeRange.hourly && timeRange.to
-      ? Date.parse(timeRange.to) : undefined
-  });
+  const autoRefresh = true;
   const history = useJobRuns(effectiveVirtualClusterId, autoRefresh, undefined);
   const jobs = useJobRuns(effectiveVirtualClusterId, autoRefresh, submittedKeyword, true, undefined, historyFilter);
   const matchingJobs = useMemo(() => {
@@ -151,11 +146,6 @@ export function JobHistoryTab({
       setSearchInput("");
     }
   }, [accountId, activeGroup, effectiveVirtualClusterId, groupQuery]);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
-    setRefreshCountdown(JOB_HISTORY_REFRESH_INTERVAL_SECONDS);
-  }, [autoRefresh, jobs.dataUpdatedAt, setRefreshCountdown]);
 
   useEffect(() => {
     if (!active) return;
@@ -259,13 +249,10 @@ export function JobHistoryTab({
             </Button>
           )}
         </div>
-        <JobAutoRefreshToggle
-          id="job-history-auto-refresh"
-          autoRefresh={autoRefresh}
-          onAutoRefreshChange={setAutoRefresh}
-          isFetching={history.isFetching || jobs.isFetching}
-          refreshCountdown={refreshCountdown}
-        />
+        {activeAccount.data && effectiveVirtualClusterId && (
+          <HistorySync accounts={[activeAccount.data]}
+            dashboard={{ cluster: effectiveVirtualClusterId }} />
+        )}
         <VirtualClusterSelect className="h-9 w-28 shrink-0 text-table [&>span]:truncate" />
       </div>
       {exactSearch ? (

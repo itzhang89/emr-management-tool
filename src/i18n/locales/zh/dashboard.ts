@@ -5,6 +5,7 @@ import type { TranslationDictionary } from "@/i18n/types";
  * empty-state hint they share). Keys are the exact English source text.
  */
 const dashboard: TranslationDictionary = {
+  "Queued": "排队中",
   "History sync": "历史任务同步",
   "Syncing history": "同步历史任务",
   "History synced": "历史任务已同步",
